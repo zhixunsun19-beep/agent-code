@@ -5,6 +5,7 @@ import { and, asc, eq } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 
 import { extractBearerToken, isAdminTokenValid } from "./auth";
+import { registerQrRoutes } from "./qr";
 
 const CODE_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
 const CODE_LENGTH = 6;
@@ -13,6 +14,7 @@ const MAX_CODE_ATTEMPTS = 5;
 export type AdminOptions = {
   db: Db;
   adminToken: string;
+  webBaseUrl: string;
 };
 
 type AgentStatus = "active" | "disabled";
@@ -192,7 +194,7 @@ async function insertCodeWithGeneratedId(db: Db, agentId: string) {
 // ---------------------------------------------------------------------- 路由
 
 export function registerAdminRoutes(app: FastifyInstance, options: AdminOptions): void {
-  const { db, adminToken } = options;
+  const { db, adminToken, webBaseUrl } = options;
 
   app.register(
     async (scope) => {
@@ -391,6 +393,9 @@ export function registerAdminRoutes(app: FastifyInstance, options: AdminOptions)
           reply.send(updated);
         },
       );
+
+      // 二维码下载接口挂在同一个作用域里，自动继承上面的 token 校验
+      registerQrRoutes(scope, { db, webBaseUrl });
     },
     { prefix: "/api/admin" },
   );

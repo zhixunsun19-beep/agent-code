@@ -4,11 +4,15 @@ import Fastify from "fastify";
 import { registerAdminRoutes } from "./admin";
 import { registerCodeRoutes } from "./codes";
 
+/** 二维码里那条链接的前缀。生成链接的地方一律用传进来的值，不在别处写死地址。 */
+const DEFAULT_WEB_BASE_URL = "http://localhost:3000";
+
 export type BuildAppOptions = {
   logger?: boolean;
   /** 传了才注册管理接口；不传就只有 /health */
   db?: Db;
   adminToken?: string;
+  webBaseUrl?: string;
 };
 
 /**
@@ -36,6 +40,7 @@ export function buildApp(options: BuildAppOptions = {}) {
     registerAdminRoutes(app, {
       db: options.db,
       adminToken: options.adminToken ?? "",
+      webBaseUrl: options.webBaseUrl ?? DEFAULT_WEB_BASE_URL,
     });
 
     // 公开接口，不挂在 /api/admin 下面

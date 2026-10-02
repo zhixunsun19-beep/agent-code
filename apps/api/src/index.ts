@@ -16,7 +16,11 @@ if (!databaseUrl) {
 }
 
 const db = createDb(databaseUrl);
-const app = buildApp({ db, adminToken: process.env.ADMIN_TOKEN ?? "" });
+const app = buildApp({
+  db,
+  adminToken: process.env.ADMIN_TOKEN ?? "",
+  webBaseUrl: process.env.WEB_BASE_URL,
+});
 
 const start = async () => {
   try {
