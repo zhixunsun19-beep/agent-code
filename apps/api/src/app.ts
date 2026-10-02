@@ -2,6 +2,7 @@ import type { Db } from "@agent-code/db";
 import Fastify from "fastify";
 
 import { registerAdminRoutes } from "./admin";
+import { registerCodeRoutes } from "./codes";
 
 export type BuildAppOptions = {
   logger?: boolean;
@@ -17,6 +18,11 @@ export type BuildAppOptions = {
 export function buildApp(options: BuildAppOptions = {}) {
   const app = Fastify({
     logger: options.logger ?? true,
+    // Fastify 默认路径参数超过 100 字符就直接回它自带的 404，格式和我们不一致。
+    // 放开到 1000，超长的码也能走到我们的接口里，统一回 code_not_found。
+    // 注意：必须放在 routerOptions 下 —— 顶层的 maxParamLength 在 fastify@5 已弃用
+    // （每次实例化都会打 FSTDEP022 警告），fastify@6 会移除。
+    routerOptions: { maxParamLength: 1000 },
     // Fastify 默认 removeAdditional: true 会悄悄丢掉多余字段，这里关掉，
     // 配合 body schema 的 additionalProperties: false，让多余字段直接 400。
     ajv: { customOptions: { removeAdditional: false } },
@@ -31,6 +37,9 @@ export function buildApp(options: BuildAppOptions = {}) {
       db: options.db,
       adminToken: options.adminToken ?? "",
     });
+
+    // 公开接口，不挂在 /api/admin 下面
+    registerCodeRoutes(app, { db: options.db });
   }
 
   // 统一错误响应体：{ error: "..." }
