@@ -1,0 +1,397 @@
+import { randomInt } from "node:crypto";
+
+import { agentCodes, agents, restaurants, tables, type Db } from "@agent-code/db";
+import { and, asc, eq } from "drizzle-orm";
+import type { FastifyInstance } from "fastify";
+
+import { extractBearerToken, isAdminTokenValid } from "./auth";
+
+const CODE_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+const CODE_LENGTH = 6;
+const MAX_CODE_ATTEMPTS = 5;
+
+export type AdminOptions = {
+  db: Db;
+  adminToken: string;
+};
+
+type AgentStatus = "active" | "disabled";
+
+type CreateAgentBody = {
+  restaurantId: string;
+  name: string;
+  tableId?: string | null;
+};
+
+type UpdateAgentBody = {
+  name?: string;
+  tableId?: string | null;
+  status?: AgentStatus;
+};
+
+type UpdateCodeBody = {
+  status: AgentStatus;
+};
+
+// ------------------------------------------------------------------ JSON Schema
+
+const statusSchema = { type: "string", enum: ["active", "disabled"] };
+
+const idParamsSchema = {
+  type: "object",
+  required: ["id"],
+  additionalProperties: false,
+  properties: { id: { type: "string", format: "uuid" } },
+};
+
+const codeParamsSchema = {
+  type: "object",
+  required: ["codeId"],
+  additionalProperties: false,
+  properties: { codeId: { type: "string" } },
+};
+
+const createAgentSchema = {
+  type: "object",
+  required: ["restaurantId", "name"],
+  additionalProperties: false,
+  properties: {
+    restaurantId: { type: "string", format: "uuid" },
+    name: { type: "string", minLength: 1 },
+    tableId: { type: ["string", "null"], format: "uuid" },
+  },
+};
+
+const updateAgentSchema = {
+  type: "object",
+  additionalProperties: false,
+  minProperties: 1,
+  properties: {
+    name: { type: "string", minLength: 1 },
+    tableId: { type: ["string", "null"], format: "uuid" },
+    status: statusSchema,
+  },
+};
+
+/** 发新码不需要 body；写了 additionalProperties: false 就代表"客户端不许指定任何字段" */
+const emptyBodySchema = {
+  type: "object",
+  additionalProperties: false,
+  properties: {},
+};
+
+const updateCodeSchema = {
+  type: "object",
+  required: ["status"],
+  additionalProperties: false,
+  properties: { status: statusSchema },
+};
+
+// ---------------------------------------------------------------------- 查询
+
+/** 助手 + 它挂的桌号标签（没挂桌就是 null） */
+const agentColumns = {
+  id: agents.id,
+  restaurantId: agents.restaurantId,
+  tableId: agents.tableId,
+  name: agents.name,
+  status: agents.status,
+  tableLabel: tables.label,
+  createdAt: agents.createdAt,
+  updatedAt: agents.updatedAt,
+};
+
+async function findAgent(db: Db, id: string) {
+  const [row] = await db
+    .select(agentColumns)
+    .from(agents)
+    .leftJoin(tables, eq(tables.id, agents.tableId))
+    .where(eq(agents.id, id));
+
+  return row;
+}
+
+async function listAgents(db: Db) {
+  return db
+    .select(agentColumns)
+    .from(agents)
+    .leftJoin(tables, eq(tables.id, agents.tableId))
+    .orderBy(asc(agents.createdAt));
+}
+
+async function listCodes(db: Db, agentId: string) {
+  return db
+    .select()
+    .from(agentCodes)
+    .where(eq(agentCodes.agentId, agentId))
+    .orderBy(asc(agentCodes.codeId));
+}
+
+async function restaurantExists(db: Db, restaurantId: string): Promise<boolean> {
+  const [row] = await db
+    .select({ id: restaurants.id })
+    .from(restaurants)
+    .where(eq(restaurants.id, restaurantId));
+
+  return row !== undefined;
+}
+
+async function tableBelongsToRestaurant(
+  db: Db,
+  tableId: string,
+  restaurantId: string,
+): Promise<boolean> {
+  const [row] = await db
+    .select({ id: tables.id })
+    .from(tables)
+    .where(and(eq(tables.id, tableId), eq(tables.restaurantId, restaurantId)));
+
+  return row !== undefined;
+}
+
+// ------------------------------------------------------------------ 生成 codeId
+
+function generateCodeId(): string {
+  let suffix = "";
+
+  for (let i = 0; i < CODE_LENGTH; i += 1) {
+    suffix += CODE_ALPHABET.charAt(randomInt(CODE_ALPHABET.length));
+  }
+
+  return `AC-${suffix}`;
+}
+
+function isUniqueViolation(error: unknown): boolean {
+  return (
+    typeof error === "object" && error !== null && (error as { code?: unknown }).code === "23505"
+  );
+}
+
+/** 撞唯一约束就换一个重试；试满 MAX_CODE_ATTEMPTS 次仍失败返回 undefined，由调用方转 500 */
+async function insertCodeWithGeneratedId(db: Db, agentId: string) {
+  for (let attempt = 0; attempt < MAX_CODE_ATTEMPTS; attempt += 1) {
+    try {
+      const [row] = await db
+        .insert(agentCodes)
+        .values({ codeId: generateCodeId(), agentId, status: "active" })
+        .returning();
+
+      if (row) {
+        return row;
+      }
+    } catch (error) {
+      if (!isUniqueViolation(error)) {
+        throw error;
+      }
+    }
+  }
+
+  return undefined;
+}
+
+// ---------------------------------------------------------------------- 路由
+
+export function registerAdminRoutes(app: FastifyInstance, options: AdminOptions): void {
+  const { db, adminToken } = options;
+
+  app.register(
+    async (scope) => {
+      // 统一鉴权：整个 /api/admin 只有一个钩子，不逐个接口写
+      scope.addHook("onRequest", async (request, reply) => {
+        const header = request.headers.authorization;
+        const token = typeof header === "string" ? extractBearerToken(header) : undefined;
+
+        if (!isAdminTokenValid(token, adminToken)) {
+          reply.code(401).send({ error: "unauthorized" });
+        }
+      });
+
+      scope.get("/agents", async (_request, reply) => {
+        reply.send(await listAgents(db));
+      });
+
+      scope.get<{ Params: { id: string } }>(
+        "/agents/:id",
+        { schema: { params: idParamsSchema } },
+        async (request, reply) => {
+          const agent = await findAgent(db, request.params.id);
+
+          if (!agent) {
+            reply.code(404).send({ error: "agent_not_found" });
+            return;
+          }
+
+          reply.send({ ...agent, codes: await listCodes(db, request.params.id) });
+        },
+      );
+
+      scope.post<{ Body: CreateAgentBody }>(
+        "/agents",
+        { schema: { body: createAgentSchema } },
+        async (request, reply) => {
+          const { restaurantId, name, tableId } = request.body;
+
+          if (!(await restaurantExists(db, restaurantId))) {
+            reply.code(400).send({ error: "restaurant_not_found" });
+            return;
+          }
+
+          if (
+            tableId !== undefined &&
+            tableId !== null &&
+            !(await tableBelongsToRestaurant(db, tableId, restaurantId))
+          ) {
+            reply.code(400).send({ error: "table_not_in_restaurant" });
+            return;
+          }
+
+          const [created] = await db
+            .insert(agents)
+            .values({ restaurantId, name, tableId: tableId ?? null })
+            .returning();
+
+          if (!created) {
+            reply.code(500).send({ error: "internal_error" });
+            return;
+          }
+
+          reply.code(201).send(await findAgent(db, created.id));
+        },
+      );
+
+      scope.patch<{ Params: { id: string }; Body: UpdateAgentBody }>(
+        "/agents/:id",
+        { schema: { params: idParamsSchema, body: updateAgentSchema } },
+        async (request, reply) => {
+          const existing = await findAgent(db, request.params.id);
+
+          if (!existing) {
+            reply.code(404).send({ error: "agent_not_found" });
+            return;
+          }
+
+          const { name, tableId, status } = request.body;
+
+          // 按助手现有的 restaurantId 判断桌子归属
+          if (
+            tableId !== undefined &&
+            tableId !== null &&
+            !(await tableBelongsToRestaurant(db, tableId, existing.restaurantId))
+          ) {
+            reply.code(400).send({ error: "table_not_in_restaurant" });
+            return;
+          }
+
+          const patch: UpdateAgentBody = {};
+          if (name !== undefined) patch.name = name;
+          if (tableId !== undefined) patch.tableId = tableId;
+          if (status !== undefined) patch.status = status;
+
+          await db.update(agents).set(patch).where(eq(agents.id, request.params.id));
+
+          reply.send(await findAgent(db, request.params.id));
+        },
+      );
+
+      // 不真删：事务里把助手和它名下所有码一起停用
+      scope.delete<{ Params: { id: string } }>(
+        "/agents/:id",
+        { schema: { params: idParamsSchema } },
+        async (request, reply) => {
+          const existing = await findAgent(db, request.params.id);
+
+          if (!existing) {
+            reply.code(404).send({ error: "agent_not_found" });
+            return;
+          }
+
+          await db.transaction(async (tx) => {
+            await tx.update(agents).set({ status: "disabled" }).where(eq(agents.id, request.params.id));
+            await tx
+              .update(agentCodes)
+              .set({ status: "disabled" })
+              .where(eq(agentCodes.agentId, request.params.id));
+          });
+
+          reply.send(await findAgent(db, request.params.id));
+        },
+      );
+
+      scope.get<{ Params: { id: string } }>(
+        "/agents/:id/codes",
+        { schema: { params: idParamsSchema } },
+        async (request, reply) => {
+          const existing = await findAgent(db, request.params.id);
+
+          if (!existing) {
+            reply.code(404).send({ error: "agent_not_found" });
+            return;
+          }
+
+          reply.send(await listCodes(db, request.params.id));
+        },
+      );
+
+      scope.post<{ Params: { id: string } }>(
+        "/agents/:id/codes",
+        { schema: { params: idParamsSchema, body: emptyBodySchema } },
+        async (request, reply) => {
+          const existing = await findAgent(db, request.params.id);
+
+          if (!existing) {
+            reply.code(404).send({ error: "agent_not_found" });
+            return;
+          }
+
+          if (existing.status === "disabled") {
+            reply.code(400).send({ error: "agent_disabled" });
+            return;
+          }
+
+          const created = await insertCodeWithGeneratedId(db, request.params.id);
+
+          if (!created) {
+            reply.code(500).send({ error: "code_generation_failed" });
+            return;
+          }
+
+          reply.code(201).send(created);
+        },
+      );
+
+      scope.patch<{ Params: { codeId: string }; Body: UpdateCodeBody }>(
+        "/codes/:codeId",
+        { schema: { params: codeParamsSchema, body: updateCodeSchema } },
+        async (request, reply) => {
+          const { codeId } = request.params;
+
+          const [code] = await db.select().from(agentCodes).where(eq(agentCodes.codeId, codeId));
+
+          if (!code) {
+            reply.code(404).send({ error: "code_not_found" });
+            return;
+          }
+
+          // 助手停用中，它名下的码不能改回 active
+          if (request.body.status === "active") {
+            const owner = await findAgent(db, code.agentId);
+
+            if (!owner || owner.status === "disabled") {
+              reply.code(400).send({ error: "agent_disabled" });
+              return;
+            }
+          }
+
+          const [updated] = await db
+            .update(agentCodes)
+            .set({ status: request.body.status })
+            .where(eq(agentCodes.codeId, codeId))
+            .returning();
+
+          reply.send(updated);
+        },
+      );
+    },
+    { prefix: "/api/admin" },
+  );
+}

@@ -1,6 +1,5 @@
 import { execFileSync } from "node:child_process";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 
 import { config } from "dotenv";
 import { eq, sql } from "drizzle-orm";
@@ -9,8 +8,9 @@ import { afterAll, describe, expect, it } from "vitest";
 
 import { agentCodes, agents, createDb, restaurants, tables } from "../src/index";
 
-const testDir = path.dirname(fileURLToPath(import.meta.url));
-const repoRoot = path.resolve(testDir, "../../..");
+// 测试由根目录的 `pnpm -r --if-present test` 启动，cwd 就是本包目录，仓库根在它上两级。
+// 这里故意不用 import.meta.url：本仓库 tsconfig 是 NodeNext + CJS，typecheck 会拒绝 import.meta。
+const repoRoot = path.resolve(process.cwd(), "../..");
 
 // 本地没设 DATABASE_URL 时回落到仓库根目录的 .env；
 // 已存在的环境变量不会被覆盖，所以 CI 里直接用 CI 注入的值。

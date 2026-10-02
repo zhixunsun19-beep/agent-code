@@ -224,6 +224,15 @@ importers:
 
   apps/api:
     dependencies:
+      '@agent-code/db':
+        specifier: workspace:*
+        version: link:../../packages/db
+      dotenv:
+        specifier: ^16.4.7
+        version: 16.6.1
+      drizzle-orm:
+        specifier: ^0.45.3
+        version: 0.45.3(postgres@3.4.9)
       fastify:
         specifier: ^5.3.0
         version: 5.12.5
@@ -272,13 +281,29 @@ importers:
         specifier: ^5.8.0
         version: 5.9.3
 
-  packages/agent-core: {}
+  packages/agent-core:
+    devDependencies:
+      typescript:
+        specifier: ^5.8.0
+        version: 5.9.3
 
-  packages/agent-resolver: {}
+  packages/agent-resolver:
+    devDependencies:
+      typescript:
+        specifier: ^5.8.0
+        version: 5.9.3
 
-  packages/agent-schema: {}
+  packages/agent-schema:
+    devDependencies:
+      typescript:
+        specifier: ^5.8.0
+        version: 5.9.3
 
-  packages/agent-tools: {}
+  packages/agent-tools:
+    devDependencies:
+      typescript:
+        specifier: ^5.8.0
+        version: 5.9.3
 
   packages/db:
     dependencies:
@@ -292,13 +317,24 @@ importers:
       dotenv:
         specifier: ^16.4.7
         version: 16.6.1
+      typescript:
+        specifier: ^5.8.0
+        version: 5.9.3
       vitest:
         specifier: ^3.2.7
         version: 3.2.7(@types/node@22.20.4)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.23.15)
 
-  packages/qr: {}
+  packages/qr:
+    devDependencies:
+      typescript:
+        specifier: ^5.8.0
+        version: 5.9.3
 
-  packages/shared: {}
+  packages/shared:
+    devDependencies:
+      typescript:
+        specifier: ^5.8.0
+        version: 5.9.3
 
 packages:
 

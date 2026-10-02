@@ -9,7 +9,7 @@
   "scripts": {
     "dev": "pnpm -r --parallel dev",
     "build": "pnpm -r build",
-    "typecheck": "tsc --noEmit -p apps/api && pnpm -r --filter './packages/**' exec tsc --noEmit",
+    "typecheck": "tsc --noEmit -p tsconfig.json && pnpm -r --if-present typecheck",
     "test": "pnpm -r --workspace-concurrency=1 --if-present test",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
