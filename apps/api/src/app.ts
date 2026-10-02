@@ -1,8 +1,11 @@
 import type { Db } from "@agent-code/db";
+import Ajv from "ajv";
+import addFormats from "ajv-formats";
 import Fastify from "fastify";
 
 import { registerAdminRoutes } from "./admin";
 import { registerCodeRoutes } from "./codes";
+import { registerSessionRoutes } from "./sessions";
 
 /** 二维码里那条链接的前缀。生成链接的地方一律用传进来的值，不在别处写死地址。 */
 const DEFAULT_WEB_BASE_URL = "http://localhost:3000";
@@ -16,6 +19,34 @@ export type BuildAppOptions = {
 };
 
 /**
+ * 自定义校验器：两个 Ajv 实例，配置只差 `coerceTypes`。
+ *
+ * - **请求体**用 `coerceTypes: false`：这样 `{ codeId: 123 }` 会老老实实报 400，
+ *   而不是被悄悄转成 `"123"` 蒙混过关。
+ * - **网址参数**（params / querystring / headers）用 `coerceTypes: "array"`，和 Fastify
+ *   默认一致 —— 以后 `?limit=10` 这类要靠自动转换才能当数字用，不能一起关掉。
+ *
+ * 两边都 `addFormats`，现有接口的 `format: "uuid"` 依赖它；都 `removeAdditional: false`，
+ * 让 `additionalProperties: false` 真的能返回 400（替换掉原来的 `ajv.customOptions`）。
+ */
+function createValidatorCompiler() {
+  const shared = { removeAdditional: false, useDefaults: true } as const;
+
+  const bodyAjv = new Ajv({ ...shared, coerceTypes: false });
+  addFormats(bodyAjv);
+
+  const urlAjv = new Ajv({ ...shared, coerceTypes: "array" });
+  addFormats(urlAjv);
+
+  // 参数类型交给 Fastify 上下文推导，只把 schema 收窄成对象再交给 Ajv
+  return ({ schema, httpPart }: { schema: unknown; httpPart?: string }) => {
+    const ajv = httpPart === "body" ? bodyAjv : urlAjv;
+
+    return ajv.compile(schema as Record<string, unknown>);
+  };
+}
+
+/**
  * 创建 Fastify 实例并注册路由，但不监听端口。
  * 测试里可以直接用 app.inject() 发请求，不需要先起服务。
  */
@@ -27,10 +58,9 @@ export function buildApp(options: BuildAppOptions = {}) {
     // 注意：必须放在 routerOptions 下 —— 顶层的 maxParamLength 在 fastify@5 已弃用
     // （每次实例化都会打 FSTDEP022 警告），fastify@6 会移除。
     routerOptions: { maxParamLength: 1000 },
-    // Fastify 默认 removeAdditional: true 会悄悄丢掉多余字段，这里关掉，
-    // 配合 body schema 的 additionalProperties: false，让多余字段直接 400。
-    ajv: { customOptions: { removeAdditional: false } },
   });
+
+  app.setValidatorCompiler(createValidatorCompiler());
 
   app.get("/health", async () => {
     return { ok: true };
@@ -45,6 +75,7 @@ export function buildApp(options: BuildAppOptions = {}) {
 
     // 公开接口，不挂在 /api/admin 下面
     registerCodeRoutes(app, { db: options.db });
+    registerSessionRoutes(app, { db: options.db });
   }
 
   // 统一错误响应体：{ error: "..." }

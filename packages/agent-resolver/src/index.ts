@@ -15,7 +15,8 @@ export type ResolvedCode = {
 };
 
 export type ResolveResult =
-  | { status: "found"; data: ResolvedCode }
+  // codeRowId 和 data 并列，不在 data 里面 —— data 是给公开接口的，一个字都不能多
+  | { status: "found"; data: ResolvedCode; codeRowId: string }
   | { status: "not_found" }
   | { status: "disabled" };
 
@@ -39,6 +40,7 @@ export async function resolveCode(db: Db, codeId: string): Promise<ResolveResult
 
   const [row] = await db
     .select({
+      codeRowId: agentCodes.id,
       codeStatus: agentCodes.status,
       agentId: agents.id,
       agentName: agents.name,
@@ -68,6 +70,7 @@ export async function resolveCode(db: Db, codeId: string): Promise<ResolveResult
 
   return {
     status: "found",
+    codeRowId: row.codeRowId,
     data: {
       code: codeId,
       agent: { id: row.agentId, name: row.agentName },

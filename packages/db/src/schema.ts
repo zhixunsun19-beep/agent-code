@@ -81,6 +81,27 @@ export const agentCodes = pgTable('agent_codes', {
   ...timestamps,
 });
 
+/**
+ * 一次扫码建立的会话。
+ *
+ * 只记 created_at，不记 updated_at —— 会话是一条追加事件，没有"更新"语义。
+ */
+export const sessions = pgTable('sessions', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  agentId: uuid('agent_id')
+    .notNull()
+    .references(() => agents.id, { onDelete: 'restrict' }),
+  restaurantId: uuid('restaurant_id')
+    .notNull()
+    .references(() => restaurants.id, { onDelete: 'restrict' }),
+  tableId: uuid('table_id').references(() => tables.id, { onDelete: 'restrict' }),
+  /** 存 agent_codes 那一行的 uuid，不是 "AC-XXXXXX" 这段文字 */
+  agentCodeId: uuid('agent_code_id')
+    .notNull()
+    .references(() => agentCodes.id, { onDelete: 'restrict' }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
 export type Organization = typeof organizations.$inferSelect;
 export type NewOrganization = typeof organizations.$inferInsert;
 export type Restaurant = typeof restaurants.$inferSelect;
@@ -91,3 +112,5 @@ export type Agent = typeof agents.$inferSelect;
 export type NewAgent = typeof agents.$inferInsert;
 export type AgentCode = typeof agentCodes.$inferSelect;
 export type NewAgentCode = typeof agentCodes.$inferInsert;
+export type Session = typeof sessions.$inferSelect;
+export type NewSession = typeof sessions.$inferInsert;

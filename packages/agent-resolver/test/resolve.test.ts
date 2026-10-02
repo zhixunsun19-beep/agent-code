@@ -129,6 +129,21 @@ describe("resolveCode 认码", () => {
     );
     expect(new Set(Object.keys(data.table ?? {}))).toEqual(new Set(["id", "label"]));
   });
+
+  it("found 时顶层多一个 codeRowId（码那一行的 uuid），data 本身没有变", async () => {
+    const result = await resolveCode(db, "AC-T00001");
+
+    expect(result.status).toBe("found");
+    if (result.status !== "found") return;
+
+    expect(typeof result.codeRowId).toBe("string");
+    expect(result.codeRowId).toMatch(/^[0-9a-f-]{36}$/);
+
+    // 顶层只有 data 和 codeRowId 两项
+    expect(new Set(Object.keys(result))).toEqual(new Set(["status", "data", "codeRowId"]));
+    // data 里没有被偷偷加进 codeRowId
+    expect(Object.keys(result.data)).not.toContain("codeRowId");
+  });
 });
 
 describe("resolveCode 格式不合法时不查库", () => {
