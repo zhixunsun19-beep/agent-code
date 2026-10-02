@@ -12,7 +12,7 @@ agent-code/
     web      Next.js（App Router）+ TS + Tailwind，端口 3000
     admin    Next.js（App Router）+ TS + Tailwind，端口 3001
     api      Fastify + TS（tsx watch 开发），端口 4000
-  packages/  agent-core / agent-tools / agent-schema / agent-resolver / qr / shared
+  packages/  db / agent-core / agent-tools / agent-schema / agent-resolver / qr / shared
   database/  migrations / seeds
   docs/      PROJECT.md（项目文档，只读参考）
   tests/
@@ -30,8 +30,22 @@ agent-code/
 cp .env.example .env
 pnpm install
 docker compose up -d
+pnpm db:migrate
+pnpm db:seed
 pnpm dev
 ```
+
+## 数据库迁移与种子
+
+数据库表由 Drizzle ORM 管理，schema 在 `packages/db/src/schema.ts`，迁移 SQL 输出到 `database/migrations`。
+
+```bash
+pnpm db:generate   # 改了 schema 才需要跑，生成的 SQL 要提交进仓库
+pnpm db:migrate    # 应用迁移
+pnpm db:seed       # 导入样品数据（可重复执行，结果不变）
+```
+
+种子数据：1 个组织、1 家餐厅、10 张桌，每张桌配 1 个 agent 和 1 个启用码，外加 1 个停用码。
 
 ## 端口
 
