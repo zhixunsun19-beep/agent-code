@@ -1,14 +1,8 @@
-import Fastify from "fastify";
+import { buildApp } from "./app";
 
 const port = Number(process.env.API_PORT ?? 4000);
 
-const app = Fastify({
-  logger: true,
-});
-
-app.get("/health", async () => {
-  return { ok: true };
-});
+const app = buildApp();
 
 const start = async () => {
   try {

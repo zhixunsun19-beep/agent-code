@@ -1,5 +1,7 @@
 # Agent Code
 
+![CI](https://github.com/zhixunsun19-beep/agent-code/actions/workflows/ci.yml/badge.svg)
+
 AI Agent 与物理世界的接口：为现实世界中的对象、地点和服务建立可发现、可交互、可执行的 AI Agent 入口。项目背景详见 `docs/PROJECT.md`。
 
 当前状态：**C01 monorepo 骨架**（仅骨架，无业务代码）。
