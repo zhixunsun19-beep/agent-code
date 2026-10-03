@@ -2,11 +2,19 @@ import { execFileSync } from "node:child_process";
 import path from "node:path";
 
 import { config } from "dotenv";
-import { eq, sql } from "drizzle-orm";
+import { eq, ne, sql } from "drizzle-orm";
 import type { PgTable } from "drizzle-orm/pg-core";
 import { afterAll, describe, expect, it } from "vitest";
 
-import { agentCodes, agents, createDb, restaurants, tables } from "../src/index";
+import {
+  agentCodes,
+  agents,
+  createDb,
+  menuCategories,
+  menuItems,
+  restaurants,
+  tables,
+} from "../src/index";
 
 // 测试由根目录的 `pnpm -r --if-present test` 启动，cwd 就是本包目录，仓库根在它上两级。
 // 这里故意不用 import.meta.url：本仓库 tsconfig 是 NodeNext + CJS，typecheck 会拒绝 import.meta。
@@ -31,6 +39,9 @@ const expectedCounts = {
   agentCodes: 11,
   activeCodes: 10,
   disabledCodes: 1,
+  menuCategories: 5,
+  menuItems: 22,
+  availableMenuItems: 20,
 };
 
 async function countRows(table: PgTable): Promise<number> {
@@ -46,6 +57,14 @@ async function countCodes(status: "active" | "disabled"): Promise<number> {
   return row?.value ?? 0;
 }
 
+async function countAvailableMenuItems(): Promise<number> {
+  const [row] = await db
+    .select({ value: sql<number>`count(*)::int` })
+    .from(menuItems)
+    .where(eq(menuItems.isAvailable, true));
+  return row?.value ?? 0;
+}
+
 async function readCounts() {
   return {
     restaurants: await countRows(restaurants),
@@ -54,6 +73,9 @@ async function readCounts() {
     agentCodes: await countRows(agentCodes),
     activeCodes: await countCodes("active"),
     disabledCodes: await countCodes("disabled"),
+    menuCategories: await countRows(menuCategories),
+    menuItems: await countRows(menuItems),
+    availableMenuItems: await countAvailableMenuItems(),
   };
 }
 
@@ -71,5 +93,15 @@ describe("种子数据", () => {
     execFileSync("pnpm", ["db:seed"], { cwd: repoRoot, stdio: "inherit" });
 
     await expect(readCounts()).resolves.toEqual(expectedCounts);
+  });
+
+  it("每道菜的 restaurant_id 都等于它所属分类的 restaurant_id", async () => {
+    const [row] = await db
+      .select({ value: sql<number>`count(*)::int` })
+      .from(menuItems)
+      .innerJoin(menuCategories, eq(menuCategories.id, menuItems.categoryId))
+      .where(ne(menuItems.restaurantId, menuCategories.restaurantId));
+
+    expect(row?.value ?? 0).toBe(0);
   });
 });

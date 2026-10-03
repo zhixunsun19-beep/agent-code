@@ -1,5 +1,8 @@
+import { sql } from 'drizzle-orm';
 import {
   boolean,
+  check,
+  integer,
   jsonb,
   pgEnum,
   pgTable,
@@ -102,6 +105,68 @@ export const sessions = pgTable('sessions', {
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
+/** 菜品标签的全部取值。数据库存英文 key，给顾客看的中文由前端/Agent 自己翻 */
+export const MENU_TAGS = [
+  'signature', // 招牌
+  'vegetarian', // 素食
+  'contains_cilantro', // 含香菜
+  'contains_peanut', // 含花生
+] as const;
+
+export type MenuTag = (typeof MENU_TAGS)[number];
+
+/** 菜单分类，(restaurant_id, name) 联合唯一 */
+export const menuCategories = pgTable(
+  'menu_categories',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    restaurantId: uuid('restaurant_id')
+      .notNull()
+      .references(() => restaurants.id, { onDelete: 'restrict' }),
+    name: text('name').notNull(),
+    /** 数字小的排前面 */
+    sortOrder: integer('sort_order').notNull().default(0),
+    ...timestamps,
+  },
+  (table) => [unique('menu_categories_restaurant_id_name_key').on(table.restaurantId, table.name)],
+);
+
+/** 菜品，(restaurant_id, name) 联合唯一 */
+export const menuItems = pgTable(
+  'menu_items',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    // 每道菜直接记餐厅，后面校验「这道菜是不是这家店的」只查这一张表就够
+    restaurantId: uuid('restaurant_id')
+      .notNull()
+      .references(() => restaurants.id, { onDelete: 'restrict' }),
+    categoryId: uuid('category_id')
+      .notNull()
+      .references(() => menuCategories.id, { onDelete: 'restrict' }),
+    name: text('name').notNull(),
+    description: text('description').notNull().default(''),
+    /** 单位是分（38 元存 3800）。整数，后面服务端算总价不会有浮点误差 */
+    priceCents: integer('price_cents').notNull(),
+    /** 能比大小的辣度：0 不辣、1 微辣、2 中辣、3 特辣 */
+    spicyLevel: integer('spicy_level').notNull().default(0),
+    /** 只放 MENU_TAGS 里的英文 key，不在库里用枚举（以后加标签不用改表） */
+    tags: text('tags')
+      .array()
+      .notNull()
+      .default(sql`'{}'::text[]`)
+      .$type<MenuTag[]>(),
+    /** false 就是下架 */
+    isAvailable: boolean('is_available').notNull().default(true),
+    sortOrder: integer('sort_order').notNull().default(0),
+    ...timestamps,
+  },
+  (table) => [
+    unique('menu_items_restaurant_id_name_key').on(table.restaurantId, table.name),
+    check('menu_items_price_cents_check', sql`${table.priceCents} >= 0`),
+    check('menu_items_spicy_level_check', sql`${table.spicyLevel} between 0 and 3`),
+  ],
+);
+
 export type Organization = typeof organizations.$inferSelect;
 export type NewOrganization = typeof organizations.$inferInsert;
 export type Restaurant = typeof restaurants.$inferSelect;
@@ -114,3 +179,7 @@ export type AgentCode = typeof agentCodes.$inferSelect;
 export type NewAgentCode = typeof agentCodes.$inferInsert;
 export type Session = typeof sessions.$inferSelect;
 export type NewSession = typeof sessions.$inferInsert;
+export type MenuCategory = typeof menuCategories.$inferSelect;
+export type NewMenuCategory = typeof menuCategories.$inferInsert;
+export type MenuItem = typeof menuItems.$inferSelect;
+export type NewMenuItem = typeof menuItems.$inferInsert;

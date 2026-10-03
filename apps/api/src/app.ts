@@ -5,6 +5,7 @@ import Fastify from "fastify";
 
 import { registerAdminRoutes } from "./admin";
 import { registerCodeRoutes } from "./codes";
+import { registerMenuRoutes } from "./menu";
 import { registerSessionRoutes } from "./sessions";
 
 /** 二维码里那条链接的前缀。生成链接的地方一律用传进来的值，不在别处写死地址。 */
@@ -76,6 +77,7 @@ export function buildApp(options: BuildAppOptions = {}) {
     // 公开接口，不挂在 /api/admin 下面
     registerCodeRoutes(app, { db: options.db });
     registerSessionRoutes(app, { db: options.db });
+    registerMenuRoutes(app, { db: options.db });
   }
 
   // 统一错误响应体：{ error: "..." }
