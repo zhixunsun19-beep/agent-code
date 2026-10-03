@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm';
 import {
   boolean,
   check,
+  index,
   integer,
   jsonb,
   pgEnum,
@@ -26,6 +27,7 @@ const timestamps = {
 
 export const agentStatusEnum = pgEnum('agent_status', ['active', 'disabled']);
 export const codeStatusEnum = pgEnum('code_status', ['active', 'disabled']);
+export const messageRoleEnum = pgEnum('message_role', ['user', 'assistant']);
 
 /** 组织（商家主体） */
 export const organizations = pgTable('organizations', {
@@ -105,6 +107,29 @@ export const sessions = pgTable('sessions', {
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
+/**
+ * 会话里的一条消息。
+ *
+ * 和 sessions 一样**只记 created_at，不记 updated_at** —— 消息是追加记录，
+ * 写进去就不会再改，加 updated_at 只会误导。
+ */
+export const messages = pgTable(
+  'messages',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    sessionId: uuid('session_id')
+      .notNull()
+      .references(() => sessions.id, { onDelete: 'restrict' }),
+    role: messageRoleEnum('role').notNull(),
+    content: text('content').notNull(),
+    /** 助手回答记模型名（fake / mimo-v2.6-flash…）；顾客消息为空 */
+    model: text('model'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  // 查「某个会话最近 N 条」走这个索引
+  (table) => [index('messages_session_id_created_at_idx').on(table.sessionId, table.createdAt)],
+);
+
 /** 菜品标签的全部取值。数据库存英文 key，给顾客看的中文由前端/Agent 自己翻 */
 export const MENU_TAGS = [
   'signature', // 招牌
@@ -183,3 +208,5 @@ export type MenuCategory = typeof menuCategories.$inferSelect;
 export type NewMenuCategory = typeof menuCategories.$inferInsert;
 export type MenuItem = typeof menuItems.$inferSelect;
 export type NewMenuItem = typeof menuItems.$inferInsert;
+export type Message = typeof messages.$inferSelect;
+export type NewMessage = typeof messages.$inferInsert;

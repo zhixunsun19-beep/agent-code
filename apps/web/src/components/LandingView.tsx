@@ -2,6 +2,9 @@
 
 import { useEffect, useState } from "react";
 
+// 组件之间用相对路径：vitest 没有配 `@/` 别名解析，用别名测试会直接解析失败
+import { ChatPanel } from "./ChatPanel";
+
 /** 字段和 C04 返回的 ResolvedCode 一致；web 这边自己定义一份，不跨包引后端类型 */
 export type ResolvedCode = {
   code: string;
@@ -39,7 +42,7 @@ export function LandingView({ code }: { code: ResolvedCode }) {
   }, [notice]);
 
   return (
-    <div className="flex min-h-dvh flex-col bg-neutral-50">
+    <div className="flex h-dvh flex-col bg-neutral-50">
       {/* 顶部：餐厅名 · 桌号 · 营业状态 */}
       <header className="border-b border-neutral-200 bg-white px-4 py-3">
         <h1 className="text-base font-semibold text-neutral-900">{code.restaurant.name}</h1>
@@ -52,14 +55,10 @@ export function LandingView({ code }: { code: ResolvedCode }) {
         </p>
       </header>
 
-      {/* 中间：聊天区域，先放一条欢迎语 */}
-      <section className="flex-1 px-4 py-4">
-        <div className="max-w-[85%] rounded-2xl rounded-tl-sm bg-white px-3 py-2 text-sm text-neutral-800 shadow-sm">
-          {greeting}
-        </div>
-      </section>
+      {/* 中间：对话区（欢迎语 + 问答），占满中间并自己滚动 */}
+      <ChatPanel codeId={code.code} greeting={greeting} />
 
-      {/* 底部：四个快捷按钮 + 占位输入框 */}
+      {/* 底部：四个快捷按钮，照旧只提示「即将上线」，不发任何请求 */}
       <footer className="space-y-3 border-t border-neutral-200 bg-white px-4 py-3">
         {notice ? (
           <p role="status" className="text-center text-sm text-neutral-500">
@@ -79,14 +78,6 @@ export function LandingView({ code }: { code: ResolvedCode }) {
             </button>
           ))}
         </div>
-
-        <input
-          type="text"
-          disabled
-          placeholder="聊天功能即将上线"
-          aria-label="聊天输入"
-          className="w-full rounded-xl border border-neutral-200 bg-neutral-100 px-3 py-2 text-sm text-neutral-400"
-        />
       </footer>
     </div>
   );

@@ -1,5 +1,10 @@
 import path from "node:path";
 
+import {
+  ModelConfigError,
+  createChatModelFromEnv,
+  type ChatModel,
+} from "@agent-code/agent-core";
 import { createDb } from "@agent-code/db";
 import { config } from "dotenv";
 
@@ -15,16 +20,42 @@ if (!databaseUrl) {
   throw new Error("缺少 DATABASE_URL：请先在仓库根目录执行 `cp .env.example .env`");
 }
 
+/**
+ * 配置错了就在启动时退出并说清原因 —— 不然要等顾客发第一条消息才崩。
+ *
+ * 写成函数是为了让 TS 看清「要么返回、要么退出」，避免 `let` + 先声明后赋值
+ * 触发「使用前可能未赋值」。
+ */
+function loadChatModel(): ChatModel {
+  try {
+    return createChatModelFromEnv(process.env);
+  } catch (error) {
+    if (error instanceof ModelConfigError) {
+      // 错误信息里只有变量名，没有值；key 不会被打出来
+      console.error(`模型配置错误：${error.message}`);
+      process.exit(1);
+    }
+
+    throw error;
+  }
+}
+
+const chatModel = loadChatModel();
+
 const db = createDb(databaseUrl);
 const app = buildApp({
   db,
   adminToken: process.env.ADMIN_TOKEN ?? "",
   webBaseUrl: process.env.WEB_BASE_URL,
+  chatModel,
 });
 
 const start = async () => {
   try {
     await app.listen({ port, host: "0.0.0.0" });
+
+    // 只打 provider 和模型名 —— 不打 key、不打 baseUrl
+    app.log.info({ provider: chatModel.provider, model: chatModel.modelName }, "模型已就绪");
   } catch (err) {
     app.log.error(err);
     process.exit(1);

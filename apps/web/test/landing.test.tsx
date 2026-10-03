@@ -1,8 +1,10 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { CodeErrorView } from "../src/components/CodeErrorView";
 import { LandingView, type ResolvedCode } from "../src/components/LandingView";
+
+const SESSION_KEY = "agent-code:session:AC-T00003";
 
 const baseCode: ResolvedCode = {
   code: "AC-T00003",
@@ -17,9 +19,22 @@ const baseCode: ResolvedCode = {
   table: { id: "table-3", label: "3" },
 };
 
+/** 普通对象当假响应，不依赖全局 Response */
+type FakeResponse = { ok: boolean; status: number; json: () => Promise<unknown> };
+
+function jsonResponse(status: number, payload: unknown): FakeResponse {
+  return { ok: status >= 200 && status < 300, status, json: async () => payload };
+}
+
+function typeAndSend(text: string) {
+  fireEvent.change(screen.getByLabelText("聊天输入"), { target: { value: text } });
+  fireEvent.click(screen.getByText("发送"));
+}
+
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  window.localStorage.clear();
 });
 
 describe("LandingView", () => {
@@ -56,10 +71,181 @@ describe("LandingView", () => {
     vi.stubGlobal("fetch", fetchSpy);
 
     render(<LandingView code={baseCode} />);
-    fireEvent.click(screen.getByText("看菜单"));
 
-    expect(screen.getByText("即将上线")).toBeDefined();
+    for (const label of ["看菜单", "帮我推荐", "我有忌口", "我的订单"]) {
+      fireEvent.click(screen.getByText(label));
+      expect(screen.getByText("即将上线")).toBeDefined();
+    }
+
     expect(fetchSpy).not.toHaveBeenCalled();
+  });
+});
+
+describe("ChatPanel", () => {
+  it("发送：带上本地会话 id，先显示自己的话，再显示回答", async () => {
+    window.localStorage.setItem(SESSION_KEY, "sess-1");
+
+    const fetchSpy = vi.fn().mockResolvedValue(jsonResponse(200, { reply: "我们晚上 10 点关门" }));
+    vi.stubGlobal("fetch", fetchSpy);
+
+    render(<LandingView code={baseCode} />);
+
+    typeAndSend("你们几点关门");
+
+    expect(await screen.findByText("我们晚上 10 点关门")).toBeDefined();
+
+    // 自己的话也显示出来了
+    expect(screen.getByText("你们几点关门")).toBeDefined();
+
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+    const call = fetchSpy.mock.calls[0];
+    expect(call?.[0]).toBe("/api/sessions/sess-1/messages");
+    expect(call?.[1]).toMatchObject({
+      method: "POST",
+      body: JSON.stringify({ content: "你们几点关门" }),
+    });
+  });
+
+  it("发送中显示「正在输入…」且按钮禁用，回答到了就消失", async () => {
+    window.localStorage.setItem(SESSION_KEY, "sess-1");
+
+    let release: ((value: FakeResponse) => void) | undefined;
+
+    const fetchSpy = vi.fn().mockReturnValue(
+      new Promise<FakeResponse>((resolve) => {
+        release = resolve;
+      }),
+    );
+    vi.stubGlobal("fetch", fetchSpy);
+
+    render(<LandingView code={baseCode} />);
+
+    typeAndSend("你好");
+
+    expect(await screen.findByText("正在输入…")).toBeDefined();
+    expect(screen.getByText("发送")).toHaveProperty("disabled", true);
+
+    release?.(jsonResponse(200, { reply: "好的" }));
+
+    expect(await screen.findByText("好的")).toBeDefined();
+
+    await waitFor(() => {
+      expect(screen.queryByText("正在输入…")).toBeNull();
+    });
+  });
+
+  it("后端 503 → 显示开小差提示", async () => {
+    window.localStorage.setItem(SESSION_KEY, "sess-1");
+
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValue(
+          jsonResponse(503, { error: "model_unavailable", reply: "助手暂时开小差了，请稍后再试" }),
+        ),
+    );
+
+    render(<LandingView code={baseCode} />);
+    typeAndSend("你好");
+
+    expect(await screen.findByText("助手暂时开小差了，请稍后再试")).toBeDefined();
+  });
+
+  it("网络错误 → 也显示开小差提示，不白屏", async () => {
+    window.localStorage.setItem(SESSION_KEY, "sess-1");
+
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("network down")));
+
+    render(<LandingView code={baseCode} />);
+    typeAndSend("你好");
+
+    expect(await screen.findByText("助手暂时开小差了，请稍后再试")).toBeDefined();
+  });
+
+  it("后端 410 → 显示二维码已停用", async () => {
+    window.localStorage.setItem(SESSION_KEY, "sess-1");
+
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse(410, { error: "code_disabled" })));
+
+    render(<LandingView code={baseCode} />);
+    typeAndSend("你好");
+
+    expect(await screen.findByText("这个二维码已停用，请联系服务员")).toBeDefined();
+  });
+
+  it("输入为空或只有空格：按钮禁用，点了也不发请求", () => {
+    const fetchSpy = vi.fn();
+    vi.stubGlobal("fetch", fetchSpy);
+
+    render(<LandingView code={baseCode} />);
+
+    expect(screen.getByText("发送")).toHaveProperty("disabled", true);
+
+    fireEvent.change(screen.getByLabelText("聊天输入"), { target: { value: "   " } });
+
+    expect(screen.getByText("发送")).toHaveProperty("disabled", true);
+
+    fireEvent.click(screen.getByText("发送"));
+
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("本地没有会话：先建会话再用新会话发消息", async () => {
+    const fetchSpy = vi.fn().mockImplementation((url: string) => {
+      if (url === "/api/sessions") {
+        return Promise.resolve(jsonResponse(201, { sessionId: "sess-new" }));
+      }
+
+      return Promise.resolve(jsonResponse(200, { reply: "好的" }));
+    });
+    vi.stubGlobal("fetch", fetchSpy);
+
+    render(<LandingView code={baseCode} />);
+    typeAndSend("你好");
+
+    expect(await screen.findByText("好的")).toBeDefined();
+
+    expect(window.localStorage.getItem(SESSION_KEY)).toBe("sess-new");
+    expect(fetchSpy.mock.calls.map((call) => call[0])).toEqual([
+      "/api/sessions",
+      "/api/sessions/sess-new/messages",
+    ]);
+  });
+
+  it("本地会话过期（404）：清掉重来，只重试一次", async () => {
+    window.localStorage.setItem(SESSION_KEY, "sess-old");
+
+    const urls: string[] = [];
+
+    const fetchSpy = vi.fn().mockImplementation((url: string) => {
+      urls.push(url);
+
+      if (url === "/api/sessions/sess-old/messages") {
+        return Promise.resolve(jsonResponse(404, { error: "session_not_found" }));
+      }
+
+      if (url === "/api/sessions") {
+        return Promise.resolve(jsonResponse(201, { sessionId: "sess-new" }));
+      }
+
+      return Promise.resolve(jsonResponse(200, { reply: "好的" }));
+    });
+    vi.stubGlobal("fetch", fetchSpy);
+
+    render(<LandingView code={baseCode} />);
+    typeAndSend("你好");
+
+    expect(await screen.findByText("好的")).toBeDefined();
+
+    expect(window.localStorage.getItem(SESSION_KEY)).toBe("sess-new");
+    expect(urls.filter((url) => url === "/api/sessions/sess-old/messages")).toHaveLength(1);
+    expect(urls).toEqual([
+      "/api/sessions/sess-old/messages",
+      "/api/sessions",
+      "/api/sessions/sess-new/messages",
+    ]);
   });
 });
 

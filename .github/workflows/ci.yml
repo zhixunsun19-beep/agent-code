@@ -26,6 +26,8 @@ jobs:
     env:
       DATABASE_URL: postgres://agentcode:agentcode@localhost:5432/agentcode
       ADMIN_TOKEN: ci-test-token-not-a-secret
+      # 测试一律走假模型，不需要 key、不联网、不花钱
+      MODEL_PROVIDER: fake
 
     steps:
       - uses: actions/checkout@v4

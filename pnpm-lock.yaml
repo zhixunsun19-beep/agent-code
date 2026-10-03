@@ -224,6 +224,9 @@ importers:
 
   apps/api:
     dependencies:
+      '@agent-code/agent-core':
+        specifier: workspace:*
+        version: link:../../packages/agent-core
       '@agent-code/agent-resolver':
         specifier: workspace:*
         version: link:../../packages/agent-resolver
@@ -319,9 +322,15 @@ importers:
 
   packages/agent-core:
     devDependencies:
+      '@types/node':
+        specifier: ^22.15.0
+        version: 22.20.4
       typescript:
         specifier: ^5.8.0
         version: 5.9.3
+      vitest:
+        specifier: ^3.2.7
+        version: 3.2.7(@types/node@22.20.4)(jiti@2.7.0)(jsdom@26.1.0)(lightningcss@1.32.0)(tsx@4.23.15)
 
   packages/agent-resolver:
     dependencies:

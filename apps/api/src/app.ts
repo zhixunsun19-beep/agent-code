@@ -1,3 +1,4 @@
+import { createFakeChatModel, type ChatModel } from "@agent-code/agent-core";
 import type { Db } from "@agent-code/db";
 import Ajv from "ajv";
 import addFormats from "ajv-formats";
@@ -5,6 +6,7 @@ import Fastify from "fastify";
 
 import { registerAdminRoutes } from "./admin";
 import { registerCodeRoutes } from "./codes";
+import { registerConversationRoutes } from "./conversation";
 import { registerMenuRoutes } from "./menu";
 import { registerSessionRoutes } from "./sessions";
 
@@ -17,6 +19,8 @@ export type BuildAppOptions = {
   db?: Db;
   adminToken?: string;
   webBaseUrl?: string;
+  /** 不传就用假模型 —— 测试和默认启动都不会联网、不需要 key */
+  chatModel?: ChatModel;
 };
 
 /**
@@ -78,6 +82,10 @@ export function buildApp(options: BuildAppOptions = {}) {
     registerCodeRoutes(app, { db: options.db });
     registerSessionRoutes(app, { db: options.db });
     registerMenuRoutes(app, { db: options.db });
+    registerConversationRoutes(app, {
+      db: options.db,
+      chatModel: options.chatModel ?? createFakeChatModel(),
+    });
   }
 
   // 统一错误响应体：{ error: "..." }
