@@ -1,12 +1,21 @@
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 
-import { MENU_TAGS, createDb, menuCategories, menuItems, restaurants } from "@agent-code/db";
+import {
+  MENU_TAGS,
+  agentCodes,
+  agents,
+  createDb,
+  menuCategories,
+  menuItems,
+  restaurants,
+} from "@agent-code/db";
 import { and, asc, eq, sql } from "drizzle-orm";
 import { config } from "dotenv";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { buildApp } from "../src/app";
+import { getMenuItem, getRestaurantMenu } from "../src/menu";
 
 // 测试由根目录的 `pnpm -r --if-present test` 启动，cwd 就是本包目录，仓库根在它上两级。
 const repoRoot = path.resolve(process.cwd(), "../..");
@@ -27,6 +36,22 @@ const app = buildApp({ logger: false, db });
 /** 一个格式合法但库里不存在的 uuid，用来冒充「别家餐厅」 */
 const MISSING_RESTAURANT_ID = "99999999-9999-4999-8999-999999999999";
 
+/**
+ * 本文件专用的一次性数据，uuid 写死方便清理，也不会和种子撞车。
+ * 第二家店存在的意义：证明「川味小馆的菜单里不会混进别家的菜」是真的在比对数据，
+ * 而不是因为库里根本没有第二家店而空过。
+ */
+const TEMP = {
+  restaurantId: "7e570000-0000-4000-8000-000000000001",
+  categoryId: "7e570000-0000-4000-8000-000000000002",
+  itemId: "7e570000-0000-4000-8000-000000000003",
+  agentId: "7e570000-0000-4000-8000-000000000004",
+  codeRowId: "7e570000-0000-4000-8000-000000000005",
+} as const;
+
+const TEMP_CODE_ID = "AC-TESTMN1";
+const OTHER_ITEM_NAME = "C07b测试店专属菜";
+
 type MenuEntry = {
   id: string;
   name: string;
@@ -44,47 +69,81 @@ type MenuSection = {
 
 let restaurantId = "";
 
+/** 按外键顺序删干净，只碰这几个写死的 id，种子数据一条都不动 */
+async function cleanupTemp(): Promise<void> {
+  await db.delete(agentCodes).where(eq(agentCodes.id, TEMP.codeRowId));
+  await db.delete(agents).where(eq(agents.id, TEMP.agentId));
+  await db.delete(menuItems).where(eq(menuItems.id, TEMP.itemId));
+  await db.delete(menuCategories).where(eq(menuCategories.id, TEMP.categoryId));
+  await db.delete(restaurants).where(eq(restaurants.id, TEMP.restaurantId));
+}
+
 beforeAll(async () => {
-  const [row] = await db
-    .select({ id: restaurants.id })
+  // 先清一次：万一上次跑到一半挂了，残渣会让下面的 insert 撞主键
+  await cleanupTemp();
+
+  const [seedRestaurant] = await db
+    .select({ id: restaurants.id, organizationId: restaurants.organizationId })
     .from(restaurants)
     .where(eq(restaurants.name, "川味小馆"))
     .limit(1);
 
-  if (!row) {
+  if (!seedRestaurant) {
     throw new Error("种子数据里找不到「川味小馆」，先在仓库根目录跑 pnpm db:seed");
   }
 
-  restaurantId = row.id;
+  restaurantId = seedRestaurant.id;
+
+  // 第二家店。分类名**故意也叫「凉菜」**：验证分组不会按名字把两家店混到一起。
+  await db.insert(restaurants).values({
+    id: TEMP.restaurantId,
+    organizationId: seedRestaurant.organizationId,
+    name: "C07b 测试餐厅",
+    address: "上海市黄浦区测试路 1 号",
+  });
+
+  await db.insert(menuCategories).values({
+    id: TEMP.categoryId,
+    restaurantId: TEMP.restaurantId,
+    name: "凉菜",
+    sortOrder: 10,
+  });
+
+  await db.insert(menuItems).values({
+    id: TEMP.itemId,
+    restaurantId: TEMP.restaurantId,
+    categoryId: TEMP.categoryId,
+    name: OTHER_ITEM_NAME,
+    description: "只属于第二家店的测试菜",
+    priceCents: 1000,
+    spicyLevel: 0,
+    tags: ["vegetarian"],
+    isAvailable: true,
+    sortOrder: 10,
+  });
 });
 
 afterAll(async () => {
+  await cleanupTemp();
   await app.close();
   await db.$client.end();
 });
 
-// 这个文件只读不写：绝不改任何菜的上下架。中途失败才不会把种子数据弄脏
-// （onConflictDoNothing 不会把改过的行改回来）。
-function getMenu() {
-  return app.inject({ method: "GET", url: `/api/restaurants/${restaurantId}/menu` });
-}
-
-function getMenuItem(itemId: string) {
-  return app.inject({
-    method: "GET",
-    url: `/api/restaurants/${restaurantId}/menu-items/${itemId}`,
-  });
+/** code 段必须是已经编码好的（调用方负责 encodeURIComponent） */
+function requestMenuByCode(code: string, headers?: Record<string, string>) {
+  return app.inject({ method: "GET", url: `/api/codes/${code}/menu`, headers });
 }
 
 function collectItems(body: { categories: MenuSection[] }): MenuEntry[] {
   return body.categories.flatMap((category) => category.items);
 }
 
-async function findItemId(name: string): Promise<string> {
+/** 按菜名查种子菜的 id —— 一定同时限定是川味小馆的，因为库里还有第二家店 */
+async function findSeedItemId(name: string): Promise<string> {
   const [row] = await db
     .select({ id: menuItems.id })
     .from(menuItems)
-    .where(eq(menuItems.name, name))
+    .where(and(eq(menuItems.restaurantId, restaurantId), eq(menuItems.name, name)))
     .limit(1);
 
   if (!row) {
@@ -94,9 +153,23 @@ async function findItemId(name: string): Promise<string> {
   return row.id;
 }
 
-describe("GET /api/restaurants/:restaurantId/menu", () => {
-  it("200：餐厅、币种、五个分类都对，每个分类都有菜", async () => {
-    const response = await getMenu();
+async function findSeedCategoryId(name: string): Promise<string> {
+  const [row] = await db
+    .select({ id: menuCategories.id })
+    .from(menuCategories)
+    .where(and(eq(menuCategories.restaurantId, restaurantId), eq(menuCategories.name, name)))
+    .limit(1);
+
+  if (!row) {
+    throw new Error(`种子数据里找不到分类「${name}」`);
+  }
+
+  return row.id;
+}
+
+describe("GET /api/codes/:codeId/menu", () => {
+  it("AC-T00001 → 200，餐厅、币种、五个分类都对，每个分类都有菜", async () => {
+    const response = await requestMenuByCode("AC-T00001");
 
     expect(response.statusCode).toBe(200);
 
@@ -117,7 +190,7 @@ describe("GET /api/restaurants/:restaurantId/menu", () => {
   });
 
   it("下架的菜一条都不出现", async () => {
-    const response = await getMenu();
+    const response = await requestMenuByCode("AC-T00001");
     expect(response.statusCode).toBe(200);
 
     const body = response.json();
@@ -128,7 +201,6 @@ describe("GET /api/restaurants/:restaurantId/menu", () => {
       .from(menuItems)
       .where(and(eq(menuItems.restaurantId, restaurantId), eq(menuItems.isAvailable, true)));
 
-    // 返回的菜数正好等于库里在售的菜数
     expect(returnedIds).toHaveLength(available?.value ?? 0);
 
     const unavailable = await db
@@ -148,7 +220,7 @@ describe("GET /api/restaurants/:restaurantId/menu", () => {
   });
 
   it("每道菜：价格是整数分、辣度 0–3、标签都在 MENU_TAGS 里", async () => {
-    const response = await getMenu();
+    const response = await requestMenuByCode("AC-T00001");
     const items = collectItems(response.json());
 
     expect(items.length).toBeGreaterThan(0);
@@ -176,7 +248,7 @@ describe("GET /api/restaurants/:restaurantId/menu", () => {
   });
 
   it("菜品字段正好 6 个，响应里没有内部字段", async () => {
-    const response = await getMenu();
+    const response = await requestMenuByCode("AC-T00001");
     const body = response.json();
 
     for (const item of collectItems(body)) {
@@ -204,7 +276,7 @@ describe("GET /api/restaurants/:restaurantId/menu", () => {
   });
 
   it("分类里的菜按数据库的 sort_order, name 顺序返回", async () => {
-    const response = await getMenu();
+    const response = await requestMenuByCode("AC-T00001");
     const body = response.json();
 
     const hot = (body.categories as MenuSection[]).find((category) => category.name === "热菜");
@@ -224,7 +296,7 @@ describe("GET /api/restaurants/:restaurantId/menu", () => {
   });
 
   it("标签和辣度覆盖齐全", async () => {
-    const response = await getMenu();
+    const response = await requestMenuByCode("AC-T00001");
     const items = collectItems(response.json());
 
     const countTag = (tag: string) => items.filter((item) => item.tags.includes(tag)).length;
@@ -235,73 +307,164 @@ describe("GET /api/restaurants/:restaurantId/menu", () => {
     expect(items.filter((item) => item.spicyLevel === 3).length).toBeGreaterThanOrEqual(1);
   });
 
-  it("restaurantId 不是 uuid → 400 invalid_request", async () => {
-    const response = await app.inject({ method: "GET", url: "/api/restaurants/not-a-uuid/menu" });
-
-    expect(response.statusCode).toBe(400);
-    expect(response.json()).toEqual({ error: "invalid_request" });
-  });
-
-  it("餐厅不存在 → 404 restaurant_not_found", async () => {
-    const response = await app.inject({
-      method: "GET",
-      url: `/api/restaurants/${MISSING_RESTAURANT_ID}/menu`,
-    });
-
-    expect(response.statusCode).toBe(404);
-    expect(response.json()).toEqual({ error: "restaurant_not_found" });
-  });
-
-  it("带乱写的 Authorization 头照样 200（公开接口）", async () => {
-    const response = await app.inject({
-      method: "GET",
-      url: `/api/restaurants/${restaurantId}/menu`,
-      headers: { authorization: "Bearer totally-wrong-token" },
-    });
-
-    expect(response.statusCode).toBe(200);
-  });
-});
-
-describe("GET /api/restaurants/:restaurantId/menu-items/:itemId", () => {
-  it("麻婆豆腐 → 200，价格、辣度、分类都对", async () => {
-    const response = await getMenuItem(await findItemId("麻婆豆腐"));
-
+  it("跨餐厅不串：第二家店的菜不出现在川味小馆的菜单里", async () => {
+    const response = await requestMenuByCode("AC-T00001");
     expect(response.statusCode).toBe(200);
 
     const body = response.json();
-    expect(body.name).toBe("麻婆豆腐");
-    expect(body.priceCents).toBe(2800);
-    expect(body.spicyLevel).toBe(2);
-    expect(body.category.name).toBe("热菜");
+    const items = collectItems(body);
+
+    for (const item of items) {
+      expect(item.id).not.toBe(TEMP.itemId);
+    }
+
+    const raw = JSON.stringify(body);
+    expect(raw).not.toContain(OTHER_ITEM_NAME);
+    expect(raw).not.toContain(TEMP.restaurantId);
+    expect(raw).not.toContain(TEMP.categoryId);
+
+    // 两家店都有叫「凉菜」的分类，川味小馆这边仍然是它自己的 4 道
+    const cold = (body.categories as MenuSection[]).find((category) => category.name === "凉菜");
+
+    expect(cold?.id).toBe(await findSeedCategoryId("凉菜"));
+    expect(cold?.items).toHaveLength(4);
   });
 
-  it("下架的毛血旺 → 404 menu_item_not_found", async () => {
-    const response = await getMenuItem(await findItemId("毛血旺"));
+  it("AC-DISABLED（码已停用）→ 410 code_disabled", async () => {
+    const response = await requestMenuByCode("AC-DISABLED");
 
-    expect(response.statusCode).toBe(404);
-    expect(response.json()).toEqual({ error: "menu_item_not_found" });
+    expect(response.statusCode).toBe(410);
+    expect(response.json()).toEqual({ error: "code_disabled" });
   });
 
-  it("拿本店菜品的 id 去问别家餐厅 → 404（不区分「不是你的菜」）", async () => {
-    const response = await app.inject({
-      method: "GET",
-      url: `/api/restaurants/${MISSING_RESTAURANT_ID}/menu-items/${await findItemId("麻婆豆腐")}`,
+  it("码可用时能查；只把助手停用后同一个码也变 410", async () => {
+    // 助手挂在川味小馆下，不挂桌
+    await db.insert(agents).values({
+      id: TEMP.agentId,
+      restaurantId,
+      name: "C07b 临时助手",
+      status: "active",
     });
 
-    expect(response.statusCode).toBe(404);
-    expect(response.json()).toEqual({ error: "menu_item_not_found" });
+    await db.insert(agentCodes).values({
+      id: TEMP.codeRowId,
+      codeId: TEMP_CODE_ID,
+      agentId: TEMP.agentId,
+      status: "active",
+    });
+
+    // 先证明这个码本身是好的（此时助手还是 active）
+    const before = await requestMenuByCode(TEMP_CODE_ID);
+    expect(before.statusCode).toBe(200);
+    expect(before.json().restaurant).toEqual({ id: restaurantId, name: "川味小馆" });
+
+    // 只停用助手，码保持 active
+    await db.update(agents).set({ status: "disabled" }).where(eq(agents.id, TEMP.agentId));
+
+    const after = await requestMenuByCode(TEMP_CODE_ID);
+    expect(after.statusCode).toBe(410);
+    expect(after.json()).toEqual({ error: "code_disabled" });
   });
 
-  it("随机合法 uuid → 404；不是 uuid → 400", async () => {
-    const missing = await getMenuItem(randomUUID());
+  it("码不存在 / 格式不对 → 404 code_not_found（不是 400，也不是 500）", async () => {
+    const samples = [
+      "AC-NOPE0000",
+      encodeURIComponent("ac-t00001"),
+      encodeURIComponent("' OR 1=1"),
+      encodeURIComponent("A".repeat(500)),
+    ];
 
-    expect(missing.statusCode).toBe(404);
-    expect(missing.json()).toEqual({ error: "menu_item_not_found" });
+    for (const sample of samples) {
+      const response = await requestMenuByCode(sample);
 
-    const malformed = await getMenuItem("abc");
+      expect(response.statusCode).toBe(404);
+      expect(response.json()).toEqual({ error: "code_not_found" });
+    }
+  });
 
-    expect(malformed.statusCode).toBe(400);
-    expect(malformed.json()).toEqual({ error: "invalid_request" });
+  it("带乱写的 Authorization 头照样 200（公开接口）", async () => {
+    const response = await requestMenuByCode("AC-T00001", {
+      authorization: "Bearer totally-wrong-token",
+    });
+
+    expect(response.statusCode).toBe(200);
+  });
+
+  it("按餐厅 id 的两个旧公开路由已经删掉（404）", async () => {
+    const menuByRestaurant = await app.inject({
+      method: "GET",
+      url: `/api/restaurants/${restaurantId}/menu`,
+    });
+    expect(menuByRestaurant.statusCode).toBe(404);
+
+    const itemByRestaurant = await app.inject({
+      method: "GET",
+      url: `/api/restaurants/${restaurantId}/menu-items/${await findSeedItemId("麻婆豆腐")}`,
+    });
+    expect(itemByRestaurant.statusCode).toBe(404);
+  });
+});
+
+describe("查询函数直接调用（不走 HTTP，C09 的工具会这样用）", () => {
+  it("getRestaurantMenu(川味小馆) 和接口返回的 body 完全一致", async () => {
+    const response = await requestMenuByCode("AC-T00001");
+    expect(response.statusCode).toBe(200);
+
+    await expect(getRestaurantMenu(db, restaurantId)).resolves.toEqual(response.json());
+  });
+
+  it("getRestaurantMenu(第二家店) 只有它自己那个分类和那 1 道菜", async () => {
+    const menu = await getRestaurantMenu(db, TEMP.restaurantId);
+
+    expect(menu).not.toBeNull();
+    expect(menu?.categories).toHaveLength(1);
+    expect(menu?.categories[0]?.name).toBe("凉菜");
+    expect(menu?.categories[0]?.items).toHaveLength(1);
+    expect(menu?.categories[0]?.items[0]?.name).toBe(OTHER_ITEM_NAME);
+  });
+
+  it("getRestaurantMenu：餐厅不存在或 id 不是 uuid → null（不抛错）", async () => {
+    await expect(getRestaurantMenu(db, MISSING_RESTAURANT_ID)).resolves.toBeNull();
+    await expect(getRestaurantMenu(db, "not-a-uuid")).resolves.toBeNull();
+  });
+
+  it("getMenuItem(麻婆豆腐) 内容对，字段正好 7 个", async () => {
+    const item = await getMenuItem(db, restaurantId, await findSeedItemId("麻婆豆腐"));
+
+    expect(item).not.toBeNull();
+    expect(item?.priceCents).toBe(2800);
+    expect(item?.spicyLevel).toBe(2);
+    expect(item?.category.name).toBe("热菜");
+
+    expect(Object.keys(item ?? {}).sort()).toEqual([
+      "category",
+      "description",
+      "id",
+      "name",
+      "priceCents",
+      "spicyLevel",
+      "tags",
+    ]);
+  });
+
+  it("getMenuItem(下架的毛血旺) → null", async () => {
+    await expect(getMenuItem(db, restaurantId, await findSeedItemId("毛血旺"))).resolves.toBeNull();
+  });
+
+  it("getMenuItem：别家店的菜返回 null，但问对餐厅就查得到", async () => {
+    await expect(getMenuItem(db, restaurantId, TEMP.itemId)).resolves.toBeNull();
+
+    const own = await getMenuItem(db, TEMP.restaurantId, TEMP.itemId);
+
+    expect(own).not.toBeNull();
+    expect(own?.name).toBe(OTHER_ITEM_NAME);
+  });
+
+  it("getMenuItem：餐厅不存在 / 菜不存在 / id 不是 uuid → null（不抛错）", async () => {
+    await expect(
+      getMenuItem(db, MISSING_RESTAURANT_ID, await findSeedItemId("麻婆豆腐")),
+    ).resolves.toBeNull();
+    await expect(getMenuItem(db, restaurantId, randomUUID())).resolves.toBeNull();
+    await expect(getMenuItem(db, restaurantId, "abc")).resolves.toBeNull();
   });
 });

@@ -1,3 +1,4 @@
+import { resolveCode } from "@agent-code/agent-resolver";
 import {
   menuCategories,
   menuItems,
@@ -36,15 +37,27 @@ export type MenuItemDetail = MenuEntry & {
 };
 
 /**
+ * uuid 形状。id 格式不对就直接返回，不把非法值丢给 Postgres
+ * —— 否则会报 `invalid input syntax for type uuid` 变成 500。
+ * C09 里 AI 传进来的 id 可能是随便写的字符串，这层挡在前面。
+ */
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
  * 按分类分好组的在售菜单。
  *
- * 餐厅不存在返回 null；餐厅存在但一道在售的菜都没有，返回 `categories: []`。
+ * 餐厅不存在（或 restaurantId 不是 uuid）返回 null；
+ * 餐厅存在但一道在售的菜都没有，返回 `categories: []`。
  * 用 innerJoin 连 menu_items，所以「一道在售的菜都没有的分类」自然不会出现。
  */
 export async function getRestaurantMenu(
   db: Db,
   restaurantId: string,
 ): Promise<RestaurantMenu | null> {
+  if (!UUID_PATTERN.test(restaurantId)) {
+    return null;
+  }
+
   const [restaurant] = await db
     .select({ id: restaurants.id, name: restaurants.name })
     .from(restaurants)
@@ -72,8 +85,14 @@ export async function getRestaurantMenu(
       menuItems,
       and(eq(menuItems.categoryId, menuCategories.id), eq(menuItems.isAvailable, true)),
     )
-    // 菜品归属由分类决定（种子测试会保证两者一致），这里只按分类过滤餐厅
-    .where(eq(menuCategories.restaurantId, restaurantId))
+    // 分类和菜品两边都按餐厅过滤，双保险：万一某道菜的 restaurant_id 和它分类的不一致，
+    // 也不会顺着分类漏进别家餐厅的菜单里。
+    .where(
+      and(
+        eq(menuCategories.restaurantId, restaurantId),
+        eq(menuItems.restaurantId, restaurantId),
+      ),
+    )
     .orderBy(
       asc(menuCategories.sortOrder),
       asc(menuCategories.name),
@@ -112,12 +131,19 @@ export async function getRestaurantMenu(
 /**
  * 只找「属于这家餐厅、并且在售」的菜。
  * 不存在 / 已下架 / 别家店的，统一返回 null —— 不告诉外面「这道菜存在但下架了」。
+ * id 不是 uuid 也返回 null，不查库。
+ *
+ * 这是给后端内部（C09 的 AI 工具）用的，不对外开路由。
  */
 export async function getMenuItem(
   db: Db,
   restaurantId: string,
   itemId: string,
 ): Promise<MenuItemDetail | null> {
+  if (!UUID_PATTERN.test(restaurantId) || !UUID_PATTERN.test(itemId)) {
+    return null;
+  }
+
   const [row] = await db
     .select({
       id: menuItems.id,
@@ -155,62 +181,43 @@ export async function getMenuItem(
   };
 }
 
-// ------------------------------------------------------------------ JSON Schema
-
-const menuParamsSchema = {
-  type: "object",
-  required: ["restaurantId"],
-  additionalProperties: false,
-  properties: { restaurantId: { type: "string", format: "uuid" } },
-};
-
-const menuItemParamsSchema = {
-  type: "object",
-  required: ["restaurantId", "itemId"],
-  additionalProperties: false,
-  properties: {
-    restaurantId: { type: "string", format: "uuid" },
-    itemId: { type: "string", format: "uuid" },
-  },
-};
-
 /**
  * 公开的菜单接口。
  *
- * 挂在 /api/admin 前缀**外面**，不需要管理员 token —— 看菜单的是顾客。
- * 路径参数写 schema：格式不对会被统一错误处理变成 400 invalid_request。
- * 单道菜也挂在餐厅下面，以后 Agent 只能查「当前这家店」的菜。
+ * **必须通过码来查**，不接受餐厅 id —— 码停用了菜单就跟着查不到，
+ * 否则别人只要知道餐厅 id 就能绕过停用。
+ * 挂在 /api/admin 前缀**外面**，不需要管理员 token：看菜单的是顾客。
+ *
+ * 故意不写 params schema：格式不对（小写、超长、中文、注入串）要由 resolveCode
+ * 判成 404 `code_not_found`，而不是 schema 校验失败的 400。状态码和响应体形状
+ * 与 GET /api/codes/:codeId 完全一致。
+ *
+ * 单道菜**不对外开放**，只给后端内部调用上面的 getMenuItem（C09 的 get_menu_item 工具）。
  */
 export function registerMenuRoutes(app: FastifyInstance, options: { db: Db }): void {
   const { db } = options;
 
-  app.get<{ Params: { restaurantId: string } }>(
-    "/api/restaurants/:restaurantId/menu",
-    { schema: { params: menuParamsSchema } },
-    async (request, reply) => {
-      const menu = await getRestaurantMenu(db, request.params.restaurantId);
+  app.get<{ Params: { codeId: string } }>("/api/codes/:codeId/menu", async (request, reply) => {
+    const result = await resolveCode(db, request.params.codeId);
 
-      if (!menu) {
-        reply.code(404).send({ error: "restaurant_not_found" });
-        return;
-      }
+    if (result.status === "disabled") {
+      reply.code(410).send({ error: "code_disabled" });
+      return;
+    }
 
-      reply.send(menu);
-    },
-  );
+    if (result.status === "not_found") {
+      reply.code(404).send({ error: "code_not_found" });
+      return;
+    }
 
-  app.get<{ Params: { restaurantId: string; itemId: string } }>(
-    "/api/restaurants/:restaurantId/menu-items/:itemId",
-    { schema: { params: menuItemParamsSchema } },
-    async (request, reply) => {
-      const item = await getMenuItem(db, request.params.restaurantId, request.params.itemId);
+    const menu = await getRestaurantMenu(db, result.data.restaurant.id);
 
-      if (!item) {
-        reply.code(404).send({ error: "menu_item_not_found" });
-        return;
-      }
+    // 码有效但餐厅查不出菜单，理论上不会发生；真发生了也不对外暴露原因
+    if (!menu) {
+      reply.code(404).send({ error: "code_not_found" });
+      return;
+    }
 
-      reply.send(item);
-    },
-  );
+    reply.send(menu);
+  });
 }

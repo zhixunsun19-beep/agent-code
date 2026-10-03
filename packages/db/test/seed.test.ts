@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import path from "node:path";
 
 import { config } from "dotenv";
-import { eq, ne, sql } from "drizzle-orm";
+import { and, arrayContains, eq, ne, sql } from "drizzle-orm";
 import type { PgTable } from "drizzle-orm/pg-core";
 import { afterAll, describe, expect, it } from "vitest";
 
@@ -14,6 +14,7 @@ import {
   menuItems,
   restaurants,
   tables,
+  type MenuTag,
 } from "../src/index";
 
 // 测试由根目录的 `pnpm -r --if-present test` 启动，cwd 就是本包目录，仓库根在它上两级。
@@ -42,6 +43,7 @@ const expectedCounts = {
   menuCategories: 5,
   menuItems: 22,
   availableMenuItems: 20,
+  unavailableMenuItems: 2,
 };
 
 async function countRows(table: PgTable): Promise<number> {
@@ -65,6 +67,23 @@ async function countAvailableMenuItems(): Promise<number> {
   return row?.value ?? 0;
 }
 
+async function countUnavailableMenuItems(): Promise<number> {
+  const [row] = await db
+    .select({ value: sql<number>`count(*)::int` })
+    .from(menuItems)
+    .where(eq(menuItems.isAvailable, false));
+  return row?.value ?? 0;
+}
+
+/** 在售菜里带某个标签的条数。参数收窄成 MenuTag，`[tag]` 才推得成 MenuTag[] */
+async function countAvailableTagged(tag: MenuTag): Promise<number> {
+  const [row] = await db
+    .select({ value: sql<number>`count(*)::int` })
+    .from(menuItems)
+    .where(and(eq(menuItems.isAvailable, true), arrayContains(menuItems.tags, [tag])));
+  return row?.value ?? 0;
+}
+
 async function readCounts() {
   return {
     restaurants: await countRows(restaurants),
@@ -76,6 +95,7 @@ async function readCounts() {
     menuCategories: await countRows(menuCategories),
     menuItems: await countRows(menuItems),
     availableMenuItems: await countAvailableMenuItems(),
+    unavailableMenuItems: await countUnavailableMenuItems(),
   };
 }
 
@@ -103,5 +123,22 @@ describe("种子数据", () => {
       .where(ne(menuItems.restaurantId, menuCategories.restaurantId));
 
     expect(row?.value ?? 0).toBe(0);
+  });
+
+  it("下架的菜里至少一道不辣", async () => {
+    const [row] = await db
+      .select({ value: sql<number>`count(*)::int` })
+      .from(menuItems)
+      .where(and(eq(menuItems.isAvailable, false), eq(menuItems.spicyLevel, 0)));
+
+    // 老鸭汤是下架的辣度 0；「不吃辣」的场景不能只剩辣菜可选
+    expect(row?.value ?? 0).toBeGreaterThanOrEqual(1);
+  });
+
+  it("在售菜的标签数量够用", async () => {
+    // 用 >=，不要写死成等于当前值 —— 以后加菜不该让这条误报
+    expect(await countAvailableTagged("contains_cilantro")).toBeGreaterThanOrEqual(4);
+    expect(await countAvailableTagged("contains_peanut")).toBeGreaterThanOrEqual(2);
+    expect(await countAvailableTagged("vegetarian")).toBeGreaterThanOrEqual(4);
   });
 });
