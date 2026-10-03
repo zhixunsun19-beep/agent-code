@@ -212,6 +212,10 @@ describe("POST /api/sessions/:sessionId/messages", () => {
     expect(call.system).toContain("11:00-22:00");
     expect(call.system).toContain("当前是否营业：营业中");
     expect(call.system).toContain("不要编造菜名");
+    // C10b 补的两条硬规则：不许引用历史对话里的价格、账单必须照抄 bill_text
+    expect(call.system).toContain("历史对话里出现过的菜名和价格一律不算数");
+    expect(call.system).toContain("必须在这一轮先调用工具取数");
+    expect(call.system).toContain("逐字照抄结果里的 bill_text 字段");
     expect(call.message).toBe("你们几点关门");
   });
 

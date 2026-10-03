@@ -627,17 +627,88 @@ describe("工具调用：攻击与边界", () => {
   it("回答里的花括号 / 「调用」字眼不是故障：200、原样存库、不新增日志", async () => {
     const sessionId = await createSession("AC-T00003");
 
-    fake.script([{ content: "本店招牌{水煮鱼}，可以调用服务员" }]);
+    // 故意不含菜名和金额：这条测的是「花括号和『调用』不会被误判成故障」，
+    // 而「没调工具就讲菜名或金额」现在会被服务端拦住（另有用例覆盖），两件事不要混。
+    fake.script([{ content: "本店招牌菜请见{菜单}，可以调用服务员" }]);
 
-    const response = await sendMessage(sessionId, "有什么招牌菜");
+    const response = await sendMessage(sessionId, "你们有什么招牌菜");
 
     expect(response.statusCode).toBe(200);
-    expect(response.json()).toEqual({ reply: "本店招牌{水煮鱼}，可以调用服务员" });
+    expect(response.json()).toEqual({ reply: "本店招牌菜请见{菜单}，可以调用服务员" });
     expect(await toolLog(sessionId)).toHaveLength(0);
     expect(await messageContents(sessionId)).toEqual([
-      "有什么招牌菜",
-      "本店招牌{水煮鱼}，可以调用服务员",
+      "你们有什么招牌菜",
+      "本店招牌菜请见{菜单}，可以调用服务员",
     ]);
+  });
+
+  it("没调工具就报菜名和价格 → 提醒重问一次，拿到工具结果才作答", async () => {
+    const sessionId = await createSession("AC-T00003");
+
+    fake.script([
+      // 第 1 轮：凭记忆报菜名和价格，故意不带任何工具申请
+      { content: "本店有鱼香茄子 26 元、麻婆豆腐 18 元" },
+      // 被提醒后重问：这次先查菜单
+      { toolCalls: [{ name: "get_menu" }] },
+      { content: "我们有拍黄瓜等素菜" },
+    ]);
+
+    const response = await sendMessage(sessionId, "我们 2 个人吃素");
+
+    expect(response.statusCode).toBe(200);
+    // 编出来的那句没有被采信，最终回的是拿到工具结果之后的回答
+    expect(response.json()).toEqual({ reply: "我们有拍黄瓜等素菜" });
+    expect(fake.pendingSteps).toBe(0);
+
+    // 重问那次请求里，system 末尾多了那段提醒
+    expect(fake.calls.at(-2)?.system).toContain("没有调用任何工具");
+
+    const rows = await toolLog(sessionId);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.toolName).toBe("get_menu");
+
+    expect(await messageContents(sessionId)).toEqual(["我们 2 个人吃素", "我们有拍黄瓜等素菜"]);
+  });
+
+  it("提醒之后还是凭记忆回答 → 不采信，回不含菜名和金额的兜底", async () => {
+    const sessionId = await createSession("AC-T00003");
+
+    fake.script([
+      { content: "本店有鱼香茄子 26 元" },
+      { content: "真的，本店有鱼香茄子 26 元" },
+    ]);
+
+    const response = await sendMessage(sessionId, "你们有什么菜");
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({
+      reply: "抱歉，我这边没查到准确的信息，麻烦您把刚才的问题再说一遍？",
+    });
+    expect(fake.pendingSteps).toBe(0);
+    expect(await toolLog(sessionId)).toHaveLength(0);
+
+    // 兜底文案本身不含菜名和金额，所以不会污染下一轮的历史
+    expect(await messageContents(sessionId)).toEqual([
+      "你们有什么菜",
+      "抱歉，我这边没查到准确的信息，麻烦您把刚才的问题再说一遍？",
+    ]);
+  });
+
+  it("问候这类不涉及菜单的回答，不受兜底影响", async () => {
+    const sessionId = await createSession("AC-T00003");
+
+    // fake.calls 是跨用例累积的，只能比增量
+    const before = fake.calls.length;
+
+    fake.script([{ content: "您好，我是 3 号桌的点餐助手，有什么可以帮您？" }]);
+
+    const response = await sendMessage(sessionId, "你好");
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({ reply: "您好，我是 3 号桌的点餐助手，有什么可以帮您？" });
+    expect(fake.pendingSteps).toBe(0);
+    // 只请求了一次：没有被重问
+    expect(fake.calls.length - before).toBe(1);
   });
 });
 

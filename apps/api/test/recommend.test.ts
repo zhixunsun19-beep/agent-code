@@ -15,7 +15,12 @@ import { config } from "dotenv";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { buildApp } from "../src/app";
-import { evaluateRecommendation, type PricedItem } from "../src/recommend";
+import {
+  evaluateRecommendation,
+  formatYuan,
+  renderBillText,
+  type PricedItem,
+} from "../src/recommend";
 
 // 测试由根目录的 `pnpm -r --if-present test` 启动，cwd 就是本包目录，仓库根在它上两级。
 const repoRoot = path.resolve(process.cwd(), "../..");
@@ -334,6 +339,17 @@ describe("recommend_items：正常路径", () => {
       expect(entry.subtotal_cents).toBe((entry.unit_price_cents as number) * (entry.quantity as number));
       expect(dbRow?.spicyLevel).toBe(0);
     }
+
+    // bill_text 是「照抄就不会错」的那份账单：每一项都在、行数正好、合计对得上
+    expect(result.bill_text).toBe(
+      [
+        "糖醋排骨 1 份 48 元",
+        "番茄炒蛋 1 份 22 元",
+        "清炒时蔬 1 份 20 元",
+        "米饭 3 份 9 元",
+        "合计：99 元",
+      ].join("\n"),
+    );
 
     // 日志里的 output 深度等于交回模型的那份，且是 jsonb object
     expect(rows[1]?.output).toEqual(result);
@@ -795,8 +811,38 @@ describe("evaluateRecommendation（不连库）", () => {
         party_size: 1,
         budget_cents: 30001,
         within_budget: true,
+        bill_text: "假菜 1 份 300.01 元\n合计：300.01 元",
       },
     });
+  });
+
+  it("bill_text：每一项都在、每一行都能对上、合计等于 total_cents", () => {
+    const rows: PricedItem[] = [
+      { id: FAKE_UUID, name: "甲菜", priceCents: 1000, spicyLevel: 0, tags: [] },
+      { id: "aaaaaaaa-0000-4000-8000-000000000002", name: "乙菜", priceCents: 250, spicyLevel: 0, tags: [] },
+    ];
+
+    const result = evaluateRecommendation(
+      {
+        party_size: 2,
+        items: [pick(FAKE_UUID, 3), pick("aaaaaaaa-0000-4000-8000-000000000002", 2)],
+      },
+      rows,
+    );
+
+    expect(result.kind).toBe("ok");
+
+    if (result.kind !== "ok") {
+      throw new Error("预期通过");
+    }
+
+    // 整数元不补小数，带角分才保留两位
+    const data = result.data as { bill_text: string };
+
+    expect(data.bill_text).toBe("甲菜 3 份 30 元\n乙菜 2 份 5 元\n合计：35 元");
+    expect(formatYuan(300)).toBe("3");
+    expect(formatYuan(250)).toBe("2.50");
+    expect(renderBillText([], 0)).toBe("合计：0 元");
   });
 
   it("总价正好等于预算 → 通过", () => {

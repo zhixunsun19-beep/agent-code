@@ -64,7 +64,7 @@ export const RECOMMEND_ITEMS_SCHEMA: Record<string, unknown> = {
 };
 
 export const RECOMMEND_ITEMS_DESCRIPTION =
-  "把你从 get_menu 结果里挑好的菜交给服务端核算。只传菜品 id 和份数，不要传任何价格或总价——单价、小计、总价、是否超预算、是否符合忌口都由服务端按数据库计算和检查。budget_cents 的单位是分（300 元就是 30000）。通过时返回每道菜的 name、unit_price_cents、quantity、subtotal_cents，以及 total_cents、party_size、budget_cents、within_budget；不通过时返回 error：invalid_arguments（参数不对）、item_not_found（item_ids 是查不到的菜品 id）、constraint_violation（violations 列出哪道菜违反了哪条忌口）、over_budget（total_cents 是实际总价，budget_cents 是预算）。不通过时请换菜或调整份数后再调用。";
+  "把你从 get_menu 结果里挑好的菜交给服务端核算。只传菜品 id 和份数，不要传任何价格或总价——单价、小计、总价、是否超预算、是否符合忌口都由服务端按数据库计算和检查。budget_cents 的单位是分（300 元就是 30000）。通过时返回每道菜的 name、unit_price_cents、quantity、subtotal_cents，以及 total_cents、party_size、budget_cents、within_budget，还有一个 bill_text——那是服务端渲染好的中文账单，回给顾客时必须逐字照抄它的内容，不要自己重写、不要漏项、不要改数字。不通过时返回 error：invalid_arguments（参数不对）、item_not_found（item_ids 是查不到的菜品 id）、constraint_violation（violations 列出哪道菜违反了哪条忌口）、over_budget（total_cents 是实际总价，budget_cents 是预算）。不通过时请换菜或调整份数后再调用。";
 
 export type RecommendItemArg = { item_id: string; quantity: number };
 
@@ -146,6 +146,35 @@ export async function loadPricedItems(
     spicyLevel: row.spicyLevel,
     tags: row.tags,
   }));
+}
+
+/** 账单里的一项 */
+export type BillEntry = { name: string; quantity: number; subtotalCents: number };
+
+/**
+ * 分 → 元的展示文本。能整除就是整数（种子里所有价格都是整百），否则保留两位。
+ * 除法只发生在这里的**展示层**，核算全程仍是整数分。
+ */
+export function formatYuan(cents: number): string {
+  const yuan = cents / 100;
+
+  return Number.isInteger(yuan) ? String(yuan) : yuan.toFixed(2);
+}
+
+/**
+ * 把通过的结果渲染成一段中文账单，作为 `bill_text` 交给模型。
+ *
+ * **由服务端渲染、模型只负责照抄** —— 这样「漏列一项」「总额和明细对不上」从结构上
+ * 就不可能发生：模型没有自己组织的余地。纯函数、不连库。
+ */
+export function renderBillText(entries: BillEntry[], totalCents: number): string {
+  const lines = entries.map(
+    (entry) => `${entry.name} ${entry.quantity} 份 ${formatYuan(entry.subtotalCents)} 元`,
+  );
+
+  lines.push(`合计：${formatYuan(totalCents)} 元`);
+
+  return lines.join("\n");
 }
 
 /**
@@ -283,6 +312,15 @@ export function evaluateRecommendation(args: RecommendArgs, rows: PricedItem[]):
       party_size: args.party_size,
       budget_cents: budgetCents,
       within_budget: budgetCents === null ? null : totalCents <= budgetCents,
+      // 渲染好的账单，模型照抄即可（见 renderBillText 的注释）
+      bill_text: renderBillText(
+        pricedItems.map((entry) => ({
+          name: entry.row.name,
+          quantity: entry.quantity,
+          subtotalCents: entry.subtotalCents,
+        })),
+        totalCents,
+      ),
     },
   };
 }
