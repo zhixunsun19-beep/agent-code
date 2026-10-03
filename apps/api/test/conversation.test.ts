@@ -14,6 +14,7 @@ import {
   restaurants,
   sessions,
   tables,
+  toolCalls,
 } from "@agent-code/db";
 import { and, asc, eq, sql } from "drizzle-orm";
 import { config } from "dotenv";
@@ -55,6 +56,8 @@ const createdSessionIds: string[] = [];
 
 async function deleteSessionsWithMessages(sessionIds: string[]): Promise<void> {
   for (const id of sessionIds) {
+    // 外键是 restrict：先删 tool_calls，再删 messages，最后才删 sessions
+    await db.delete(toolCalls).where(eq(toolCalls.sessionId, id));
     await db.delete(messages).where(eq(messages.sessionId, id));
     await db.delete(sessions).where(eq(sessions.id, id));
   }

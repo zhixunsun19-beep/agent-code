@@ -88,11 +88,25 @@ export function createChatModelFromEnv(
     timeoutMs = parsed;
   }
 
+  // 可选：留空 = 不发任何 thinking 字段；disabled = 请求体加 `thinking: { type: "disabled" }`
+  let thinking: "disabled" | undefined;
+
+  const thinkingRaw = readValue(env, "MODEL_THINKING");
+
+  if (thinkingRaw !== "") {
+    if (thinkingRaw !== "disabled") {
+      throw new ModelConfigError("MODEL_THINKING 只能留空或填 disabled");
+    }
+
+    thinking = "disabled";
+  }
+
   return createOpenAICompatibleChatModel({
     baseUrl,
     modelName,
     apiKey,
     timeoutMs,
+    thinking,
     fetch: deps?.fetch,
   });
 }

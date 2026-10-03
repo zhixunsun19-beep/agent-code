@@ -28,6 +28,14 @@ const timestamps = {
 export const agentStatusEnum = pgEnum('agent_status', ['active', 'disabled']);
 export const codeStatusEnum = pgEnum('code_status', ['active', 'disabled']);
 export const messageRoleEnum = pgEnum('message_role', ['user', 'assistant']);
+export const toolCallStatusEnum = pgEnum('tool_call_status', [
+  'ok',
+  'rejected_not_allowed',
+  'rejected_bad_args',
+  'rejected_limit',
+  'not_found',
+  'error',
+]);
 
 /** 组织（商家主体） */
 export const organizations = pgTable('organizations', {
@@ -130,6 +138,35 @@ export const messages = pgTable(
   (table) => [index('messages_session_id_created_at_idx').on(table.sessionId, table.createdAt)],
 );
 
+/**
+ * 模型每一次申请调用工具都记一行（成功的、被拒的都记）。
+ *
+ * 和 sessions / messages 一样**只记 created_at，不记 updated_at** ——
+ * 这是审计日志，写进去就不会再改。
+ *
+ * 不记工具输出：菜单很长也没必要；餐厅 / 助手可以从 session_id 查出来，不重复存。
+ */
+export const toolCalls = pgTable(
+  'tool_calls',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    sessionId: uuid('session_id')
+      .notNull()
+      .references(() => sessions.id, { onDelete: 'restrict' }),
+    toolName: text('tool_name').notNull(),
+    /** 模型给的原始参数（能解析成 JSON 就存解析结果），不是可信数据 */
+    arguments: jsonb('arguments').$type<unknown>().notNull(),
+    status: toolCallStatusEnum('status').notNull(),
+    errorCode: text('error_code'),
+    /** 真正执行了才有（毫秒） */
+    durationMs: integer('duration_ms'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index('tool_calls_session_id_created_at_idx').on(table.sessionId, table.createdAt),
+  ],
+);
+
 /** 菜品标签的全部取值。数据库存英文 key，给顾客看的中文由前端/Agent 自己翻 */
 export const MENU_TAGS = [
   'signature', // 招牌
@@ -210,3 +247,6 @@ export type MenuItem = typeof menuItems.$inferSelect;
 export type NewMenuItem = typeof menuItems.$inferInsert;
 export type Message = typeof messages.$inferSelect;
 export type NewMessage = typeof messages.$inferInsert;
+// 叫 Row 后缀，避免和 agent-core 的 ToolCall 重名
+export type ToolCallRow = typeof toolCalls.$inferSelect;
+export type NewToolCallRow = typeof toolCalls.$inferInsert;

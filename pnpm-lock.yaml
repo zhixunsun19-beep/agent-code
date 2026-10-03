@@ -230,6 +230,9 @@ importers:
       '@agent-code/agent-resolver':
         specifier: workspace:*
         version: link:../../packages/agent-resolver
+      '@agent-code/agent-tools':
+        specifier: workspace:*
+        version: link:../../packages/agent-tools
       '@agent-code/db':
         specifier: workspace:*
         version: link:../../packages/db
@@ -358,10 +361,20 @@ importers:
         version: 5.9.3
 
   packages/agent-tools:
+    dependencies:
+      '@agent-code/agent-core':
+        specifier: workspace:*
+        version: link:../agent-core
+      ajv:
+        specifier: ^8.17.1
+        version: 8.20.0
     devDependencies:
       typescript:
         specifier: ^5.8.0
         version: 5.9.3
+      vitest:
+        specifier: ^3.2.7
+        version: 3.2.7(@types/node@22.20.4)(jiti@2.7.0)(jsdom@26.1.0)(lightningcss@1.32.0)(tsx@4.23.15)
 
   packages/db:
     dependencies:
