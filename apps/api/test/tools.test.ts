@@ -222,6 +222,8 @@ function toolLog(sessionId: string) {
       arguments: toolCalls.arguments,
       status: toolCalls.status,
       errorCode: toolCalls.errorCode,
+      // C10 起日志多了这一列：交回模型的那份内容
+      output: toolCalls.output,
     })
     .from(toolCalls)
     .where(eq(toolCalls.sessionId, sessionId))
@@ -280,16 +282,27 @@ describe("工具调用：正常路径", () => {
     expect(rows[0]?.errorCode).toBeNull();
     expect(rows[0]?.arguments).toEqual({});
 
+    // 日志里的 output 就是交回模型的那份内容
+    expect(rows[0]?.output).toEqual(await getRestaurantMenu(db, restaurantId));
+
     // 防止 jsonb 被存成字符串
     const [typeofRow] = await db
-      .select({ value: sql<string>`jsonb_typeof(${toolCalls.arguments})` })
+      .select({
+        argsType: sql<string>`jsonb_typeof(${toolCalls.arguments})`,
+        outputType: sql<string>`jsonb_typeof(${toolCalls.output})`,
+      })
       .from(toolCalls)
       .where(eq(toolCalls.sessionId, sessionId));
-    expect(typeofRow?.value).toBe("object");
+    expect(typeofRow?.argsType).toBe("object");
+    expect(typeofRow?.outputType).toBe("object");
 
-    // 第一轮请求带上了两个工具
+    // 第一轮请求带上了三个工具
     const firstCall = fake.calls.at(-2);
-    expect(firstCall?.tools?.map((tool) => tool.name)).toEqual(["get_menu", "get_menu_item"]);
+    expect(firstCall?.tools?.map((tool) => tool.name)).toEqual([
+      "get_menu",
+      "get_menu_item",
+      "recommend_items",
+    ]);
 
     // 交回模型的结果就是真实的菜，且不含别家店的菜、不含下架的菜
     const results = lastToolResults();
@@ -324,6 +337,7 @@ describe("工具调用：正常路径", () => {
     expect(rows).toHaveLength(1);
     expect(rows[0]?.toolName).toBe("get_menu_item");
     expect(rows[0]?.status).toBe("ok");
+    expect(rows[0]?.output).toMatchObject({ priceCents: 2800 });
 
     const item = JSON.parse(lastToolResults()[0] ?? "null");
 
@@ -382,6 +396,11 @@ describe("工具调用：攻击与边界", () => {
     );
     expect(rows.every((row) => row.status === "rejected_not_allowed")).toBe(true);
     expect(rows.every((row) => row.errorCode === "tool_not_allowed")).toBe(true);
+
+    // 被拒的那几条，output 也是 { error: "..." }
+    for (const row of rows) {
+      expect(row.output).toEqual({ error: "tool_not_allowed" });
+    }
 
     expect(lastToolResults()).toEqual([
       '{"error":"tool_not_allowed"}',
@@ -543,6 +562,7 @@ describe("工具调用：攻击与边界", () => {
     const limited = rows.filter((row) => row.status === "rejected_limit");
     expect(limited).toHaveLength(1);
     expect(limited[0]?.errorCode).toBe("tool_round_limit");
+    expect(limited[0]?.output).toEqual({ error: "tool_round_limit" });
 
     expect(fake.calls.length - callsBefore).toBe(4);
     expect(await countMessages(sessionId)).toBe(0);
@@ -693,7 +713,7 @@ describe("工具调用：真模型格式（假 fetch）", () => {
       expect(rows[0]?.status).toBe("ok");
 
       const second = JSON.parse(bodies[1] ?? "{}");
-      expect(second.tools).toHaveLength(2);
+      expect(second.tools).toHaveLength(3);
 
       const wireMessages = second.messages as WireMessage[];
       const assistantMessage = wireMessages[wireMessages.length - 2];

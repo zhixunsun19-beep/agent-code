@@ -35,6 +35,8 @@ export const toolCallStatusEnum = pgEnum('tool_call_status', [
   'rejected_limit',
   'not_found',
   'error',
+  // C10 加：规则不通过（忌口、超预算）。新值只能加在数组最后 —— 加在中间会生成 BEFORE '...'
+  'rejected_rule',
 ]);
 
 /** 组织（商家主体） */
@@ -144,7 +146,7 @@ export const messages = pgTable(
  * 和 sessions / messages 一样**只记 created_at，不记 updated_at** ——
  * 这是审计日志，写进去就不会再改。
  *
- * 不记工具输出：菜单很长也没必要；餐厅 / 助手可以从 session_id 查出来，不重复存。
+ * 不记模型的原始回答、系统提示、请求头；餐厅 / 助手可以从 session_id 查出来，不重复存。
  */
 export const toolCalls = pgTable(
   'tool_calls',
@@ -160,6 +162,12 @@ export const toolCalls = pgTable(
     errorCode: text('error_code'),
     /** 真正执行了才有（毫秒） */
     durationMs: integer('duration_ms'),
+    /**
+     * 交回模型的内容：成功是工具结果，打回是 `{ error, 原因 }`。
+     * 永远等于 `JSON.parse(content)` —— 日志里看到的就是模型当时看到的，核对算价最直接。
+     * 不含 key、不含模型原话。C10 之前的行是 NULL。
+     */
+    output: jsonb('output').$type<unknown>(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [

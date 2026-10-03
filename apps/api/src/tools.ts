@@ -7,14 +7,21 @@ import {
 import { toolCalls, type Db } from "@agent-code/db";
 
 import { getMenuItem, getRestaurantMenu } from "./menu";
+import {
+  RECOMMEND_ITEMS_DESCRIPTION,
+  RECOMMEND_ITEMS_SCHEMA,
+  evaluateRecommendation,
+  loadPricedItems,
+  type RecommendArgs,
+} from "./recommend";
 
 /**
- * 本店的两个只读工具。
+ * 本店的三个只读工具。
  *
- * 餐厅**只从 context.restaurantId 拿**（服务端按会话查出来的），两个工具的参数里
+ * 餐厅**只从 context.restaurantId 拿**（服务端按会话查出来的），三个工具的参数里
  * 都没有餐厅 —— 模型多传一个 restaurant_id 会被参数校验直接拒掉。
  *
- * 菜单查询直接复用 menu.ts 里的函数，一个字都不用改。
+ * 菜单和价格查询直接复用 menu.ts / recommend.ts 里的函数，menu.ts 一个字都不用改。
  */
 export function createMenuToolRegistry(db: Db): ToolRegistry {
   return createToolRegistry([
@@ -64,6 +71,23 @@ export function createMenuToolRegistry(db: Db): ToolRegistry {
         return { kind: "ok", data: item };
       },
     },
+    {
+      name: "recommend_items",
+      description: RECOMMEND_ITEMS_DESCRIPTION,
+      inputSchema: RECOMMEND_ITEMS_SCHEMA,
+      execute: async (args, context) => {
+        // 已经过 Ajv 校验，形状和 RecommendArgs 一致
+        const recommendArgs = args as unknown as RecommendArgs;
+        const rows = await loadPricedItems(
+          db,
+          context.restaurantId,
+          recommendArgs.items.map((item) => item.item_id),
+        );
+
+        // 查价在本店范围内完成，核算全是整数分，模型碰不到价格
+        return evaluateRecommendation(recommendArgs, rows);
+      },
+    },
   ]);
 }
 
@@ -77,6 +101,7 @@ export function createToolCallLogger(db: Db): ToolCallLogger {
       status: record.status,
       errorCode: record.errorCode,
       durationMs: record.durationMs,
+      output: record.output,
     });
   };
 }

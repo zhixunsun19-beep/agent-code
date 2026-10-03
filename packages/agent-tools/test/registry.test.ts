@@ -244,3 +244,117 @@ describe("createToolRegistry：登记时就要拦下的写法错误", () => {
     ).toThrow();
   });
 });
+
+describe("带原因的打回（C10）", () => {
+  it("not_found 带 details：content 和 output 都对得上", async () => {
+    const registry = createToolRegistry([
+      makeSpec("find", {
+        execute: async (): Promise<ToolOutcome> => ({
+          kind: "not_found",
+          errorCode: "item_not_found",
+          details: { item_ids: ["x"] },
+        }),
+      }),
+    ]);
+
+    const { records, log } = makeLogger();
+    const result = await registry.run(call("find", "{}"), CONTEXT, log);
+
+    expect(result.status).toBe("not_found");
+    expect(result.errorCode).toBe("item_not_found");
+    expect(result.content).toBe('{"error":"item_not_found","item_ids":["x"]}');
+    expect(records[0]?.output).toEqual(JSON.parse(result.content));
+  });
+
+  it("rejected_rule：status / errorCode / content / output 都对，durationMs 是数字", async () => {
+    const registry = createToolRegistry([
+      makeSpec("check", {
+        execute: async (): Promise<ToolOutcome> => ({
+          kind: "rejected_rule",
+          errorCode: "over_budget",
+          details: { total_cents: 30001, budget_cents: 30000 },
+        }),
+      }),
+    ]);
+
+    const { records, log } = makeLogger();
+    const result = await registry.run(call("check", "{}"), CONTEXT, log);
+
+    expect(result.status).toBe("rejected_rule");
+    expect(result.errorCode).toBe("over_budget");
+    expect(result.content).toBe('{"error":"over_budget","total_cents":30001,"budget_cents":30000}');
+    expect(records[0]?.output).toEqual(JSON.parse(result.content));
+    expect(typeof records[0]?.durationMs).toBe("number");
+  });
+
+  it("bad_args：status 是 rejected_bad_args，errorCode 固定 invalid_arguments", async () => {
+    const registry = createToolRegistry([
+      makeSpec("check", {
+        execute: async (): Promise<ToolOutcome> => ({
+          kind: "bad_args",
+          details: { duplicate_item_ids: ["a"] },
+        }),
+      }),
+    ]);
+
+    const { records, log } = makeLogger();
+    const result = await registry.run(call("check", "{}"), CONTEXT, log);
+
+    expect(result.status).toBe("rejected_bad_args");
+    expect(result.errorCode).toBe("invalid_arguments");
+    expect(result.content).toBe('{"error":"invalid_arguments","duplicate_item_ids":["a"]}');
+    expect(records[0]?.output).toEqual(JSON.parse(result.content));
+  });
+
+  it("output 不变式：每条路径的 output 都深度等于 JSON.parse(content)", async () => {
+    const registry = createToolRegistry([
+      makeSpec("obj", {
+        execute: async (): Promise<ToolOutcome> => ({ kind: "ok", data: { a: 1 } }),
+      }),
+      makeSpec("nothing", {
+        execute: async (): Promise<ToolOutcome> => ({ kind: "ok", data: undefined }),
+      }),
+      makeSpec("boom", {
+        execute: async (): Promise<ToolOutcome> => {
+          throw new Error("secret-db-detail");
+        },
+      }),
+    ]);
+
+    const { records, log } = makeLogger();
+
+    const results = [
+      await registry.run(call("obj", "{}"), CONTEXT, log), // ok（data 是对象）
+      await registry.run(call("nothing", "{}"), CONTEXT, log), // ok（data 是 undefined）
+      await registry.run(call("create_order", "{}"), CONTEXT, log), // 白名单外
+      await registry.run(call("obj", "not json"), CONTEXT, log), // 不是 JSON
+      await registry.run(call("obj", '{"x":1}'), CONTEXT, log), // Ajv 不过
+      await registry.run(call("boom", "{}"), CONTEXT, log), // 抛错
+      await registry.reject(call("obj", "{}"), CONTEXT, log, "tool_round_limit"), // reject()
+    ];
+
+    expect(records).toHaveLength(results.length);
+
+    for (let index = 0; index < results.length; index += 1) {
+      const result = results[index];
+      const record = records[index];
+
+      if (!result || !record) {
+        throw new Error("日志条数和结果条数对不上");
+      }
+
+      expect(record.output).toEqual(JSON.parse(result.content));
+    }
+
+    // data 是 undefined → content 是 "null"、output 是 null
+    expect(results[1]?.content).toBe("null");
+    expect(records[1]?.output).toBeNull();
+
+    // 抛错那条记成 tool_failed，且不含报错原文
+    expect(records[5]?.output).toEqual({ error: "tool_failed" });
+    expect(JSON.stringify(records[5])).not.toContain("secret-db-detail");
+
+    // reject() 那条
+    expect(records[6]?.output).toEqual({ error: "tool_round_limit" });
+  });
+});
