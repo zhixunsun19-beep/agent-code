@@ -1,8 +1,8 @@
-export type CodeErrorKind = "invalid" | "disabled" | "unavailable";
+export type CodeErrorKind = "invalid" | "disabled" | "unavailable"; // pragma: allowlist secret
 
 const MESSAGES: Record<CodeErrorKind, string> = {
   invalid: "这个二维码无效，请联系服务员",
-  disabled: "这个二维码已停用，请联系服务员",
+  disabled: "这个二维码已停用，请联系服务员", // pragma: allowlist secret
   unavailable: "页面暂时打不开，请稍后再试或联系服务员",
 };
 

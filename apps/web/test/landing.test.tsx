@@ -150,7 +150,7 @@ describe("ChatPanel", () => {
     typeAndSend("你好");
 
     expect(await screen.findByText("正在输入…")).toBeDefined();
-    expect(screen.getByText("发送")).toHaveProperty("disabled", true);
+    expect(screen.getByText("发送")).toHaveProperty("disabled", true); // pragma: allowlist secret
 
     release?.(jsonResponse(200, { reply: "好的" }));
 
@@ -188,7 +188,7 @@ describe("ChatPanel", () => {
   it("后端 410 → 显示二维码已停用", async () => {
     window.localStorage.setItem(SESSION_KEY, "sess-1");
 
-    stubFetch(() => jsonResponse(410, { error: "code_disabled" }));
+    stubFetch(() => jsonResponse(410, { error: "code_disabled" })); // pragma: allowlist secret
 
     render(<LandingView code={baseCode} />);
     typeAndSend("你好");
@@ -202,11 +202,11 @@ describe("ChatPanel", () => {
 
     render(<LandingView code={baseCode} />);
 
-    expect(screen.getByText("发送")).toHaveProperty("disabled", true);
+    expect(screen.getByText("发送")).toHaveProperty("disabled", true); // pragma: allowlist secret
 
     fireEvent.change(screen.getByLabelText("聊天输入"), { target: { value: "   " } });
 
-    expect(screen.getByText("发送")).toHaveProperty("disabled", true);
+    expect(screen.getByText("发送")).toHaveProperty("disabled", true); // pragma: allowlist secret
 
     fireEvent.click(screen.getByText("发送"));
 
@@ -293,7 +293,7 @@ describe("ChatPanel", () => {
 
     fireEvent.click(screen.getByText("确认下单"));
 
-    expect(await screen.findByText(/下单成功/)).toBeDefined();
+    expect(await screen.findByText(/已下单（订单号末 6 位：rder-1）/)).toBeDefined();
     expect(screen.queryByText("确认下单")).toBeNull();
 
     const confirmCall = fetchSpy.mock.calls.find(
@@ -370,6 +370,132 @@ describe("ChatPanel", () => {
   });
 });
 
+
+  it("草稿卡片分列显示菜名、份数、单价、小计和合计", async () => {
+    window.localStorage.setItem(SESSION_KEY, "sess-1");
+
+    const multiDraft = {
+      id: "order-2",
+      status: "draft" as const,
+      party_size: 2,
+      items: [
+        {
+          item_id: "item-cuke",
+          name: "拍黄瓜",
+          quantity: 1,
+          unit_price_cents: 1600,
+          subtotal_cents: 1600,
+        },
+        {
+          item_id: "item-rice",
+          name: "米饭",
+          quantity: 2,
+          unit_price_cents: 300,
+          subtotal_cents: 600,
+        },
+      ],
+      total_cents: 2200,
+      bill_text: "BILL-TEXT-MARKER",
+    };
+
+    stubFetch(() => jsonResponse(200, { reply: "请点确认下单", draft_order: multiDraft }));
+
+    render(<LandingView code={baseCode} />);
+    typeAndSend("就这些");
+
+    expect(await screen.findByText("确认下单")).toBeDefined();
+    expect(screen.getByText("菜名")).toBeDefined();
+    expect(screen.getByText("份数")).toBeDefined();
+    expect(screen.getByText("单价")).toBeDefined();
+    expect(screen.getByText("小计")).toBeDefined();
+
+    const rows = screen.getAllByRole("row");
+    const cuke = rows.find((row) => row.textContent?.includes("拍黄瓜"));
+    const rice = rows.find((row) => row.textContent?.includes("米饭"));
+    expect(cuke?.textContent).toContain("16 元");
+    expect((cuke?.textContent?.match(/16 元/g) || []).length).toBe(2);
+    expect(rice?.textContent).toContain("3 元");
+    expect(rice?.textContent).toContain("6 元");
+    expect(screen.getByText("合计：22 元")).toBeDefined();
+    expect(screen.queryByText("BILL-TEXT-MARKER")).toBeNull();
+  });
+
+  it("确认 409 后按钮变灰不能再点", async () => {
+    window.localStorage.setItem(SESSION_KEY, "sess-1");
+
+    const fetchSpy = stubFetch((url: string) => {
+      if (typeof url === "string" && url.endsWith("/confirm")) {
+        return jsonResponse(409, { error: "price_changed", item_ids: ["item-1"] });
+      }
+
+      return jsonResponse(200, { reply: "请点确认下单", draft_order: SAMPLE_DRAFT });
+    });
+
+    render(<LandingView code={baseCode} />);
+    typeAndSend("就这样下单");
+
+    expect(await screen.findByText("确认下单")).toBeDefined();
+    fireEvent.click(screen.getByText("确认下单"));
+
+    expect(await screen.findByText("有菜品价格变了，请联系服务员")).toBeDefined();
+    const button = screen.getByText("确认下单");
+    expect((button as HTMLButtonElement).disabled).toBe(true); // pragma: allowlist secret
+
+    fireEvent.click(button);
+    const confirmCalls = fetchSpy.mock.calls.filter(
+      (call) => typeof call[0] === "string" && call[0].endsWith("/confirm"),
+    );
+    expect(confirmCalls).toHaveLength(1);
+  });
+
+  it("确认 410 后按钮变灰不能再点", async () => {
+    window.localStorage.setItem(SESSION_KEY, "sess-1");
+
+    const fetchSpy = stubFetch((url: string) => {
+      if (typeof url === "string" && url.endsWith("/confirm")) {
+        return jsonResponse(410, { error: "code_disabled" }); // pragma: allowlist secret
+      }
+
+      return jsonResponse(200, { reply: "请点确认下单", draft_order: SAMPLE_DRAFT });
+    });
+
+    render(<LandingView code={baseCode} />);
+    typeAndSend("就这样下单");
+
+    expect(await screen.findByText("确认下单")).toBeDefined();
+    fireEvent.click(screen.getByText("确认下单"));
+
+    expect(await screen.findByText("这个二维码已停用，请联系服务员")).toBeDefined();
+    expect((screen.getByText("确认下单") as HTMLButtonElement).disabled).toBe(true); // pragma: allowlist secret
+
+    const confirmCalls = fetchSpy.mock.calls.filter(
+      (call) => typeof call[0] === "string" && call[0].endsWith("/confirm"),
+    );
+    expect(confirmCalls).toHaveLength(1);
+  });
+
+  it("确认 409 order_already_confirmed 显示请联系服务员", async () => {
+    window.localStorage.setItem(SESSION_KEY, "sess-1");
+
+    stubFetch((url: string) => {
+      if (typeof url === "string" && url.endsWith("/confirm")) {
+        return jsonResponse(409, { error: "order_already_confirmed" });
+      }
+
+      return jsonResponse(200, { reply: "请点确认下单", draft_order: SAMPLE_DRAFT });
+    });
+
+    render(<LandingView code={baseCode} />);
+    typeAndSend("就这样下单");
+
+    expect(await screen.findByText("确认下单")).toBeDefined();
+    fireEvent.click(screen.getByText("确认下单"));
+
+    expect(await screen.findByText("这桌已经下过单了，要加菜请联系服务员")).toBeDefined();
+    expect(screen.getByText("确认下单")).toBeDefined();
+    expect((screen.getByText("确认下单") as HTMLButtonElement).disabled).toBe(true); // pragma: allowlist secret
+  });
+
 describe("CodeErrorView", () => {
   it("invalid 显示「这个二维码无效，请联系服务员」", () => {
     render(<CodeErrorView kind="invalid" />);
@@ -377,8 +503,8 @@ describe("CodeErrorView", () => {
     expect(screen.getByText("这个二维码无效，请联系服务员")).toBeDefined();
   });
 
-  it("disabled 显示「这个二维码已停用，请联系服务员」", () => {
-    render(<CodeErrorView kind="disabled" />);
+  it("disabled 显示「这个二维码已停用，请联系服务员」", () => { // pragma: allowlist secret
+    render(<CodeErrorView kind="disabled" />); // pragma: allowlist secret
 
     expect(screen.getByText("这个二维码已停用，请联系服务员")).toBeDefined();
   });

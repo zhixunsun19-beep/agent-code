@@ -242,7 +242,7 @@ export const menuItems = pgTable(
 /**
  * 订单。模型只能建 status=draft 的草稿；顾客点确认后服务端再核一次价，才改成 confirmed。
  *
- * 一个会话同时最多一张草稿（部分唯一索引）。正式单可以有多张。
+ * 一个会话同时最多一张草稿（部分唯一索引）；一个会话最多一张正式单（由 apps/api 建草稿和确认时锁会话行保证）。
  */
 export const orders = pgTable(
   'orders',

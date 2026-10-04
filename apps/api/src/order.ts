@@ -1,7 +1,8 @@
 import type { ToolContext, ToolOutcome } from "@agent-code/agent-tools";
-import { orderItems, orders, type Db } from "@agent-code/db";
-import { and, asc, eq } from "drizzle-orm";
+import { orderItems, orders, sessions, type Db } from "@agent-code/db";
+import { and, asc, eq, ne } from "drizzle-orm";
 
+import { isUniqueViolation } from "./admin";
 import {
   loadPricedItems,
   renderBillText,
@@ -48,7 +49,7 @@ export const CREATE_DRAFT_ORDER_SCHEMA: Record<string, unknown> = {
 };
 
 export const CREATE_DRAFT_ORDER_DESCRIPTION =
-  "把顾客确认要吃的菜交给服务端生成**草稿订单**。只传 party_size 和菜品 id、份数，不要传任何价格、总价或 status。单价、小计、总价一律由服务端按数据库计算。通过时返回 order_id、status（一定是 draft）、每道菜的 name / unit_price_cents / quantity / subtotal_cents、total_cents，以及 bill_text——回给顾客时账目必须逐字照抄 bill_text，并请顾客点界面上的「确认下单」按钮。在顾客点确认之前，这不是正式订单。不通过时返回 error：invalid_arguments、item_not_found。不要声称已经下单成功。";
+  "把顾客确认要吃的菜交给服务端生成**草稿订单**。只传 party_size 和菜品 id、份数，不要传任何价格、总价或 status。单价、小计、总价一律由服务端按数据库计算。通过时返回 order_id、status（一定是 draft）、每道菜的 name / unit_price_cents / quantity / subtotal_cents、total_cents，以及 bill_text——回给顾客时账目必须逐字照抄 bill_text，并请顾客点界面上的「确认下单」按钮。在顾客点确认之前，这不是正式订单。不通过时返回 error：invalid_arguments、item_not_found、draft_exists（本会话已有待确认的草稿，不会替换）、order_already_confirmed（本会话已经下过单，不能再建）。不要声称已经下单成功。";
 
 export type DraftOrderArgs = {
   party_size: number;
@@ -249,49 +250,59 @@ function itemValues(
 }
 
 /**
- * 模型只能走到这里：写入或替换本会话的草稿。价格全部按菜单重算。
+ * 模型只能走到这里：为本会话新建一张草稿。
+ * 已有草稿 → draft_exists（不替换）；已有正式单 → order_already_confirmed。
+ * 价格全部按菜单重算。
  */
 export async function createDraftOrder(
   db: Db,
   context: ToolContext,
   args: DraftOrderArgs,
 ): Promise<ToolOutcome> {
-  const rows = await loadPricedItems(
-    db,
-    context.restaurantId,
-    args.items.map((item) => item.item_id),
-  );
-  const priced = evaluateLineItems(args.items, rows);
-
-  if (!priced.ok) {
-    return priced.outcome;
-  }
-
-  const view = await db.transaction(async (tx) => {
-    const [existing] = await tx
-      .select({ id: orders.id })
-      .from(orders)
-      .where(and(eq(orders.sessionId, context.sessionId), eq(orders.status, "draft")))
-      .for("update")
-      .limit(1);
-
-    let orderId: string;
-
-    if (existing) {
-      orderId = existing.id;
-
-      await tx.delete(orderItems).where(eq(orderItems.orderId, orderId));
+  try {
+    return await db.transaction(async (tx) => {
+      // 锁会话行：同一会话的建草稿 / 确认排队，不挡往 messages 插行
       await tx
-        .update(orders)
-        .set({
-          restaurantId: context.restaurantId,
-          tableId: context.tableId,
-          partySize: args.party_size,
-          totalCents: priced.totalCents,
-          confirmedAt: null,
-        })
-        .where(eq(orders.id, orderId));
-    } else {
+        .select({ id: sessions.id })
+        .from(sessions)
+        .where(eq(sessions.id, context.sessionId))
+        .for("no key update");
+
+      const [confirmed] = await tx
+        .select({ id: orders.id })
+        .from(orders)
+        .where(and(eq(orders.sessionId, context.sessionId), eq(orders.status, "confirmed")))
+        .limit(1);
+
+      if (confirmed) {
+        return { kind: "rejected_rule" as const, errorCode: "order_already_confirmed" };
+      }
+
+      const [existingDraft] = await tx
+        .select({ id: orders.id })
+        .from(orders)
+        .where(and(eq(orders.sessionId, context.sessionId), eq(orders.status, "draft")))
+        .limit(1);
+
+      if (existingDraft) {
+        return {
+          kind: "rejected_rule" as const,
+          errorCode: "draft_exists",
+          details: { order_id: existingDraft.id },
+        };
+      }
+
+      const rows = await loadPricedItems(
+        tx as unknown as Db,
+        context.restaurantId,
+        args.items.map((item) => item.item_id),
+      );
+      const priced = evaluateLineItems(args.items, rows);
+
+      if (!priced.ok) {
+        return priced.outcome;
+      }
+
       const [created] = await tx
         .insert(orders)
         .values({
@@ -308,35 +319,41 @@ export async function createDraftOrder(
         throw new Error("draft insert failed");
       }
 
-      orderId = created.id;
+      await tx.insert(orderItems).values(itemValues(created.id, priced.priced));
+
+      return {
+        kind: "ok" as const,
+        data: toOrderView(
+          {
+            id: created.id,
+            status: "draft",
+            partySize: args.party_size,
+            totalCents: priced.totalCents,
+          },
+          priced.priced.map((entry) => ({
+            menuItemId: entry.row.id,
+            name: entry.row.name,
+            quantity: entry.quantity,
+            unitPriceCents: entry.row.priceCents,
+            subtotalCents: entry.subtotalCents,
+          })),
+        ),
+      };
+    });
+  } catch (error) {
+    if (isUniqueViolation(error)) {
+      return { kind: "rejected_rule", errorCode: "draft_exists" };
     }
 
-    await tx.insert(orderItems).values(itemValues(orderId, priced.priced));
-
-    return toOrderView(
-      {
-        id: orderId,
-        status: "draft",
-        partySize: args.party_size,
-        totalCents: priced.totalCents,
-      },
-      priced.priced.map((entry) => ({
-        menuItemId: entry.row.id,
-        name: entry.row.name,
-        quantity: entry.quantity,
-        unitPriceCents: entry.row.priceCents,
-        subtotalCents: entry.subtotalCents,
-      })),
-    );
-  });
-
-  return { kind: "ok", data: view };
+    throw error;
+  }
 }
 
 export type ConfirmOrderResult =
   | { status: "ok"; order: OrderView }
   | { status: "order_not_found" }
   | { status: "already_confirmed" }
+  | { status: "order_already_confirmed" }
   | { status: "restaurant_closed" }
   | { status: "item_unavailable"; item_ids: string[] }
   | { status: "price_changed"; item_ids: string[] };
@@ -344,7 +361,7 @@ export type ConfirmOrderResult =
 /**
  * 顾客点确认：对照草稿快照和当前菜单，通过才改成正式单。
  *
- * 不重算、不改草稿行和 total_cents。请求体里的价格、菜品、status **一律不看**。
+ * 不重算、不改草稿行和 total_cents。请求体在路由里已经要求为空。
  */
 export async function confirmDraftOrder(
   db: Db,
@@ -357,6 +374,13 @@ export async function confirmDraftOrder(
   }
 
   return db.transaction(async (tx) => {
+    // 先锁会话、再锁订单：和 createDraftOrder 顺序一致，避免死锁
+    await tx
+      .select({ id: sessions.id })
+      .from(sessions)
+      .where(eq(sessions.id, sessionId))
+      .for("no key update");
+
     const [row] = await tx
       .select({
         id: orders.id,
@@ -377,6 +401,23 @@ export async function confirmDraftOrder(
 
     if (row.status === "confirmed") {
       return { status: "already_confirmed" };
+    }
+
+    // C11 时期老数据：同一会话可能已有别的正式单
+    const [otherConfirmed] = await tx
+      .select({ id: orders.id })
+      .from(orders)
+      .where(
+        and(
+          eq(orders.sessionId, sessionId),
+          eq(orders.status, "confirmed"),
+          ne(orders.id, orderId),
+        ),
+      )
+      .limit(1);
+
+    if (otherConfirmed) {
+      return { status: "order_already_confirmed" };
     }
 
     if (!options.restaurantOpen) {
