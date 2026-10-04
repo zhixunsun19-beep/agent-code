@@ -13,12 +13,14 @@ import {
   menuCategories,
   menuItems,
   messages,
+  orderItems,
+  orders,
   restaurants,
   sessions,
   tables,
   toolCalls,
 } from "@agent-code/db";
-import { and, asc, eq, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { config } from "dotenv";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -89,7 +91,14 @@ function sorted(values: string[]): string[] {
 
 async function deleteSessions(sessionIds: string[]): Promise<void> {
   for (const id of sessionIds) {
-    // 外键是 restrict：先删 tool_calls，再删 messages，最后才删 sessions
+    const orderRows = await db.select({ id: orders.id }).from(orders).where(eq(orders.sessionId, id));
+    const orderIds = orderRows.map((row) => row.id);
+
+    if (orderIds.length > 0) {
+      await db.delete(orderItems).where(inArray(orderItems.orderId, orderIds));
+    }
+
+    await db.delete(orders).where(eq(orders.sessionId, id));
     await db.delete(toolCalls).where(eq(toolCalls.sessionId, id));
     await db.delete(messages).where(eq(messages.sessionId, id));
     await db.delete(sessions).where(eq(sessions.id, id));
@@ -302,6 +311,7 @@ describe("工具调用：正常路径", () => {
       "get_menu",
       "get_menu_item",
       "recommend_items",
+      "create_draft_order",
     ]);
 
     // 交回模型的结果就是真实的菜，且不含别家店的菜、不含下架的菜
@@ -784,7 +794,7 @@ describe("工具调用：真模型格式（假 fetch）", () => {
       expect(rows[0]?.status).toBe("ok");
 
       const second = JSON.parse(bodies[1] ?? "{}");
-      expect(second.tools).toHaveLength(3);
+      expect(second.tools).toHaveLength(4);
 
       const wireMessages = second.messages as WireMessage[];
       const assistantMessage = wireMessages[wireMessages.length - 2];

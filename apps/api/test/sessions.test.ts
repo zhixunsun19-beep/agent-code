@@ -1,7 +1,7 @@
 import path from "node:path";
 
-import { agentCodes, agents, createDb, restaurants, sessions, tables } from "@agent-code/db";
-import { and, eq, sql } from "drizzle-orm";
+import { agentCodes, agents, createDb, orderItems, orders, restaurants, sessions, tables } from "@agent-code/db";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { config } from "dotenv";
 import { afterAll, describe, expect, it } from "vitest";
 
@@ -27,6 +27,14 @@ const createdSessionIds: string[] = [];
 
 afterAll(async () => {
   for (const id of createdSessionIds) {
+    const orderRows = await db.select({ id: orders.id }).from(orders).where(eq(orders.sessionId, id));
+    const orderIds = orderRows.map((row) => row.id);
+
+    if (orderIds.length > 0) {
+      await db.delete(orderItems).where(inArray(orderItems.orderId, orderIds));
+    }
+
+    await db.delete(orders).where(eq(orders.sessionId, id));
     await db.delete(sessions).where(eq(sessions.id, id));
   }
 

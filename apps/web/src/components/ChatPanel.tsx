@@ -8,6 +8,8 @@ import { clearSessionId, getOrCreateSessionId } from "../lib/session";
 /** 和后端的 MODEL_UNAVAILABLE_REPLY 保持一致（前端不跨包引后端代码） */
 const MODEL_UNAVAILABLE_REPLY = "助手暂时开小差了，请稍后再试";
 const CODE_DISABLED_REPLY = "这个二维码已停用，请联系服务员";
+const CONFIRM_FAILED_REPLY = "下单没成功，请稍后再试";
+const ITEM_UNAVAILABLE_REPLY = "有的菜现在点不了，请再跟助手说一遍";
 
 type ChatBubble = {
   key: number;
@@ -15,10 +17,31 @@ type ChatBubble = {
   content: string;
 };
 
+export type DraftOrderCard = {
+  id: string;
+  status: "draft" | "confirmed";
+  party_size: number;
+  items: Array<{
+    item_id: string;
+    name: string;
+    quantity: number;
+    unit_price_cents: number;
+    subtotal_cents: number;
+  }>;
+  total_cents: number;
+  bill_text: string;
+};
+
+function jsonBody(response: Response): Promise<Record<string, unknown>> {
+  return response.json() as Promise<Record<string, unknown>>;
+}
+
 export function ChatPanel({ codeId, greeting }: { codeId: string; greeting: string }) {
   const [draft, setDraft] = useState("");
   const [bubbles, setBubbles] = useState<ChatBubble[]>([]);
   const [sending, setSending] = useState(false);
+  const [draftOrder, setDraftOrder] = useState<DraftOrderCard | null>(null);
+  const [confirming, setConfirming] = useState(false);
 
   const scrollAreaRef = useRef<HTMLDivElement>(null);
   const nextKey = useRef(0);
@@ -37,7 +60,33 @@ export function ChatPanel({ codeId, greeting }: { codeId: string; greeting: stri
     if (area) {
       area.scrollTop = area.scrollHeight;
     }
-  }, [bubbles, sending]);
+  }, [bubbles, sending, draftOrder, confirming]);
+
+  // 刷新页面时，如果本地还有会话，把未确认的草稿拉回来
+  useEffect(() => {
+    const stored = window.localStorage.getItem(`agent-code:session:${codeId}`);
+
+    if (!stored) {
+      return;
+    }
+
+    void fetch(`/api/sessions/${stored}/draft-order`)
+      .then(async (response) => {
+        if (!response.ok) {
+          return;
+        }
+
+        const payload = await jsonBody(response);
+        const next = payload.draft_order;
+
+        if (next && typeof next === "object" && next !== null && "id" in next) {
+          setDraftOrder(next as DraftOrderCard);
+        }
+      })
+      .catch(() => {
+        // 拉草稿失败不影响聊天
+      });
+  }, [codeId]);
 
   function postMessage(sessionId: string, content: string) {
     return fetch(`/api/sessions/${sessionId}/messages`, {
@@ -45,6 +94,17 @@ export function ChatPanel({ codeId, greeting }: { codeId: string; greeting: stri
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ content }),
     });
+  }
+
+  function readDraftFromPayload(payload: Record<string, unknown>): void {
+    const next = payload.draft_order;
+
+    if (next && typeof next === "object" && next !== null && "id" in next) {
+      setDraftOrder(next as DraftOrderCard);
+      return;
+    }
+
+    setDraftOrder(null);
   }
 
   async function send(content: string) {
@@ -85,9 +145,10 @@ export function ChatPanel({ codeId, greeting }: { codeId: string; greeting: stri
         return;
       }
 
-      const payload = (await response.json()) as { reply?: string };
+      const payload = await jsonBody(response);
 
-      addBubble("assistant", payload.reply ?? MODEL_UNAVAILABLE_REPLY);
+      addBubble("assistant", typeof payload.reply === "string" ? payload.reply : MODEL_UNAVAILABLE_REPLY);
+      readDraftFromPayload(payload);
     } catch {
       // 网络错误、解析失败…… 一律给友好提示，绝不抛出去
       addBubble("assistant", MODEL_UNAVAILABLE_REPLY);
@@ -96,8 +157,67 @@ export function ChatPanel({ codeId, greeting }: { codeId: string; greeting: stri
     }
   }
 
+  async function confirmOrder() {
+    if (!draftOrder || confirming || sending) {
+      return;
+    }
+
+    const sessionId = window.localStorage.getItem(`agent-code:session:${codeId}`);
+
+    if (!sessionId) {
+      addBubble("assistant", CONFIRM_FAILED_REPLY);
+      return;
+    }
+
+    setConfirming(true);
+
+    try {
+      const response = await fetch(`/api/sessions/${sessionId}/orders/${draftOrder.id}/confirm`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        // 故意只发空对象：价格、菜品、status 都不由前端说了算
+        body: JSON.stringify({}),
+      });
+
+      if (response.status === 410) {
+        addBubble("assistant", CODE_DISABLED_REPLY);
+        return;
+      }
+
+      if (response.status === 409) {
+        const payload = await jsonBody(response).catch(() => ({}) as Record<string, unknown>);
+
+        if (payload.error === "already_confirmed") {
+          setDraftOrder(null);
+          addBubble("assistant", "这份订单已经确认过了");
+          return;
+        }
+
+        addBubble("assistant", ITEM_UNAVAILABLE_REPLY);
+        return;
+      }
+
+      if (!response.ok) {
+        addBubble("assistant", CONFIRM_FAILED_REPLY);
+        return;
+      }
+
+      const payload = await jsonBody(response);
+      const order = payload.order as DraftOrderCard | undefined;
+      const bill = order && typeof order.bill_text === "string" ? order.bill_text : "";
+
+      setDraftOrder(null);
+      addBubble("assistant", bill ? `下单成功\n${bill}` : "下单成功");
+    } catch {
+      addBubble("assistant", CONFIRM_FAILED_REPLY);
+    } finally {
+      setConfirming(false);
+    }
+  }
+
   const trimmed = draft.trim();
-  const canSend = trimmed.length > 0 && !sending;
+  const canSend = trimmed.length > 0 && !sending && !confirming;
+  const showDraft = draftOrder !== null && draftOrder.status === "draft";
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -125,9 +245,25 @@ export function ChatPanel({ codeId, greeting }: { codeId: string; greeting: stri
           ),
         )}
 
-        {sending ? (
+        {showDraft ? (
+          <div className="max-w-[85%] rounded-2xl border border-neutral-200 bg-white px-3 py-3 text-sm text-neutral-800 shadow-sm">
+            <p className="whitespace-pre-wrap">{draftOrder.bill_text}</p>
+            <button
+              type="button"
+              onClick={() => {
+                void confirmOrder();
+              }}
+              disabled={confirming || sending}
+              className="mt-3 w-full rounded-xl bg-neutral-900 px-4 py-2 text-sm text-white disabled:bg-neutral-300"
+            >
+              确认下单
+            </button>
+          </div>
+        ) : null}
+
+        {sending || confirming ? (
           <p role="status" className="text-sm text-neutral-400">
-            正在输入…
+            {confirming ? "正在下单…" : "正在输入…"}
           </p>
         ) : null}
       </div>

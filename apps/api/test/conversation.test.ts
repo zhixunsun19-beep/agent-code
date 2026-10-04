@@ -11,12 +11,14 @@ import {
   agents,
   createDb,
   messages,
+  orderItems,
+  orders,
   restaurants,
   sessions,
   tables,
   toolCalls,
 } from "@agent-code/db";
-import { and, asc, eq, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { config } from "dotenv";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
@@ -56,7 +58,14 @@ const createdSessionIds: string[] = [];
 
 async function deleteSessionsWithMessages(sessionIds: string[]): Promise<void> {
   for (const id of sessionIds) {
-    // 外键是 restrict：先删 tool_calls，再删 messages，最后才删 sessions
+    const orderRows = await db.select({ id: orders.id }).from(orders).where(eq(orders.sessionId, id));
+    const orderIds = orderRows.map((row) => row.id);
+
+    if (orderIds.length > 0) {
+      await db.delete(orderItems).where(inArray(orderItems.orderId, orderIds));
+    }
+
+    await db.delete(orders).where(eq(orders.sessionId, id));
     await db.delete(toolCalls).where(eq(toolCalls.sessionId, id));
     await db.delete(messages).where(eq(messages.sessionId, id));
     await db.delete(sessions).where(eq(sessions.id, id));

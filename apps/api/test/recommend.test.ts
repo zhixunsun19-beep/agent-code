@@ -6,6 +6,8 @@ import {
   menuCategories,
   menuItems,
   messages,
+  orderItems,
+  orders,
   restaurants,
   sessions,
   toolCalls,
@@ -108,7 +110,14 @@ function sorted(values: string[]): string[] {
 
 async function deleteSessions(sessionIds: string[]): Promise<void> {
   for (const id of sessionIds) {
-    // 外键是 restrict：先删 tool_calls，再删 messages，最后才删 sessions
+    const orderRows = await db.select({ id: orders.id }).from(orders).where(eq(orders.sessionId, id));
+    const orderIds = orderRows.map((row) => row.id);
+
+    if (orderIds.length > 0) {
+      await db.delete(orderItems).where(inArray(orderItems.orderId, orderIds));
+    }
+
+    await db.delete(orders).where(eq(orders.sessionId, id));
     await db.delete(toolCalls).where(eq(toolCalls.sessionId, id));
     await db.delete(messages).where(eq(messages.sessionId, id));
     await db.delete(sessions).where(eq(sessions.id, id));
