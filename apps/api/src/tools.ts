@@ -8,6 +8,12 @@ import { toolCalls, type Db } from "@agent-code/db";
 
 import { getMenuItem, getRestaurantMenu } from "./menu";
 import {
+  CREATE_DRAFT_ORDER_DESCRIPTION,
+  CREATE_DRAFT_ORDER_SCHEMA,
+  createDraftOrder,
+  type DraftOrderArgs,
+} from "./order";
+import {
   RECOMMEND_ITEMS_DESCRIPTION,
   RECOMMEND_ITEMS_SCHEMA,
   evaluateRecommendation,
@@ -16,7 +22,7 @@ import {
 } from "./recommend";
 
 /**
- * 本店的三个只读工具。
+ * 本店的菜单、推荐和草稿订单工具。
  *
  * 餐厅**只从 context.restaurantId 拿**（服务端按会话查出来的），三个工具的参数里
  * 都没有餐厅 —— 模型多传一个 restaurant_id 会被参数校验直接拒掉。
@@ -86,6 +92,15 @@ export function createMenuToolRegistry(db: Db): ToolRegistry {
 
         // 查价在本店范围内完成，核算全是整数分，模型碰不到价格
         return evaluateRecommendation(recommendArgs, rows);
+      },
+    },
+    {
+      name: "create_draft_order",
+      description: CREATE_DRAFT_ORDER_DESCRIPTION,
+      inputSchema: CREATE_DRAFT_ORDER_SCHEMA,
+      execute: async (args, context) => {
+        const draftArgs = args as unknown as DraftOrderArgs;
+        return createDraftOrder(db, context, draftArgs);
       },
     },
   ]);

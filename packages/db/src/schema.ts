@@ -10,6 +10,7 @@ import {
   text,
   timestamp,
   unique,
+  uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
 
@@ -38,6 +39,7 @@ export const toolCallStatusEnum = pgEnum('tool_call_status', [
   // C10 加：规则不通过（忌口、超预算）。新值只能加在数组最后 —— 加在中间会生成 BEFORE '...'
   'rejected_rule',
 ]);
+export const orderStatusEnum = pgEnum('order_status', ['draft', 'confirmed']);
 
 /** 组织（商家主体） */
 export const organizations = pgTable('organizations', {
@@ -237,6 +239,65 @@ export const menuItems = pgTable(
   ],
 );
 
+/**
+ * 订单。模型只能建 status=draft 的草稿；顾客点确认后服务端再核一次价，才改成 confirmed。
+ *
+ * 一个会话同时最多一张草稿（部分唯一索引）。正式单可以有多张。
+ */
+export const orders = pgTable(
+  'orders',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    sessionId: uuid('session_id')
+      .notNull()
+      .references(() => sessions.id, { onDelete: 'restrict' }),
+    restaurantId: uuid('restaurant_id')
+      .notNull()
+      .references(() => restaurants.id, { onDelete: 'restrict' }),
+    tableId: uuid('table_id').references(() => tables.id, { onDelete: 'restrict' }),
+    status: orderStatusEnum('status').notNull().default('draft'),
+    partySize: integer('party_size').notNull(),
+    /** 服务端按菜单核算的总价（分），不信模型也不信请求体 */
+    totalCents: integer('total_cents').notNull(),
+    confirmedAt: timestamp('confirmed_at', { withTimezone: true }),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex('orders_session_id_draft_uidx')
+      .on(table.sessionId)
+      .where(sql`${table.status} = 'draft'`),
+    index('orders_session_id_created_at_idx').on(table.sessionId, table.createdAt),
+    check('orders_party_size_check', sql`${table.partySize} between 1 and 20`),
+    check('orders_total_cents_check', sql`${table.totalCents} >= 0`),
+  ],
+);
+
+/** 订单里的一行。单价、小计都是下单/确认时服务端按菜单写进去的快照 */
+export const orderItems = pgTable(
+  'order_items',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    orderId: uuid('order_id')
+      .notNull()
+      .references(() => orders.id, { onDelete: 'restrict' }),
+    menuItemId: uuid('menu_item_id')
+      .notNull()
+      .references(() => menuItems.id, { onDelete: 'restrict' }),
+    name: text('name').notNull(),
+    quantity: integer('quantity').notNull(),
+    unitPriceCents: integer('unit_price_cents').notNull(),
+    subtotalCents: integer('subtotal_cents').notNull(),
+    sortOrder: integer('sort_order').notNull().default(0),
+  },
+  (table) => [
+    unique('order_items_order_id_menu_item_id_key').on(table.orderId, table.menuItemId),
+    index('order_items_order_id_sort_order_idx').on(table.orderId, table.sortOrder),
+    check('order_items_quantity_check', sql`${table.quantity} between 1 and 10`),
+    check('order_items_unit_price_cents_check', sql`${table.unitPriceCents} >= 0`),
+    check('order_items_subtotal_cents_check', sql`${table.subtotalCents} >= 0`),
+  ],
+);
+
 export type Organization = typeof organizations.$inferSelect;
 export type NewOrganization = typeof organizations.$inferInsert;
 export type Restaurant = typeof restaurants.$inferSelect;
@@ -258,3 +319,7 @@ export type NewMessage = typeof messages.$inferInsert;
 // 叫 Row 后缀，避免和 agent-core 的 ToolCall 重名
 export type ToolCallRow = typeof toolCalls.$inferSelect;
 export type NewToolCallRow = typeof toolCalls.$inferInsert;
+export type Order = typeof orders.$inferSelect;
+export type NewOrder = typeof orders.$inferInsert;
+export type OrderItem = typeof orderItems.$inferSelect;
+export type NewOrderItem = typeof orderItems.$inferInsert;

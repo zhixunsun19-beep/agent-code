@@ -31,6 +31,38 @@ function typeAndSend(text: string) {
   fireEvent.click(screen.getByText("发送"));
 }
 
+const SAMPLE_DRAFT = {
+  id: "order-1",
+  status: "draft" as const,
+  party_size: 3,
+  items: [
+    {
+      item_id: "item-1",
+      name: "米饭",
+      quantity: 1,
+      unit_price_cents: 300,
+      subtotal_cents: 300,
+    },
+  ],
+  total_cents: 300,
+  bill_text: "米饭 1 份 3 元\n合计：3 元",
+};
+
+function stubFetch(
+  impl: (url: string, init?: RequestInit) => FakeResponse | Promise<FakeResponse>,
+) {
+  const spy = vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+    if (typeof url === "string" && url.includes("/draft-order") && (!init || !init.method || init.method === "GET")) {
+      return Promise.resolve(jsonResponse(200, { draft_order: null }));
+    }
+
+    return impl(url, init);
+  });
+
+  vi.stubGlobal("fetch", spy);
+  return spy;
+}
+
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
@@ -85,23 +117,17 @@ describe("ChatPanel", () => {
   it("发送：带上本地会话 id，先显示自己的话，再显示回答", async () => {
     window.localStorage.setItem(SESSION_KEY, "sess-1");
 
-    const fetchSpy = vi.fn().mockResolvedValue(jsonResponse(200, { reply: "我们晚上 10 点关门" }));
-    vi.stubGlobal("fetch", fetchSpy);
+    const fetchSpy = stubFetch(() => jsonResponse(200, { reply: "我们晚上 10 点关门" }));
 
     render(<LandingView code={baseCode} />);
 
     typeAndSend("你们几点关门");
 
     expect(await screen.findByText("我们晚上 10 点关门")).toBeDefined();
-
-    // 自己的话也显示出来了
     expect(screen.getByText("你们几点关门")).toBeDefined();
 
-    expect(fetchSpy).toHaveBeenCalledTimes(1);
-
-    const call = fetchSpy.mock.calls[0];
-    expect(call?.[0]).toBe("/api/sessions/sess-1/messages");
-    expect(call?.[1]).toMatchObject({
+    const messageCall = fetchSpy.mock.calls.find((call) => call[0] === "/api/sessions/sess-1/messages");
+    expect(messageCall?.[1]).toMatchObject({
       method: "POST",
       body: JSON.stringify({ content: "你们几点关门" }),
     });
@@ -112,12 +138,12 @@ describe("ChatPanel", () => {
 
     let release: ((value: FakeResponse) => void) | undefined;
 
-    const fetchSpy = vi.fn().mockReturnValue(
-      new Promise<FakeResponse>((resolve) => {
-        release = resolve;
-      }),
+    stubFetch(
+      () =>
+        new Promise<FakeResponse>((resolve) => {
+          release = resolve;
+        }),
     );
-    vi.stubGlobal("fetch", fetchSpy);
 
     render(<LandingView code={baseCode} />);
 
@@ -138,13 +164,8 @@ describe("ChatPanel", () => {
   it("后端 503 → 显示开小差提示", async () => {
     window.localStorage.setItem(SESSION_KEY, "sess-1");
 
-    vi.stubGlobal(
-      "fetch",
-      vi
-        .fn()
-        .mockResolvedValue(
-          jsonResponse(503, { error: "model_unavailable", reply: "助手暂时开小差了，请稍后再试" }),
-        ),
+    stubFetch(() =>
+      jsonResponse(503, { error: "model_unavailable", reply: "助手暂时开小差了，请稍后再试" }),
     );
 
     render(<LandingView code={baseCode} />);
@@ -156,7 +177,7 @@ describe("ChatPanel", () => {
   it("网络错误 → 也显示开小差提示，不白屏", async () => {
     window.localStorage.setItem(SESSION_KEY, "sess-1");
 
-    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("network down")));
+    stubFetch(() => Promise.reject(new Error("network down")));
 
     render(<LandingView code={baseCode} />);
     typeAndSend("你好");
@@ -167,7 +188,7 @@ describe("ChatPanel", () => {
   it("后端 410 → 显示二维码已停用", async () => {
     window.localStorage.setItem(SESSION_KEY, "sess-1");
 
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse(410, { error: "code_disabled" })));
+    stubFetch(() => jsonResponse(410, { error: "code_disabled" }));
 
     render(<LandingView code={baseCode} />);
     typeAndSend("你好");
@@ -193,14 +214,13 @@ describe("ChatPanel", () => {
   });
 
   it("本地没有会话：先建会话再用新会话发消息", async () => {
-    const fetchSpy = vi.fn().mockImplementation((url: string) => {
+    const fetchSpy = stubFetch((url: string) => {
       if (url === "/api/sessions") {
-        return Promise.resolve(jsonResponse(201, { sessionId: "sess-new" }));
+        return jsonResponse(201, { sessionId: "sess-new" });
       }
 
-      return Promise.resolve(jsonResponse(200, { reply: "好的" }));
+      return jsonResponse(200, { reply: "好的" });
     });
-    vi.stubGlobal("fetch", fetchSpy);
 
     render(<LandingView code={baseCode} />);
     typeAndSend("你好");
@@ -219,20 +239,19 @@ describe("ChatPanel", () => {
 
     const urls: string[] = [];
 
-    const fetchSpy = vi.fn().mockImplementation((url: string) => {
+    stubFetch((url: string) => {
       urls.push(url);
 
       if (url === "/api/sessions/sess-old/messages") {
-        return Promise.resolve(jsonResponse(404, { error: "session_not_found" }));
+        return jsonResponse(404, { error: "session_not_found" });
       }
 
       if (url === "/api/sessions") {
-        return Promise.resolve(jsonResponse(201, { sessionId: "sess-new" }));
+        return jsonResponse(201, { sessionId: "sess-new" });
       }
 
-      return Promise.resolve(jsonResponse(200, { reply: "好的" }));
+      return jsonResponse(200, { reply: "好的" });
     });
-    vi.stubGlobal("fetch", fetchSpy);
 
     render(<LandingView code={baseCode} />);
     typeAndSend("你好");
@@ -246,6 +265,45 @@ describe("ChatPanel", () => {
       "/api/sessions",
       "/api/sessions/sess-new/messages",
     ]);
+  });
+
+  it("回答带草稿时显示确认下单；点确认只发空对象，成功后按钮消失", async () => {
+    window.localStorage.setItem(SESSION_KEY, "sess-1");
+
+    const fetchSpy = stubFetch((url: string, init?: RequestInit) => {
+      if (typeof url === "string" && url.endsWith("/confirm")) {
+        expect(init?.method).toBe("POST");
+        expect(init?.body).toBe("{}");
+        expect(String(init?.body)).not.toContain("total");
+        expect(String(init?.body)).not.toContain("price");
+        return jsonResponse(200, {
+          order: { ...SAMPLE_DRAFT, status: "confirmed", bill_text: SAMPLE_DRAFT.bill_text },
+        });
+      }
+
+      return jsonResponse(200, { reply: "请点确认下单", draft_order: SAMPLE_DRAFT });
+    });
+
+    render(<LandingView code={baseCode} />);
+    typeAndSend("就这样下单");
+
+    expect(await screen.findByText("请点确认下单")).toBeDefined();
+    expect(screen.getByText("确认下单")).toBeDefined();
+    expect(screen.getByText((content) => content.includes("合计") && content.includes("3 元"))).toBeDefined();
+
+    fireEvent.click(screen.getByText("确认下单"));
+
+    expect(await screen.findByText(/下单成功/)).toBeDefined();
+    expect(screen.queryByText("确认下单")).toBeNull();
+
+    const confirmCall = fetchSpy.mock.calls.find(
+      (call) => typeof call[0] === "string" && call[0].endsWith("/confirm"),
+    );
+    expect(confirmCall?.[0]).toBe("/api/sessions/sess-1/orders/order-1/confirm");
+    expect(confirmCall?.[1]).toMatchObject({
+      method: "POST",
+      body: "{}",
+    });
   });
 });
 
