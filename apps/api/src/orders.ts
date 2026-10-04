@@ -4,13 +4,19 @@ import type { FastifyInstance } from "fastify";
 import { loadSessionContext } from "./conversation";
 import { confirmDraftOrder, loadDraftOrder } from "./order";
 
-/**
- * 故意不写 additionalProperties: false：请求里多塞的 total_cents / items / status
- * 一律忽略。确认只认网址里的 sessionId 和 orderId，价格只信数据库。
- */
-const confirmBodySchema = {
-  type: "object",
-};
+/** 确认请求体只能是「没带内容」或正好是 {}；带任何字段都不行（价格、菜品、状态一律不由客户端说了算） */
+function isEmptyConfirmBody(body: unknown): boolean {
+  if (body === undefined) {
+    return true;
+  }
+
+  return (
+    typeof body === "object" &&
+    body !== null &&
+    !Array.isArray(body) &&
+    Object.keys(body).length === 0
+  );
+}
 
 export function registerOrderRoutes(app: FastifyInstance, options: { db: Db }): void {
   const { db } = options;
@@ -35,10 +41,14 @@ export function registerOrderRoutes(app: FastifyInstance, options: { db: Db }): 
     },
   );
 
-  app.post<{ Params: { sessionId: string; orderId: string }; Body: Record<string, unknown> }>(
+  app.post<{ Params: { sessionId: string; orderId: string }; Body: unknown }>(
     "/api/sessions/:sessionId/orders/:orderId/confirm",
-    { schema: { body: confirmBodySchema } },
     async (request, reply) => {
+      if (!isEmptyConfirmBody(request.body)) {
+        reply.code(400).send({ error: "invalid_request" });
+        return;
+      }
+
       const result = await loadSessionContext(db, request.params.sessionId);
 
       if (result.status === "not_found") {
@@ -51,7 +61,12 @@ export function registerOrderRoutes(app: FastifyInstance, options: { db: Db }): 
         return;
       }
 
-      const confirmed = await confirmDraftOrder(db, result.context.sessionId, request.params.orderId);
+      const confirmed = await confirmDraftOrder(
+        db,
+        result.context.sessionId,
+        request.params.orderId,
+        { restaurantOpen: result.context.isOpen },
+      );
 
       if (confirmed.status === "order_not_found") {
         reply.code(404).send({ error: "order_not_found" });
@@ -63,8 +78,18 @@ export function registerOrderRoutes(app: FastifyInstance, options: { db: Db }): 
         return;
       }
 
-      if (confirmed.status === "item_not_found") {
-        reply.code(409).send({ error: "item_not_found", item_ids: confirmed.item_ids });
+      if (confirmed.status === "restaurant_closed") {
+        reply.code(409).send({ error: "restaurant_closed" });
+        return;
+      }
+
+      if (confirmed.status === "item_unavailable") {
+        reply.code(409).send({ error: "item_unavailable", item_ids: confirmed.item_ids });
+        return;
+      }
+
+      if (confirmed.status === "price_changed") {
+        reply.code(409).send({ error: "price_changed", item_ids: confirmed.item_ids });
         return;
       }
 
