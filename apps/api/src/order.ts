@@ -337,17 +337,20 @@ export type ConfirmOrderResult =
   | { status: "ok"; order: OrderView }
   | { status: "order_not_found" }
   | { status: "already_confirmed" }
-  | { status: "item_not_found"; item_ids: string[] };
+  | { status: "restaurant_closed" }
+  | { status: "item_unavailable"; item_ids: string[] }
+  | { status: "price_changed"; item_ids: string[] };
 
 /**
- * 顾客点确认：再按当前菜单核一遍，通过才改成正式单。
+ * 顾客点确认：对照草稿快照和当前菜单，通过才改成正式单。
  *
- * 请求体里的价格、菜品、status **一律不看**。
+ * 不重算、不改草稿行和 total_cents。请求体里的价格、菜品、status **一律不看**。
  */
 export async function confirmDraftOrder(
   db: Db,
   sessionId: string,
   orderId: string,
+  options: { restaurantOpen: boolean },
 ): Promise<ConfirmOrderResult> {
   if (!UUID_PATTERN.test(orderId)) {
     return { status: "order_not_found" };
@@ -361,6 +364,7 @@ export async function confirmDraftOrder(
         restaurantId: orders.restaurantId,
         status: orders.status,
         partySize: orders.partySize,
+        totalCents: orders.totalCents,
       })
       .from(orders)
       .where(eq(orders.id, orderId))
@@ -375,50 +379,50 @@ export async function confirmDraftOrder(
       return { status: "already_confirmed" };
     }
 
-    const existingLines = await tx
-      .select({
-        menuItemId: orderItems.menuItemId,
-        quantity: orderItems.quantity,
-      })
-      .from(orderItems)
-      .where(eq(orderItems.orderId, row.id))
-      .orderBy(asc(orderItems.sortOrder), asc(orderItems.id));
-
-    const args: RecommendItemArg[] = existingLines.map((line) => ({
-      item_id: line.menuItemId,
-      quantity: line.quantity,
-    }));
-
-    const menuRows = await loadPricedItems(
-      tx as unknown as Db,
-      row.restaurantId,
-      args.map((item) => item.item_id),
-    );
-    const priced = evaluateLineItems(args, menuRows);
-
-    if (!priced.ok) {
-      const outcome = priced.outcome;
-
-      if (outcome.kind === "not_found") {
-        const itemIds = (outcome.details?.item_ids as string[] | undefined) ?? [];
-        return { status: "item_not_found", item_ids: itemIds };
-      }
-
-      return { status: "item_not_found", item_ids: args.map((item) => item.item_id) };
+    if (!options.restaurantOpen) {
+      return { status: "restaurant_closed" };
     }
 
-    const confirmedAt = new Date();
+    const lines = await loadOrderLines(tx as unknown as Db, row.id);
+    const current = await loadPricedItems(
+      tx as unknown as Db,
+      row.restaurantId,
+      lines.map((line) => line.menuItemId),
+    );
+    const byId = new Map<string, PricedItem>();
 
-    await tx.delete(orderItems).where(eq(orderItems.orderId, row.id));
-    await tx.insert(orderItems).values(itemValues(row.id, priced.priced));
-    await tx
-      .update(orders)
-      .set({
-        status: "confirmed",
-        totalCents: priced.totalCents,
-        confirmedAt,
+    for (const item of current) {
+      byId.set(item.id, item);
+    }
+
+    const unavailable = lines
+      .filter((line) => !byId.has(line.menuItemId.toLowerCase()))
+      .map((line) => line.menuItemId.toLowerCase());
+
+    if (unavailable.length > 0) {
+      return { status: "item_unavailable", item_ids: unavailable };
+    }
+
+    const changed = lines
+      .filter((line) => {
+        const item = byId.get(line.menuItemId.toLowerCase());
+        return item !== undefined && item.priceCents !== line.unitPriceCents;
       })
-      .where(eq(orders.id, row.id));
+      .map((line) => line.menuItemId.toLowerCase());
+
+    if (changed.length > 0) {
+      return { status: "price_changed", item_ids: changed };
+    }
+
+    const [updated] = await tx
+      .update(orders)
+      .set({ status: "confirmed", confirmedAt: new Date() })
+      .where(and(eq(orders.id, row.id), eq(orders.sessionId, sessionId), eq(orders.status, "draft")))
+      .returning({ id: orders.id });
+
+    if (!updated) {
+      return { status: "already_confirmed" };
+    }
 
     return {
       status: "ok",
@@ -427,15 +431,9 @@ export async function confirmDraftOrder(
           id: row.id,
           status: "confirmed",
           partySize: row.partySize,
-          totalCents: priced.totalCents,
+          totalCents: row.totalCents,
         },
-        priced.priced.map((entry) => ({
-          menuItemId: entry.row.id,
-          name: entry.row.name,
-          quantity: entry.quantity,
-          unitPriceCents: entry.row.priceCents,
-          subtotalCents: entry.subtotalCents,
-        })),
+        lines,
       ),
     };
   });

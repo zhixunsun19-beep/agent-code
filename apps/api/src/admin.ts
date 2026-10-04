@@ -163,19 +163,30 @@ function generateCodeId(): string {
   return `AC-${suffix}`;
 }
 
-function isUniqueViolation(error: unknown): boolean {
-  return (
-    typeof error === "object" && error !== null && (error as { code?: unknown }).code === "23505"
+/**
+ * 是不是「撞了唯一约束」（Postgres 23505）。
+ * drizzle-orm 0.45 会把数据库报错包一层，真正的错误码在 error.cause.code 里，所以里外两层都看。
+ */
+export function isUniqueViolation(error: unknown): boolean {
+  const candidates = [error, (error as { cause?: unknown } | null | undefined)?.cause];
+
+  return candidates.some(
+    (item) =>
+      typeof item === "object" && item !== null && (item as { code?: unknown }).code === "23505",
   );
 }
 
 /** 撞唯一约束就换一个重试；试满 MAX_CODE_ATTEMPTS 次仍失败返回 undefined，由调用方转 500 */
-async function insertCodeWithGeneratedId(db: Db, agentId: string) {
+export async function insertCodeWithGeneratedId(
+  db: Db,
+  agentId: string,
+  generate: () => string = generateCodeId,
+) {
   for (let attempt = 0; attempt < MAX_CODE_ATTEMPTS; attempt += 1) {
     try {
       const [row] = await db
         .insert(agentCodes)
-        .values({ codeId: generateCodeId(), agentId, status: "active" })
+        .values({ codeId: generate(), agentId, status: "active" })
         .returning();
 
       if (row) {

@@ -13,6 +13,7 @@ import { config } from "dotenv";
 import { afterAll, describe, expect, it } from "vitest";
 
 import { buildApp } from "../src/app";
+import { insertCodeWithGeneratedId, isUniqueViolation } from "../src/admin";
 
 // 测试由根目录的 `pnpm -r --if-present test` 启动，cwd 就是本包目录，仓库根在它上两级。
 // 不用 import.meta.url：本仓库 tsconfig 是 NodeNext + CJS，typecheck 会拒绝 import.meta。
@@ -413,5 +414,89 @@ describe("找不到对象 404", () => {
     const response = await api("PATCH", `/api/admin/codes/${MISSING_CODE_ID}`, { status: "disabled" });
     expect(response.statusCode).toBe(404);
     expect(response.json()).toEqual({ error: "code_not_found" });
+  });
+});
+
+describe("发码撞号", () => {
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+
+  function randomNewCode(): string {
+    let suffix = "";
+
+    for (let i = 0; i < 6; i += 1) {
+      suffix += alphabet.charAt(Math.floor(Math.random() * alphabet.length));
+    }
+
+    return `AC-${suffix}`;
+  }
+
+  it("isUniqueViolation 里外两层都认 23505", () => {
+    expect(isUniqueViolation({ code: "23505" })).toBe(true);
+    expect(isUniqueViolation({ cause: { code: "23505" } })).toBe(true);
+    expect(isUniqueViolation(Object.assign(new Error("wrapped"), { cause: { code: "23505" } }))).toBe(
+      true,
+    );
+    expect(isUniqueViolation({ code: "23503" })).toBe(false);
+    expect(isUniqueViolation({ cause: { code: "23503" } })).toBe(false);
+    expect(isUniqueViolation(null)).toBe(false);
+    expect(isUniqueViolation(undefined)).toBe(false);
+    expect(isUniqueViolation(new Error("x"))).toBe(false);
+    expect(isUniqueViolation("23505")).toBe(false);
+  });
+
+  it("真库撞号时 drizzle 包一层，isUniqueViolation 仍为 true", async () => {
+    const { restaurantId } = await loadSeed();
+    const agent = await createAgent({ restaurantId, name: "测试助手-撞号形状" });
+    const issued = await issueCode(agent.id);
+
+    try {
+      await db.insert(agentCodes).values({ codeId: issued.codeId, agentId: agent.id, status: "active" });
+      throw new Error("expected unique violation");
+    } catch (error) {
+      expect(isUniqueViolation(error)).toBe(true);
+    }
+  });
+
+  it("撞号后换码重试成功", async () => {
+    const { restaurantId } = await loadSeed();
+    const agent = await createAgent({ restaurantId, name: "测试助手-撞号重试" });
+    const issued = await issueCode(agent.id);
+
+    let fresh = randomNewCode();
+
+    while (fresh === issued.codeId || created.codeValues.includes(fresh)) {
+      fresh = randomNewCode();
+    }
+
+    const [existing] = await db.select({ id: agentCodes.id }).from(agentCodes).where(eq(agentCodes.codeId, fresh));
+    expect(existing).toBeUndefined();
+
+    let calls = 0;
+    const row = await insertCodeWithGeneratedId(db, agent.id, () => {
+      calls += 1;
+      return calls === 1 ? issued.codeId : fresh;
+    });
+
+    expect(row?.codeId).toBe(fresh);
+    expect(row?.status).toBe("active");
+
+    if (row) {
+      created.codeRowIds.push(row.id);
+      created.codeValues.push(row.codeId);
+    }
+  });
+
+  it("一直撞号返回 undefined、不抛错", async () => {
+    const { restaurantId } = await loadSeed();
+    const agent = await createAgent({ restaurantId, name: "测试助手-一直撞号" });
+    const issued = await issueCode(agent.id);
+
+    const before = await db.select({ id: agentCodes.id }).from(agentCodes).where(eq(agentCodes.agentId, agent.id));
+
+    const result = await insertCodeWithGeneratedId(db, agent.id, () => issued.codeId);
+    expect(result).toBeUndefined();
+
+    const after = await db.select({ id: agentCodes.id }).from(agentCodes).where(eq(agentCodes.agentId, agent.id));
+    expect(after).toHaveLength(before.length);
   });
 });

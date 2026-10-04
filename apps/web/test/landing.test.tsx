@@ -305,6 +305,69 @@ describe("ChatPanel", () => {
       body: "{}",
     });
   });
+
+  it("确认 409 price_changed 显示请联系服务员，草稿卡片仍在", async () => {
+    window.localStorage.setItem(SESSION_KEY, "sess-1");
+
+    stubFetch((url: string) => {
+      if (typeof url === "string" && url.endsWith("/confirm")) {
+        return jsonResponse(409, { error: "price_changed", item_ids: ["item-1"] });
+      }
+
+      return jsonResponse(200, { reply: "请点确认下单", draft_order: SAMPLE_DRAFT });
+    });
+
+    render(<LandingView code={baseCode} />);
+    typeAndSend("就这样下单");
+
+    expect(await screen.findByText("确认下单")).toBeDefined();
+    fireEvent.click(screen.getByText("确认下单"));
+
+    expect(await screen.findByText("有菜品价格变了，请联系服务员")).toBeDefined();
+    expect(screen.getByText("确认下单")).toBeDefined();
+  });
+
+  it("确认 409 item_unavailable 显示已下架，草稿卡片仍在", async () => {
+    window.localStorage.setItem(SESSION_KEY, "sess-1");
+
+    stubFetch((url: string) => {
+      if (typeof url === "string" && url.endsWith("/confirm")) {
+        return jsonResponse(409, { error: "item_unavailable", item_ids: ["item-1"] });
+      }
+
+      return jsonResponse(200, { reply: "请点确认下单", draft_order: SAMPLE_DRAFT });
+    });
+
+    render(<LandingView code={baseCode} />);
+    typeAndSend("就这样下单");
+
+    expect(await screen.findByText("确认下单")).toBeDefined();
+    fireEvent.click(screen.getByText("确认下单"));
+
+    expect(await screen.findByText("有菜品已经下架了，请联系服务员")).toBeDefined();
+    expect(screen.getByText("确认下单")).toBeDefined();
+  });
+
+  it("确认 409 restaurant_closed 显示休息中，草稿卡片仍在", async () => {
+    window.localStorage.setItem(SESSION_KEY, "sess-1");
+
+    stubFetch((url: string) => {
+      if (typeof url === "string" && url.endsWith("/confirm")) {
+        return jsonResponse(409, { error: "restaurant_closed" });
+      }
+
+      return jsonResponse(200, { reply: "请点确认下单", draft_order: SAMPLE_DRAFT });
+    });
+
+    render(<LandingView code={baseCode} />);
+    typeAndSend("就这样下单");
+
+    expect(await screen.findByText("确认下单")).toBeDefined();
+    fireEvent.click(screen.getByText("确认下单"));
+
+    expect(await screen.findByText("餐厅现在休息中，暂时不能下单")).toBeDefined();
+    expect(screen.getByText("确认下单")).toBeDefined();
+  });
 });
 
 describe("CodeErrorView", () => {

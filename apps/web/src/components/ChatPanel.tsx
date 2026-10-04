@@ -10,6 +10,9 @@ const MODEL_UNAVAILABLE_REPLY = "助手暂时开小差了，请稍后再试";
 const CODE_DISABLED_REPLY = "这个二维码已停用，请联系服务员";
 const CONFIRM_FAILED_REPLY = "下单没成功，请稍后再试";
 const ITEM_UNAVAILABLE_REPLY = "有的菜现在点不了，请再跟助手说一遍";
+const PRICE_CHANGED_REPLY = "有菜品价格变了，请联系服务员";
+const ITEM_OFF_SHELF_REPLY = "有菜品已经下架了，请联系服务员";
+const RESTAURANT_CLOSED_REPLY = "餐厅现在休息中，暂时不能下单";
 
 type ChatBubble = {
   key: number;
@@ -190,6 +193,21 @@ export function ChatPanel({ codeId, greeting }: { codeId: string; greeting: stri
         if (payload.error === "already_confirmed") {
           setDraftOrder(null);
           addBubble("assistant", "这份订单已经确认过了");
+          return;
+        }
+
+        if (payload.error === "price_changed") {
+          addBubble("assistant", PRICE_CHANGED_REPLY);
+          return;
+        }
+
+        if (payload.error === "item_unavailable") {
+          addBubble("assistant", ITEM_OFF_SHELF_REPLY);
+          return;
+        }
+
+        if (payload.error === "restaurant_closed") {
+          addBubble("assistant", RESTAURANT_CLOSED_REPLY);
           return;
         }
 
