@@ -134,7 +134,7 @@ export const messages = pgTable(
       .references(() => sessions.id, { onDelete: 'restrict' }),
     role: messageRoleEnum('role').notNull(),
     content: text('content').notNull(),
-    /** 助手回答记模型名（fake / mimo-v2.6-flash…）；顾客消息为空 */
+    /** 助手回答记模型名（fake / mimo-v2.6-pro…）；顾客消息为空 */
     model: text('model'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
