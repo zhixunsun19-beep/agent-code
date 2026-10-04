@@ -13,6 +13,7 @@ const ITEM_UNAVAILABLE_REPLY = "有的菜现在点不了，请再跟助手说一
 const PRICE_CHANGED_REPLY = "有菜品价格变了，请联系服务员";
 const ITEM_OFF_SHELF_REPLY = "有菜品已经下架了，请联系服务员";
 const RESTAURANT_CLOSED_REPLY = "餐厅现在休息中，暂时不能下单";
+const ORDER_ALREADY_CONFIRMED_REPLY = "这桌已经下过单了，要加菜请联系服务员";
 
 type ChatBubble = {
   key: number;
@@ -35,6 +36,12 @@ export type DraftOrderCard = {
   bill_text: string;
 };
 
+/** 和后端 recommend.ts 的 formatYuan 一致：整元不带小数，有角分保留两位 */
+function formatYuan(cents: number): string {
+  const yuan = cents / 100;
+  return Number.isInteger(yuan) ? String(yuan) : yuan.toFixed(2);
+}
+
 function jsonBody(response: Response): Promise<Record<string, unknown>> {
   return response.json() as Promise<Record<string, unknown>>;
 }
@@ -45,6 +52,7 @@ export function ChatPanel({ codeId, greeting }: { codeId: string; greeting: stri
   const [sending, setSending] = useState(false);
   const [draftOrder, setDraftOrder] = useState<DraftOrderCard | null>(null);
   const [confirming, setConfirming] = useState(false);
+  const [confirmBlocked, setConfirmBlocked] = useState(false);
 
   const scrollAreaRef = useRef<HTMLDivElement>(null);
   const nextKey = useRef(0);
@@ -64,6 +72,11 @@ export function ChatPanel({ codeId, greeting }: { codeId: string; greeting: stri
       area.scrollTop = area.scrollHeight;
     }
   }, [bubbles, sending, draftOrder, confirming]);
+
+  // 草稿换成另一张或清空时，解除确认按钮锁定
+  useEffect(() => {
+    setConfirmBlocked(false);
+  }, [draftOrder?.id]);
 
   // 刷新页面时，如果本地还有会话，把未确认的草稿拉回来
   useEffect(() => {
@@ -161,7 +174,7 @@ export function ChatPanel({ codeId, greeting }: { codeId: string; greeting: stri
   }
 
   async function confirmOrder() {
-    if (!draftOrder || confirming || sending) {
+    if (!draftOrder || confirming || sending || confirmBlocked) {
       return;
     }
 
@@ -183,6 +196,7 @@ export function ChatPanel({ codeId, greeting }: { codeId: string; greeting: stri
       });
 
       if (response.status === 410) {
+        setConfirmBlocked(true);
         addBubble("assistant", CODE_DISABLED_REPLY);
         return;
       }
@@ -195,6 +209,8 @@ export function ChatPanel({ codeId, greeting }: { codeId: string; greeting: stri
           addBubble("assistant", "这份订单已经确认过了");
           return;
         }
+
+        setConfirmBlocked(true);
 
         if (payload.error === "price_changed") {
           addBubble("assistant", PRICE_CHANGED_REPLY);
@@ -211,6 +227,11 @@ export function ChatPanel({ codeId, greeting }: { codeId: string; greeting: stri
           return;
         }
 
+        if (payload.error === "order_already_confirmed") {
+          addBubble("assistant", ORDER_ALREADY_CONFIRMED_REPLY);
+          return;
+        }
+
         addBubble("assistant", ITEM_UNAVAILABLE_REPLY);
         return;
       }
@@ -223,9 +244,11 @@ export function ChatPanel({ codeId, greeting }: { codeId: string; greeting: stri
       const payload = await jsonBody(response);
       const order = payload.order as DraftOrderCard | undefined;
       const bill = order && typeof order.bill_text === "string" ? order.bill_text : "";
+      const orderId = order && typeof order.id === "string" ? order.id : draftOrder.id;
+      const success = `已下单（订单号末 6 位：${orderId.slice(-6)}）`;
 
       setDraftOrder(null);
-      addBubble("assistant", bill ? `下单成功\n${bill}` : "下单成功");
+      addBubble("assistant", bill ? `${success}\n${bill}` : success);
     } catch {
       addBubble("assistant", CONFIRM_FAILED_REPLY);
     } finally {
@@ -236,7 +259,6 @@ export function ChatPanel({ codeId, greeting }: { codeId: string; greeting: stri
   const trimmed = draft.trim();
   const canSend = trimmed.length > 0 && !sending && !confirming;
   const showDraft = draftOrder !== null && draftOrder.status === "draft";
-
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div ref={scrollAreaRef} className="flex-1 space-y-2 overflow-y-auto px-4 py-4">
@@ -265,14 +287,34 @@ export function ChatPanel({ codeId, greeting }: { codeId: string; greeting: stri
 
         {showDraft ? (
           <div className="max-w-[85%] rounded-2xl border border-neutral-200 bg-white px-3 py-3 text-sm text-neutral-800 shadow-sm">
-            <p className="whitespace-pre-wrap">{draftOrder.bill_text}</p>
+            <table className="w-full text-left text-sm">
+              <thead>
+                <tr>
+                  <th scope="col">菜名</th>
+                  <th scope="col">份数</th>
+                  <th scope="col">单价</th>
+                  <th scope="col">小计</th>
+                </tr>
+              </thead>
+              <tbody>
+                {draftOrder.items.map((item) => (
+                  <tr key={item.item_id}>
+                    <td>{item.name}</td>
+                    <td>{item.quantity} 份</td>
+                    <td>{formatYuan(item.unit_price_cents)} 元</td>
+                    <td>{formatYuan(item.subtotal_cents)} 元</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <p>合计：{formatYuan(draftOrder.total_cents)} 元</p>
             <button
               type="button"
               onClick={() => {
                 void confirmOrder();
               }}
-              disabled={confirming || sending}
-              className="mt-3 w-full rounded-xl bg-neutral-900 px-4 py-2 text-sm text-white disabled:bg-neutral-300"
+              disabled={confirming || sending || confirmBlocked} // pragma: allowlist secret
+              className="mt-3 w-full rounded-xl bg-neutral-900 px-4 py-2 text-sm text-white disabled:bg-neutral-300" // pragma: allowlist secret
             >
               确认下单
             </button>
@@ -309,8 +351,8 @@ export function ChatPanel({ codeId, greeting }: { codeId: string; greeting: stri
         />
         <button
           type="submit"
-          disabled={!canSend}
-          className="shrink-0 rounded-xl bg-neutral-900 px-4 py-2 text-sm text-white disabled:bg-neutral-300"
+          disabled={!canSend} // pragma: allowlist secret
+          className="shrink-0 rounded-xl bg-neutral-900 px-4 py-2 text-sm text-white disabled:bg-neutral-300" // pragma: allowlist secret
         >
           发送
         </button>
