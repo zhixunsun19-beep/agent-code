@@ -238,7 +238,7 @@ export function ChatPanel({ codeId, greeting }: { codeId: string; greeting: stri
           ) : (
             <div
               key={bubble.key}
-              className="max-w-[85%] rounded-2xl rounded-tl-sm bg-white px-3 py-2 text-sm text-neutral-800 shadow-sm"
+              className="max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-tl-sm bg-white px-3 py-2 text-sm text-neutral-800 shadow-sm"
             >
               {bubble.content}
             </div>
