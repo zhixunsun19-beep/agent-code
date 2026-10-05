@@ -305,13 +305,16 @@ describe("工具调用：正常路径", () => {
     expect(typeofRow?.argsType).toBe("object");
     expect(typeofRow?.outputType).toBe("object");
 
-    // 第一轮请求带上了三个工具
+    // 第一轮请求带上了七个工具
     const firstCall = fake.calls.at(-2);
     expect(firstCall?.tools?.map((tool) => tool.name)).toEqual([
       "get_menu",
       "get_menu_item",
       "recommend_items",
       "create_draft_order",
+      "get_draft_order",
+      "update_draft_order",
+      "cancel_draft_order",
     ]);
 
     // 交回模型的结果就是真实的菜，且不含别家店的菜、不含下架的菜
@@ -794,7 +797,7 @@ describe("工具调用：真模型格式（假 fetch）", () => {
       expect(rows[0]?.status).toBe("ok");
 
       const second = JSON.parse(bodies[1] ?? "{}");
-      expect(second.tools).toHaveLength(4);
+      expect(second.tools).toHaveLength(7);
 
       const wireMessages = second.messages as WireMessage[];
       const assistantMessage = wireMessages[wireMessages.length - 2];

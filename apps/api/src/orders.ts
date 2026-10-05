@@ -78,6 +78,11 @@ export function registerOrderRoutes(app: FastifyInstance, options: { db: Db }): 
         return;
       }
 
+      if (confirmed.status === "order_cancelled") {
+        reply.code(409).send({ error: "order_cancelled" });
+        return;
+      }
+
       if (confirmed.status === "order_already_confirmed") {
         reply.code(409).send({ error: "order_already_confirmed" });
         return;

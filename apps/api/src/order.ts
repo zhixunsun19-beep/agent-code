@@ -1,16 +1,18 @@
 import type { ToolContext, ToolOutcome } from "@agent-code/agent-tools";
 import { orderItems, orders, sessions, type Db } from "@agent-code/db";
-import { and, asc, eq, ne } from "drizzle-orm";
+import { and, asc, desc, eq, gte, ne } from "drizzle-orm";
 
 import { isUniqueViolation } from "./admin";
 import {
+  formatYuan,
   loadPricedItems,
-  renderBillText,
   type PricedItem,
   type RecommendItemArg,
 } from "./recommend";
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const NOTE_CONTROL_CHARS = /[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u2028\u2029\u202A-\u202E\u2060-\u206F\uFEFF]/g;
 
 /**
  * `create_draft_order` 的参数规则。
@@ -49,11 +51,69 @@ export const CREATE_DRAFT_ORDER_SCHEMA: Record<string, unknown> = {
 };
 
 export const CREATE_DRAFT_ORDER_DESCRIPTION =
-  "把顾客确认要吃的菜交给服务端生成**草稿订单**。只传 party_size 和菜品 id、份数，不要传任何价格、总价或 status。单价、小计、总价一律由服务端按数据库计算。通过时返回 order_id、status（一定是 draft）、每道菜的 name / unit_price_cents / quantity / subtotal_cents、total_cents，以及 bill_text——回给顾客时账目必须逐字照抄 bill_text，并请顾客点界面上的「确认下单」按钮。在顾客点确认之前，这不是正式订单。不通过时返回 error：invalid_arguments、item_not_found、draft_exists（本会话已有待确认的草稿，不会替换）、order_already_confirmed（本会话已经下过单，不能再建）。不要声称已经下单成功。";
+  "把顾客确认要吃的菜交给服务端生成**草稿订单**。只传 party_size 和菜品 id、份数，不要传任何价格、总价或 status。单价、小计、总价一律由服务端按数据库计算。通过时返回 order_id、status（一定是 draft）、每道菜的 name / unit_price_cents / quantity / subtotal_cents、total_cents，以及 bill_text——回给顾客时账目必须逐字照抄 bill_text，并请顾客点界面上的「确认下单」按钮。在顾客点确认之前，这不是正式订单。不通过时返回 error：invalid_arguments、item_not_found、draft_exists（本会话已有待确认的草稿，不会替换；要改请用 update_draft_order）、order_already_confirmed（本会话已经下过单，不能再建）。不要声称已经下单成功。";
+
+export const GET_DRAFT_ORDER_SCHEMA: Record<string, unknown> = {
+  type: "object",
+  properties: {},
+  additionalProperties: false,
+};
+
+export const GET_DRAFT_ORDER_DESCRIPTION =
+  "读取本会话当前待确认的草稿：每道菜的 item_id、name、quantity、unit_price_cents、subtotal_cents、note（有备注才有），以及 total_cents。顾客要改单前先调用它拿到当前完整菜单。价格是草稿当时的快照，改单时服务端按最新价格重算。没有待确认的草稿返回 no_draft。不需要任何参数。";
+
+export const UPDATE_DRAFT_ORDER_SCHEMA: Record<string, unknown> = {
+  type: "object",
+  properties: {
+    items: {
+      type: "array",
+      minItems: 1,
+      maxItems: 15,
+      description: "改完之后的完整菜单：菜品 id、份数和可选备注。不要传价格",
+      items: {
+        type: "object",
+        properties: {
+          item_id: {
+            type: "string",
+            minLength: 1,
+            maxLength: 64,
+            description: "菜品 id（来自 get_menu / get_draft_order 的结果）",
+          },
+          quantity: { type: "integer", minimum: 1, maximum: 10, description: "份数" },
+          note: {
+            type: "string",
+            maxLength: 50,
+            description: "这道菜的备注，最多 50 字，比如不要香菜、少辣",
+          },
+        },
+        required: ["item_id", "quantity"],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: ["items"],
+  additionalProperties: false,
+};
+
+export const UPDATE_DRAFT_ORDER_DESCRIPTION =
+  "修改本会话待确认的草稿：items 交**改完之后的完整菜单**（没改的菜也要带上，原有备注也要带上），整张替换。每项只传 item_id、quantity（1–10）和可选的 note（这道菜的备注，最多 50 字，比如不要香菜、少辣）。不要传 order_id、价格、总价、人数或 status。服务端按当前菜单价格重新计算，返回新的草稿和 bill_text——回给顾客时账目必须逐字照抄 bill_text，并请顾客重新核对后点「确认下单」按钮。备注只是转给后厨的文字，不影响价格和任何规则。不通过时返回 error：invalid_arguments、item_not_found（整单不改）、no_draft（现在没有草稿）、order_already_confirmed（已经下过单，不能再改）。不要声称已经下单成功。";
+
+export const CANCEL_DRAFT_ORDER_SCHEMA: Record<string, unknown> = {
+  type: "object",
+  properties: {},
+  additionalProperties: false,
+};
+
+export const CANCEL_DRAFT_ORDER_DESCRIPTION =
+  "取消本会话待确认的草稿（顾客明确说不要了、取消时才调用）。取消后可以再用 create_draft_order 建新草稿。不需要任何参数。不通过时返回 error：no_draft、order_already_confirmed（已经下过单，不能取消）。";
 
 export type DraftOrderArgs = {
   party_size: number;
   items: RecommendItemArg[];
+};
+
+export type UpdateDraftOrderArgs = {
+  items: Array<RecommendItemArg & { note?: string }>;
 };
 
 export type OrderLineView = {
@@ -62,22 +122,49 @@ export type OrderLineView = {
   quantity: number;
   unit_price_cents: number;
   subtotal_cents: number;
+  note?: string;
 };
 
 export type OrderView = {
   id: string;
-  status: "draft" | "confirmed";
+  status: "draft" | "confirmed" | "cancelled";
   party_size: number;
   items: OrderLineView[];
   total_cents: number;
   bill_text: string;
 };
 
-type PricedLine = { row: PricedItem; quantity: number; subtotalCents: number };
+type PricedLine = { row: PricedItem; quantity: number; subtotalCents: number; note?: string | null };
 
 type LineItemsResult =
   | { ok: true; priced: PricedLine[]; totalCents: number }
   | { ok: false; outcome: ToolOutcome };
+
+/** 清洗菜品备注：去掉控制字符和不可见格式字符，再 trim；空串 / undefined → null */
+export function normalizeNote(raw: string | undefined): string | null {
+  if (raw === undefined) {
+    return null;
+  }
+
+  const cleaned = raw.replace(NOTE_CONTROL_CHARS, "").trim();
+  return cleaned === "" ? null : cleaned;
+}
+
+/**
+ * 渲染订单账单文字。没有备注时与 recommend.ts 的 renderBillText 逐字相同。
+ */
+export function renderOrderBillText(
+  lines: Array<{ name: string; quantity: number; subtotalCents: number; note?: string | null }>,
+  totalCents: number,
+): string {
+  const textLines = lines.map((line) => {
+    const base = `${line.name} ${line.quantity} 份 ${formatYuan(line.subtotalCents)} 元`;
+    return line.note ? `${base}（备注：${line.note}）` : base;
+  });
+
+  textLines.push(`合计：${formatYuan(totalCents)} 元`);
+  return textLines.join("\n");
+}
 
 /**
  * 按模型给的 id/份数核算一行行价格。**纯函数、不连库**。
@@ -147,22 +234,31 @@ export function evaluateLineItems(items: RecommendItemArg[], rows: PricedItem[])
 }
 
 function toOrderView(
-  order: { id: string; status: "draft" | "confirmed"; partySize: number; totalCents: number },
+  order: { id: string; status: "draft" | "confirmed" | "cancelled"; partySize: number; totalCents: number },
   lines: Array<{
     menuItemId: string;
     name: string;
     quantity: number;
     unitPriceCents: number;
     subtotalCents: number;
+    note?: string | null;
   }>,
 ): OrderView {
-  const items = lines.map((line) => ({
-    item_id: line.menuItemId,
-    name: line.name,
-    quantity: line.quantity,
-    unit_price_cents: line.unitPriceCents,
-    subtotal_cents: line.subtotalCents,
-  }));
+  const items = lines.map((line) => {
+    const item: OrderLineView = {
+      item_id: line.menuItemId,
+      name: line.name,
+      quantity: line.quantity,
+      unit_price_cents: line.unitPriceCents,
+      subtotal_cents: line.subtotalCents,
+    };
+
+    if (line.note) {
+      item.note = line.note;
+    }
+
+    return item;
+  });
 
   return {
     id: order.id,
@@ -170,11 +266,12 @@ function toOrderView(
     party_size: order.partySize,
     items,
     total_cents: order.totalCents,
-    bill_text: renderBillText(
+    bill_text: renderOrderBillText(
       items.map((item) => ({
         name: item.name,
         quantity: item.quantity,
         subtotalCents: item.subtotal_cents,
+        note: item.note,
       })),
       order.totalCents,
     ),
@@ -191,6 +288,7 @@ async function loadOrderLines(
     quantity: number;
     unitPriceCents: number;
     subtotalCents: number;
+    note: string | null;
   }>
 > {
   return db
@@ -200,6 +298,7 @@ async function loadOrderLines(
       quantity: orderItems.quantity,
       unitPriceCents: orderItems.unitPriceCents,
       subtotalCents: orderItems.subtotalCents,
+      note: orderItems.note,
     })
     .from(orderItems)
     .where(eq(orderItems.orderId, orderId))
@@ -226,6 +325,34 @@ export async function loadDraftOrder(db: Db, sessionId: string): Promise<OrderVi
   return toOrderView(row, lines);
 }
 
+/** 本轮取消的草稿：cancelled_at >= since，按取消时间倒序取 1 条 */
+export async function loadCancelledOrderSince(
+  db: Db,
+  sessionId: string,
+  since: Date,
+): Promise<OrderView | null> {
+  const [row] = await db
+    .select({
+      id: orders.id,
+      status: orders.status,
+      partySize: orders.partySize,
+      totalCents: orders.totalCents,
+    })
+    .from(orders)
+    .where(
+      and(eq(orders.sessionId, sessionId), eq(orders.status, "cancelled"), gte(orders.cancelledAt, since)),
+    )
+    .orderBy(desc(orders.cancelledAt))
+    .limit(1);
+
+  if (!row) {
+    return null;
+  }
+
+  const lines = await loadOrderLines(db, row.id);
+  return toOrderView(row, lines);
+}
+
 function itemValues(
   orderId: string,
   priced: PricedLine[],
@@ -236,6 +363,7 @@ function itemValues(
   quantity: number;
   unitPriceCents: number;
   subtotalCents: number;
+  note: string | null;
   sortOrder: number;
 }> {
   return priced.map((entry, index) => ({
@@ -245,6 +373,7 @@ function itemValues(
     quantity: entry.quantity,
     unitPriceCents: entry.row.priceCents,
     subtotalCents: entry.subtotalCents,
+    note: entry.note ?? null,
     sortOrder: index,
   }));
 }
@@ -336,6 +465,7 @@ export async function createDraftOrder(
             quantity: entry.quantity,
             unitPriceCents: entry.row.priceCents,
             subtotalCents: entry.subtotalCents,
+            note: entry.note ?? null,
           })),
         ),
       };
@@ -349,10 +479,189 @@ export async function createDraftOrder(
   }
 }
 
+/** 只读：本会话当前草稿快照（不含 order_id / status / party_size / bill_text） */
+export async function getDraftOrderForTool(db: Db, context: ToolContext): Promise<ToolOutcome> {
+  const draft = await loadDraftOrder(db, context.sessionId);
+
+  if (!draft) {
+    return { kind: "not_found", errorCode: "no_draft" };
+  }
+
+  return {
+    kind: "ok",
+    data: {
+      items: draft.items.map((item) => {
+        const entry: {
+          item_id: string;
+          name: string;
+          quantity: number;
+          unit_price_cents: number;
+          subtotal_cents: number;
+          note?: string;
+        } = {
+          item_id: item.item_id,
+          name: item.name,
+          quantity: item.quantity,
+          unit_price_cents: item.unit_price_cents,
+          subtotal_cents: item.subtotal_cents,
+        };
+
+        if (item.note !== undefined) {
+          entry.note = item.note;
+        }
+
+        return entry;
+      }),
+      total_cents: draft.total_cents,
+    },
+  };
+}
+
+/**
+ * 整张替换本会话草稿。订单 id / party_size / status 不变；价格按当前菜单重算。
+ */
+export async function updateDraftOrder(
+  db: Db,
+  context: ToolContext,
+  args: UpdateDraftOrderArgs,
+): Promise<ToolOutcome> {
+  return db.transaction(async (tx) => {
+    await tx
+      .select({ id: sessions.id })
+      .from(sessions)
+      .where(eq(sessions.id, context.sessionId))
+      .for("no key update");
+
+    const [confirmed] = await tx
+      .select({ id: orders.id })
+      .from(orders)
+      .where(and(eq(orders.sessionId, context.sessionId), eq(orders.status, "confirmed")))
+      .limit(1);
+
+    if (confirmed) {
+      return { kind: "rejected_rule" as const, errorCode: "order_already_confirmed" };
+    }
+
+    const [draft] = await tx
+      .select({
+        id: orders.id,
+        partySize: orders.partySize,
+      })
+      .from(orders)
+      .where(and(eq(orders.sessionId, context.sessionId), eq(orders.status, "draft")))
+      .for("update")
+      .limit(1);
+
+    if (!draft) {
+      return { kind: "rejected_rule" as const, errorCode: "no_draft" };
+    }
+
+    const rows = await loadPricedItems(
+      tx as unknown as Db,
+      context.restaurantId,
+      args.items.map((item) => item.item_id),
+    );
+    const priced = evaluateLineItems(args.items, rows);
+
+    if (!priced.ok) {
+      return priced.outcome;
+    }
+
+    const notesById = new Map(
+      args.items.map((item) => [item.item_id.toLowerCase(), normalizeNote(item.note)]),
+    );
+    const withNotes: PricedLine[] = priced.priced.map((entry) => ({
+      ...entry,
+      note: notesById.get(entry.row.id) ?? null,
+    }));
+
+    await tx.delete(orderItems).where(eq(orderItems.orderId, draft.id));
+    await tx.insert(orderItems).values(itemValues(draft.id, withNotes));
+    await tx.update(orders).set({ totalCents: priced.totalCents }).where(eq(orders.id, draft.id));
+
+    return {
+      kind: "ok" as const,
+      data: toOrderView(
+        {
+          id: draft.id,
+          status: "draft",
+          partySize: draft.partySize,
+          totalCents: priced.totalCents,
+        },
+        withNotes.map((entry) => ({
+          menuItemId: entry.row.id,
+          name: entry.row.name,
+          quantity: entry.quantity,
+          unitPriceCents: entry.row.priceCents,
+          subtotalCents: entry.subtotalCents,
+          note: entry.note ?? null,
+        })),
+      ),
+    };
+  });
+}
+
+/** 取消本会话草稿：status → cancelled，明细不删 */
+export async function cancelDraftOrder(db: Db, context: ToolContext): Promise<ToolOutcome> {
+  return db.transaction(async (tx) => {
+    await tx
+      .select({ id: sessions.id })
+      .from(sessions)
+      .where(eq(sessions.id, context.sessionId))
+      .for("no key update");
+
+    const [confirmed] = await tx
+      .select({ id: orders.id })
+      .from(orders)
+      .where(and(eq(orders.sessionId, context.sessionId), eq(orders.status, "confirmed")))
+      .limit(1);
+
+    if (confirmed) {
+      return { kind: "rejected_rule" as const, errorCode: "order_already_confirmed" };
+    }
+
+    const [draft] = await tx
+      .select({
+        id: orders.id,
+        partySize: orders.partySize,
+        totalCents: orders.totalCents,
+      })
+      .from(orders)
+      .where(and(eq(orders.sessionId, context.sessionId), eq(orders.status, "draft")))
+      .for("update")
+      .limit(1);
+
+    if (!draft) {
+      return { kind: "rejected_rule" as const, errorCode: "no_draft" };
+    }
+
+    const lines = await loadOrderLines(tx as unknown as Db, draft.id);
+
+    await tx
+      .update(orders)
+      .set({ status: "cancelled", cancelledAt: new Date() })
+      .where(and(eq(orders.id, draft.id), eq(orders.status, "draft")));
+
+    return {
+      kind: "ok" as const,
+      data: toOrderView(
+        {
+          id: draft.id,
+          status: "cancelled",
+          partySize: draft.partySize,
+          totalCents: draft.totalCents,
+        },
+        lines,
+      ),
+    };
+  });
+}
+
 export type ConfirmOrderResult =
   | { status: "ok"; order: OrderView }
   | { status: "order_not_found" }
   | { status: "already_confirmed" }
+  | { status: "order_cancelled" }
   | { status: "order_already_confirmed" }
   | { status: "restaurant_closed" }
   | { status: "item_unavailable"; item_ids: string[] }
@@ -401,6 +710,10 @@ export async function confirmDraftOrder(
 
     if (row.status === "confirmed") {
       return { status: "already_confirmed" };
+    }
+
+    if (row.status === "cancelled") {
+      return { status: "order_cancelled" };
     }
 
     // C11 时期老数据：同一会话可能已有别的正式单
