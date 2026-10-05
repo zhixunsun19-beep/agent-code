@@ -5,6 +5,7 @@ import { loadSessionContext } from "./conversation";
 import {
   confirmDraftOrder,
   loadCustomerOrderView,
+  loadSubmittedOrders,
   submitOrder,
 } from "./order";
 
@@ -40,8 +41,10 @@ export function registerOrderRoutes(app: FastifyInstance, options: { db: Db }): 
         return;
       }
 
-      const draftOrder = await loadCustomerOrderView(db, result.context.sessionId);
-      reply.send({ draft_order: draftOrder });
+      const now = new Date();
+      const draftOrder = await loadCustomerOrderView(db, result.context.sessionId, now);
+      const submittedOrders = await loadSubmittedOrders(db, result.context.sessionId, now);
+      reply.send({ draft_order: draftOrder, submitted_orders: submittedOrders });
     },
   );
 
@@ -89,6 +92,11 @@ export function registerOrderRoutes(app: FastifyInstance, options: { db: Db }): 
 
       if (confirmed.status === "order_already_confirmed") {
         reply.code(409).send({ error: "order_already_confirmed" });
+        return;
+      }
+
+      if (confirmed.status === "confirm_pending") {
+        reply.code(409).send({ error: "confirm_pending" });
         return;
       }
 

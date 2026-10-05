@@ -475,12 +475,12 @@ describe("ChatPanel", () => {
     expect(confirmCalls).toHaveLength(1);
   });
 
-  it("确认 409 order_already_confirmed 显示请联系服务员", async () => {
+  it("确认 409 confirm_pending / order_already_confirmed 提示先提交或取消", async () => {
     window.localStorage.setItem(SESSION_KEY, "sess-1");
 
     stubFetch((url: string) => {
       if (typeof url === "string" && url.endsWith("/confirm")) {
-        return jsonResponse(409, { error: "order_already_confirmed" });
+        return jsonResponse(409, { error: "confirm_pending" });
       }
 
       return jsonResponse(200, { reply: "请点确认下单", draft_order: SAMPLE_DRAFT });
@@ -492,7 +492,7 @@ describe("ChatPanel", () => {
     expect(await screen.findByText("确认下单")).toBeDefined();
     fireEvent.click(screen.getByText("确认下单"));
 
-    expect(await screen.findByText("这桌已经下过单了，要加菜请联系服务员")).toBeDefined();
+    expect(await screen.findByText("请先点『提交给厨房』或取消当前确认单，再另开新单")).toBeDefined();
     expect(screen.getByText("确认下单")).toBeDefined();
     expect((screen.getByText("确认下单") as HTMLButtonElement).disabled).toBe(true); // pragma: allowlist secret
   });
@@ -887,17 +887,102 @@ describe("C12e：提交给厨房按钮", () => {
       "fetch",
       vi.fn().mockImplementation((url: string) => {
         if (typeof url === "string" && url.includes("/draft-order")) {
-          return Promise.resolve(jsonResponse(200, { draft_order: submitted }));
+          return Promise.resolve(
+            jsonResponse(200, { draft_order: null, submitted_orders: [submitted] }),
+          );
         }
         return Promise.resolve(jsonResponse(200, { reply: "你好" }));
       }),
     );
 
     render(<LandingView code={baseCode} />);
+    expect(await screen.findByText("已提交订单")).toBeDefined();
     expect(
       await screen.findByText((content) => content.includes("已提交给厨房（订单号末 6 位：abcdef）")),
     ).toBeDefined();
+    expect(screen.getByText((content) => content.includes("米饭") && content.includes("×"))).toBeDefined();
     expect(screen.queryByText("确认下单")).toBeNull();
     expect(screen.queryByText("提交给厨房")).toBeNull();
   });
 });
+
+describe("C12f：已提交列表与多单", () => {
+  it("刷新后显示已提交列表（含菜名）+ 当前 draft 卡", async () => {
+    window.localStorage.setItem(SESSION_KEY, "sess-c12f-refresh");
+    const submitted = {
+      ...SAMPLE_DRAFT,
+      id: "order-submitted-aaaaaa",
+      status: "submitted" as const,
+      items: [{ ...SAMPLE_DRAFT.items[0], name: "拍黄瓜", quantity: 1 }],
+    };
+    const draft = {
+      ...SAMPLE_DRAFT,
+      id: "order-draft-bbbbbb",
+      status: "draft" as const,
+      items: [{ ...SAMPLE_DRAFT.items[0], name: "米饭", quantity: 2 }],
+    };
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((url: string) => {
+        if (typeof url === "string" && url.includes("/draft-order")) {
+          return Promise.resolve(
+            jsonResponse(200, { draft_order: draft, submitted_orders: [submitted] }),
+          );
+        }
+        return Promise.resolve(jsonResponse(200, { reply: "你好" }));
+      }),
+    );
+
+    render(<LandingView code={baseCode} />);
+    expect(await screen.findByText("已提交订单")).toBeDefined();
+    expect(
+      screen.getByText((content) => content.includes("已提交给厨房（订单号末 6 位：aaaaaa）")),
+    ).toBeDefined();
+    expect(screen.getByText((content) => content.includes("拍黄瓜") && content.includes("×"))).toBeDefined();
+    expect(screen.getByText("确认下单")).toBeDefined();
+    expect(screen.getByText("米饭")).toBeDefined();
+  });
+
+  it("提交成功后列表 +1，当前卡清空（沉入列表）", async () => {
+    window.localStorage.setItem(SESSION_KEY, "sess-c12f-sink");
+
+    stubFetch((url: string, init?: RequestInit) => {
+      if (typeof url === "string" && url.endsWith("/confirm")) {
+        return jsonResponse(200, {
+          order: { ...SAMPLE_DRAFT, status: "confirmed", bill_text: SAMPLE_DRAFT.bill_text },
+        });
+      }
+
+      if (typeof url === "string" && url.endsWith("/submit")) {
+        return jsonResponse(200, {
+          order: {
+            ...SAMPLE_DRAFT,
+            id: "order-sink-xyz789",
+            status: "submitted",
+            bill_text: SAMPLE_DRAFT.bill_text,
+          },
+        });
+      }
+
+      return jsonResponse(200, { reply: "请点确认下单", draft_order: SAMPLE_DRAFT });
+    });
+
+    render(<LandingView code={baseCode} />);
+    typeAndSend("就这样下单");
+    expect(await screen.findByText("确认下单")).toBeDefined();
+    fireEvent.click(screen.getByText("确认下单"));
+    expect(await screen.findByText("提交给厨房")).toBeDefined();
+    fireEvent.click(screen.getByText("提交给厨房"));
+
+    expect(await screen.findByText("已提交订单")).toBeDefined();
+    expect(
+      (await screen.findAllByText(/已提交给厨房（订单号末 6 位：xyz789）/)).length,
+    ).toBeGreaterThanOrEqual(1);
+    expect(screen.queryByText("提交给厨房")).toBeNull();
+    expect(screen.queryByText("确认下单")).toBeNull();
+    // 菜名明细在列表里
+    expect(screen.getByText((content) => content.includes("米饭") && content.includes("×"))).toBeDefined();
+  });
+});
+

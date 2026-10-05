@@ -32,13 +32,21 @@ export type VerifiedItem = {
 export type KnownFacts = {
   partySize: number | null;
   verifiedItems: VerifiedItem[];
-  /** 本会话正式单；无则 null */
+  /** 本会话未提交的已确认单；无则 null（submitted 走 submittedOrders） */
   confirmedOrder: ConfirmedOrderFact | null;
+  /** 本桌已交厨房的订单摘要（可多张） */
+  submittedOrders: SubmittedOrderFact[];
+};
+
+export type SubmittedOrderFact = {
+  orderId: string;
+  totalCents: number;
+  submittedAt?: string;
 };
 
 export type ConfirmedOrderFact = {
   orderId: string;
-  /** confirmed=窗内可改；submitted=已提交给厨房 */
+  /** confirmed=窗内可改；submitted 仅兼容旧调用方，新逻辑不再写入 */
   status: "confirmed" | "submitted";
   withinEditWindow: boolean;
   remainingSeconds: number;
@@ -460,33 +468,70 @@ function sanitizeDishName(name: string): string {
   return name.replace(/[\n\r｜]/g, " ");
 }
 
+function formatYuanForFacts(cents: number): string {
+  const yuan = cents / 100;
+  return Number.isInteger(yuan) ? String(yuan) : yuan.toFixed(2);
+}
+
 /** 拼进系统提示的两段已知信息（可能为空串） */
 export function renderKnownFacts(known: KnownFacts): {
   partyBlock: string;
   dishesBlock: string;
 } {
+  const partyLines: string[] = [];
+
+  if (known.submittedOrders.length > 0) {
+    partyLines.push("【本桌已交订单】");
+    for (const order of known.submittedOrders) {
+      const tail = order.orderId.slice(-6);
+      partyLines.push(
+        `- 末 6 位 ${tail}，合计 ${formatYuanForFacts(order.totalCents)} 元（已提交给厨房）`,
+      );
+    }
+    partyLines.push(
+      "可以再点饮料等，另开新单（create_draft_order）；不要把新菜默默并进旧单；旧单不可 update/cancel。",
+    );
+  }
+
   if (known.confirmedOrder) {
     const tail = known.confirmedOrder.orderId.slice(-6);
     const orderLine =
       known.confirmedOrder.status === "submitted"
-        ? `- 已提交给厨房：订单号末 6 位 ${tail}。加菜、改单、取消请让顾客找服务员。不要调用 create_draft_order / update_draft_order / cancel_draft_order / recommend_items。`
+        ? `- 已提交给厨房：订单号末 6 位 ${tail}。旧单不可 update/cancel；要加菜请另开新单（create_draft_order）。`
         : known.confirmedOrder.withinEditWindow
-          ? `- 已确认（还可改）：订单号末 6 位 ${tail}，仍在 3 分钟可修改窗内（大约还剩 ${known.confirmedOrder.remainingSeconds} 秒）。顾客要改单：先 get_draft_order，再 update_draft_order（整单替换）；要取消：cancel_draft_order。确认无误后请顾客点『提交给厨房』。不要另推荐一套菜来替代这张已确认单，除非顾客明确要求改这张单。不要 create_draft_order。`
-          : `- 已提交给厨房：订单号末 6 位 ${tail}。加菜、改单、取消请让顾客找服务员。不要调用 create_draft_order / update_draft_order / cancel_draft_order / recommend_items。`;
+          ? `- 已确认（还可改）：订单号末 6 位 ${tail}，仍在 3 分钟可修改窗内（大约还剩 ${known.confirmedOrder.remainingSeconds} 秒）。顾客要改单：先 get_draft_order，再 update_draft_order（整单替换）；要取消：cancel_draft_order。确认无误后请顾客点『提交给厨房』。不要另推荐一套菜来替代这张已确认单，除非顾客明确要求改这张单。不要 create_draft_order；先提交给厨房或取消当前确认单后再另开新单。`
+          : `- 已确认：订单号末 6 位 ${tail}。请顾客先点『提交给厨房』或取消，再另开新单。不要 create_draft_order。`;
 
-    return {
-      partyBlock: ["【本桌已知信息】", orderLine].join("\n"),
-      dishesBlock: "",
-    };
+    if (partyLines.length === 0) {
+      partyLines.push("【本桌已知信息】");
+    }
+    partyLines.push(orderLine);
+  } else if (known.partySize !== null) {
+    if (partyLines.length === 0) {
+      partyLines.push("【本桌已知信息】");
+    }
+    partyLines.push(
+      `- 人数：${known.partySize} 位（顾客自己说的，以最近一次为准）。建草稿时直接传 party_size=${known.partySize}，不要再问人数；顾客改口时以最新说法为准。`,
+    );
+  } else if (partyLines.length > 0 && known.partySize !== null) {
+    partyLines.push(
+      `- 人数：${known.partySize} 位（顾客自己说的，以最近一次为准）。建草稿时直接传 party_size=${known.partySize}，不要再问人数；顾客改口时以最新说法为准。`,
+    );
   }
 
-  const partyBlock =
-    known.partySize === null
-      ? ""
-      : [
-          "【本桌已知信息】",
-          `- 人数：${known.partySize} 位（顾客自己说的，以最近一次为准）。建草稿时直接传 party_size=${known.partySize}，不要再问人数；顾客改口时以最新说法为准。`,
-        ].join("\n");
+  // 有已交单但没 confirmed、有人数时也带上人数
+  if (
+    known.submittedOrders.length > 0 &&
+    !known.confirmedOrder &&
+    known.partySize !== null &&
+    !partyLines.some((line) => line.startsWith("- 人数："))
+  ) {
+    partyLines.push(
+      `- 人数：${known.partySize} 位（顾客自己说的，以最近一次为准）。建草稿时直接传 party_size=${known.partySize}，不要再问人数；顾客改口时以最新说法为准。`,
+    );
+  }
+
+  const partyBlock = partyLines.length > 0 ? partyLines.join("\n") : "";
 
   const dishesBlock =
     known.verifiedItems.length === 0
@@ -548,7 +593,7 @@ export async function loadKnownFacts(
   );
 
   if (candidates.length === 0) {
-    return { partySize, verifiedItems: [], confirmedOrder: null };
+    return { partySize, verifiedItems: [], confirmedOrder: null, submittedOrders: [] };
   }
 
   const priced = await loadPricedItems(
@@ -559,5 +604,5 @@ export async function loadKnownFacts(
   const available = new Set(priced.map((row) => row.id));
   const verifiedItems = candidates.filter((item) => available.has(item.itemId));
 
-  return { partySize, verifiedItems, confirmedOrder: null };
+  return { partySize, verifiedItems, confirmedOrder: null, submittedOrders: [] };
 }

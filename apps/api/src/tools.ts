@@ -4,8 +4,7 @@ import {
   type ToolCallRecord,
   type ToolRegistry,
 } from "@agent-code/agent-tools";
-import { orders, toolCalls, type Db } from "@agent-code/db";
-import { and, eq, inArray } from "drizzle-orm";
+import { toolCalls, type Db } from "@agent-code/db";
 
 import { getMenuItem, getRestaurantMenu } from "./menu";
 import {
@@ -20,7 +19,6 @@ import {
   cancelDraftOrder,
   createDraftOrder,
   getDraftOrderForTool,
-  promoteExpiredConfirmed,
   updateDraftOrder,
   type DraftOrderArgs,
   type UpdateDraftOrderArgs,
@@ -95,23 +93,7 @@ export function createMenuToolRegistry(db: Db): ToolRegistry {
       inputSchema: RECOMMEND_ITEMS_SCHEMA,
       execute: async (args, context) => {
         // 已经过 Ajv 校验，形状和 RecommendArgs 一致
-        await promoteExpiredConfirmed(db, { sessionId: context.sessionId });
-
-        const [confirmed] = await db
-          .select({ id: orders.id })
-          .from(orders)
-          .where(
-            and(
-              eq(orders.sessionId, context.sessionId),
-              inArray(orders.status, ["confirmed", "submitted"]),
-            ),
-          )
-          .limit(1);
-
-        if (confirmed) {
-          return { kind: "rejected_rule", errorCode: "order_already_confirmed" };
-        }
-
+        // C12f：有 confirmed / submitted 也不拦推荐（只拦另开草稿）
         const recommendArgs = args as unknown as RecommendArgs;
         const rows = await loadPricedItems(
           db,

@@ -1,6 +1,6 @@
 import type { ToolContext, ToolOutcome } from "@agent-code/agent-tools";
 import { orderItems, orders, sessions, type Db } from "@agent-code/db";
-import { and, asc, desc, eq, gte, inArray, ne } from "drizzle-orm";
+import { and, asc, desc, eq, gte, ne } from "drizzle-orm";
 
 import { isUniqueViolation } from "./admin";
 import {
@@ -64,7 +64,7 @@ export const CREATE_DRAFT_ORDER_SCHEMA: Record<string, unknown> = {
 };
 
 export const CREATE_DRAFT_ORDER_DESCRIPTION =
-  "把顾客确认要吃的菜交给服务端生成**草稿订单**。只传 party_size 和菜品 id、份数，不要传任何价格、总价或 status。单价、小计、总价一律由服务端按数据库计算。通过时返回 order_id、status（一定是 draft）、每道菜的 name / unit_price_cents / quantity / subtotal_cents、total_cents，以及 bill_text——回给顾客时账目必须逐字照抄 bill_text，并请顾客点界面上的「确认下单」按钮。在顾客点确认之前，这不是正式订单。不通过时返回 error：invalid_arguments、item_not_found、draft_exists（本会话已有待确认的草稿，不会替换；要改请用 update_draft_order）、order_already_confirmed（本会话已有已确认或已提交给厨房的单，不能再建）。不要声称已经下单成功。";
+  "把顾客确认要吃的菜交给服务端生成**草稿订单**。只传 party_size 和菜品 id、份数，不要传任何价格、总价或 status。单价、小计、总价一律由服务端按数据库计算。通过时返回 order_id、status（一定是 draft）、每道菜的 name / unit_price_cents / quantity / subtotal_cents、total_cents，以及 bill_text——回给顾客时账目必须逐字照抄 bill_text，并请顾客点界面上的「确认下单」按钮。在顾客点确认之前，这不是正式订单。本会话已有已提交给厨房的单时仍可再建新草稿（例如饮料另算）。不通过时返回 error：invalid_arguments、item_not_found、draft_exists（本会话已有待确认的草稿，不会替换；要改请用 update_draft_order）、confirm_pending（本会话已有未提交的已确认单，请顾客先点『提交给厨房』或取消后再另开新单）。不要声称已经下单成功。";
 
 export const GET_DRAFT_ORDER_SCHEMA: Record<string, unknown> = {
   type: "object",
@@ -73,7 +73,7 @@ export const GET_DRAFT_ORDER_SCHEMA: Record<string, unknown> = {
 };
 
 export const GET_DRAFT_ORDER_DESCRIPTION =
-  "读取本会话当前可操作的订单：优先返回待确认草稿；没有草稿时，若已确认单仍在确认后 3 分钟可修改窗内，则返回正式单（status=confirmed，含 confirmed_at、remaining_seconds、editable）。通过时返回 items（item_id、name、quantity、unit_price_cents、subtotal_cents、note）、total_cents、status、editable。顾客要改单前先调用它拿到当前完整菜单。价格是当时快照，改单时服务端按最新价格重算。已提交给厨房（含窗外自动提交）返回 order_locked；都没有返回 no_draft。不需要任何参数。";
+  "读取本会话当前可操作的订单：优先返回待确认草稿；没有草稿时，若已确认单仍在确认后 3 分钟可修改窗内，则返回正式单（status=confirmed，含 confirmed_at、remaining_seconds、editable）。通过时返回 items（item_id、name、quantity、unit_price_cents、subtotal_cents、note）、total_cents、status、editable。顾客要改单前先调用它拿到当前完整菜单。价格是当时快照，改单时服务端按最新价格重算。没有可操作的草稿/窗内确认单时返回 no_draft（已提交给厨房的旧单不可读改，可另开新草稿）。不需要任何参数。";
 
 export const UPDATE_DRAFT_ORDER_SCHEMA: Record<string, unknown> = {
   type: "object",
@@ -447,15 +447,36 @@ export async function loadConfirmedOrder(
   return toOrderView(row, lines, now);
 }
 
-/** 本会话已提交给厨房的单 */
+/** 本会话已提交给厨房的单（只取 1 条；多单场景请用 loadSubmittedOrders） */
 export async function loadSubmittedOrder(
   db: Db,
   sessionId: string,
   now: Date = new Date(),
 ): Promise<OrderView | null> {
+  const list = await loadSubmittedOrders(db, sessionId, now);
+  return list[0] ?? null;
+}
+
+/** 已提交订单摘要（顾客页列表 / 系统提示） */
+export type SubmittedOrderSummary = {
+  id: string;
+  status: "submitted";
+  party_size: number;
+  items: OrderLineView[];
+  total_cents: number;
+  bill_text: string;
+  submitted_at?: string;
+};
+
+/** 本会话全部已提交给厨房的单，按 submitted_at 降序 */
+export async function loadSubmittedOrders(
+  db: Db,
+  sessionId: string,
+  now: Date = new Date(),
+): Promise<SubmittedOrderSummary[]> {
   await promoteExpiredConfirmed(db, { sessionId }, now);
 
-  const [row] = await db
+  const rows = await db
     .select({
       id: orders.id,
       status: orders.status,
@@ -466,19 +487,30 @@ export async function loadSubmittedOrder(
     })
     .from(orders)
     .where(and(eq(orders.sessionId, sessionId), eq(orders.status, "submitted")))
-    .limit(1);
+    .orderBy(desc(orders.submittedAt), desc(orders.createdAt));
 
-  if (!row) {
-    return null;
+  const result: SubmittedOrderSummary[] = [];
+
+  for (const row of rows) {
+    const lines = await loadOrderLines(db, row.id);
+    const view = toOrderView(row, lines, now);
+    result.push({
+      id: view.id,
+      status: "submitted",
+      party_size: view.party_size,
+      items: view.items,
+      total_cents: view.total_cents,
+      bill_text: view.bill_text,
+      ...(view.submitted_at ? { submitted_at: view.submitted_at } : {}),
+    });
   }
 
-  const lines = await loadOrderLines(db, row.id);
-  return toOrderView(row, lines, now);
+  return result;
 }
 
 /**
- * GET draft-order 用：优先草稿；否则懒提升后返回 confirmed 或 submitted。
- * 不回 cancelled。
+ * GET draft-order 用：优先草稿；否则懒提升后返回窗内 confirmed。
+ * submitted 一律走 submitted_orders，不回 cancelled。
  */
 export async function loadCustomerOrderView(
   db: Db,
@@ -493,13 +525,7 @@ export async function loadCustomerOrderView(
 
   await promoteExpiredConfirmed(db, { sessionId }, now);
 
-  const confirmed = await loadConfirmedOrder(db, sessionId, now);
-
-  if (confirmed) {
-    return confirmed;
-  }
-
-  return loadSubmittedOrder(db, sessionId, now);
+  return loadConfirmedOrder(db, sessionId, now);
 }
 
 /** 本会话正式单的 confirmed_at（没有正式单 → null） */
@@ -568,8 +594,8 @@ function itemValues(
 
 /**
  * 模型只能走到这里：为本会话新建一张草稿。
- * 已有草稿 → draft_exists（不替换）；已有正式单（confirmed 或 submitted）→ order_already_confirmed。
- * 价格全部按菜单重算。
+ * 已有草稿 → draft_exists（不替换）；已有未提交 confirmed → confirm_pending。
+ * submitted / cancelled 不占位。价格全部按菜单重算。
  */
 export async function createDraftOrder(
   db: Db,
@@ -587,21 +613,6 @@ export async function createDraftOrder(
 
       await promoteExpiredConfirmed(tx as unknown as Db, { sessionId: context.sessionId });
 
-      const [formal] = await tx
-        .select({ id: orders.id })
-        .from(orders)
-        .where(
-          and(
-            eq(orders.sessionId, context.sessionId),
-            inArray(orders.status, ["confirmed", "submitted"]),
-          ),
-        )
-        .limit(1);
-
-      if (formal) {
-        return { kind: "rejected_rule" as const, errorCode: "order_already_confirmed" };
-      }
-
       const [existingDraft] = await tx
         .select({ id: orders.id })
         .from(orders)
@@ -613,6 +624,20 @@ export async function createDraftOrder(
           kind: "rejected_rule" as const,
           errorCode: "draft_exists",
           details: { order_id: existingDraft.id },
+        };
+      }
+
+      const [pendingConfirmed] = await tx
+        .select({ id: orders.id })
+        .from(orders)
+        .where(and(eq(orders.sessionId, context.sessionId), eq(orders.status, "confirmed")))
+        .limit(1);
+
+      if (pendingConfirmed) {
+        return {
+          kind: "rejected_rule" as const,
+          errorCode: "confirm_pending",
+          details: { order_id_tail: pendingConfirmed.id.slice(-6) },
         };
       }
 
@@ -674,7 +699,7 @@ export async function createDraftOrder(
   }
 }
 
-/** 只读：本会话可操作单快照（草稿，或窗内已确认单）；已提交 → order_locked */
+/** 只读：本会话可操作单快照（草稿，或窗内已确认单）；无可操作单 → no_draft */
 export async function getDraftOrderForTool(
   db: Db,
   context: ToolContext,
@@ -765,20 +790,6 @@ export async function getDraftOrderForTool(
           remaining_seconds: remainingEditSeconds(confirmed.confirmedAt, now),
           editable: true,
         },
-      };
-    }
-
-    const [submitted] = await tx
-      .select({ id: orders.id })
-      .from(orders)
-      .where(and(eq(orders.sessionId, context.sessionId), eq(orders.status, "submitted")))
-      .limit(1);
-
-    if (submitted) {
-      return {
-        kind: "rejected_rule" as const,
-        errorCode: "order_locked",
-        details: { order_id_tail: submitted.id.slice(-6) },
       };
     }
 
@@ -1001,6 +1012,7 @@ export type ConfirmOrderResult =
   | { status: "already_confirmed" }
   | { status: "order_cancelled" }
   | { status: "order_already_confirmed" }
+  | { status: "confirm_pending" }
   | { status: "restaurant_closed" }
   | { status: "item_unavailable"; item_ids: string[] }
   | { status: "price_changed"; item_ids: string[] };
@@ -1058,21 +1070,21 @@ export async function confirmDraftOrder(
       return { status: "order_cancelled" };
     }
 
-    // C11 时期老数据：同一会话可能已有别的正式单（confirmed 或 submitted）
-    const [otherFormal] = await tx
+    // 同时最多一张未提交 confirmed；已有另一张 confirmed → confirm_pending。submitted 不挡。
+    const [otherConfirmed] = await tx
       .select({ id: orders.id })
       .from(orders)
       .where(
         and(
           eq(orders.sessionId, sessionId),
-          inArray(orders.status, ["confirmed", "submitted"]),
+          eq(orders.status, "confirmed"),
           ne(orders.id, orderId),
         ),
       )
       .limit(1);
 
-    if (otherFormal) {
-      return { status: "order_already_confirmed" };
+    if (otherConfirmed) {
+      return { status: "confirm_pending" };
     }
 
     if (!options.restaurantOpen) {
