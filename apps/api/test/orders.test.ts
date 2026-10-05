@@ -1,6 +1,10 @@
 import path from "node:path";
 
-import { createFakeChatModel } from "@agent-code/agent-core";
+import {
+  createFakeChatModel,
+  createOpenAICompatibleChatModel,
+  type FetchLike,
+} from "@agent-code/agent-core";
 import {
   agentCodes,
   agents,
@@ -21,9 +25,15 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { buildApp } from "../src/app";
 import {
+  claimsEditDone,
   claimsOrderPlaced,
+  claimsPendingLookup,
   ORDER_CLAIM_FALLBACK_NO_DRAFT,
   ORDER_CLAIM_FALLBACK_WITH_DRAFT,
+  SERVER_FALLBACK_REPLIES,
+  UNGROUNDED_FALLBACK_CONFIRMED,
+  UNGROUNDED_FALLBACK_DRAFT,
+  UNGROUNDED_FALLBACK_NO_DRAFT,
 } from "../src/conversation";
 import {
   cancelDraftOrder,
@@ -437,8 +447,11 @@ describe("create_draft_order：正常路径", () => {
     const response = await sendMessage(sessionId, "改一下");
 
     expect(response.statusCode).toBe(200);
-    expect(response.json().draft_order.id).toBe(firstDraft.id);
-    expect(response.json().draft_order.total_cents).toBe(300);
+    expect(response.json().draft_order).toBeUndefined();
+    const kept = await getDraft(sessionId);
+    expect(kept.statusCode).toBe(200);
+    expect(kept.json().draft_order.id).toBe(firstDraft.id);
+    expect(kept.json().draft_order.total_cents).toBe(300);
 
     const rows = await toolLog(sessionId);
     const last = rows.at(-1);
@@ -2264,6 +2277,516 @@ describe("C12：改草稿、备注、取消", () => {
     const raw = await confirmRaw(sessionId, orderId, "{}");
     expect(raw.statusCode).toBe(409);
     expect(raw.json()).toEqual({ error: "order_cancelled" });
+    expect(fake.pendingSteps).toBe(0);
+  });
+});
+
+describe("C12b：没调工具的补救", () => {
+  async function assistantMessages(sessionId: string): Promise<string[]> {
+    const rows = await db
+      .select({ role: messages.role, content: messages.content })
+      .from(messages)
+      .where(eq(messages.sessionId, sessionId))
+      .orderBy(asc(messages.createdAt), asc(messages.id));
+
+    return rows.filter((row) => row.role === "assistant").map((row) => row.content);
+  }
+
+  it("重说时点名工具，改单成功", async () => {
+    const { sessionId, orderId } = await draftCucumberAndRice();
+    const beforeCalls = fake.calls.length;
+
+    fake.script([
+      { content: "好的，拍黄瓜再加一份，一共 38 元" },
+      { toolCalls: [{ name: "get_draft_order" }] },
+      {
+        toolCalls: [
+          {
+            name: "update_draft_order",
+            arguments: {
+              items: [
+                { item_id: SEED.paiHuangGua, quantity: 2, note: "不要香菜" },
+                { item_id: SEED.miFan, quantity: 2 },
+              ],
+            },
+          },
+        ],
+      },
+      { content: "已为您更新，请核对后点确认下单" },
+    ]);
+
+    const response = await sendMessage(sessionId, "拍黄瓜再加一份，不要香菜");
+    expect(response.statusCode).toBe(200);
+
+    const firstSystem = fake.calls[beforeCalls]?.system ?? "";
+    const secondSystem = fake.calls[beforeCalls + 1]?.system ?? "";
+    expect(firstSystem).not.toContain("没有调用任何工具");
+    expect(secondSystem).toContain("没有调用任何工具");
+    expect(secondSystem).toContain("get_draft_order");
+    expect(secondSystem).toContain("update_draft_order");
+    expect(secondSystem).toContain("cancel_draft_order");
+
+    const draft = response.json().draft_order;
+    expect(draft.id).toBe(orderId);
+    expect(draft.total_cents).toBe(
+      await dbTotal([
+        { itemId: SEED.paiHuangGua, quantity: 2 },
+        { itemId: SEED.miFan, quantity: 2 },
+      ]),
+    );
+    expect(draft.total_cents).toBe(3800);
+    expect(draft.items.find((item: { name: string }) => item.name === "拍黄瓜")?.note).toBe(
+      "不要香菜",
+    );
+    expect(response.json().reply).toBe("已为您更新，请核对后点确认下单");
+
+    const stored = await assistantMessages(sessionId);
+    expect(stored.at(-1)).toBe("已为您更新，请核对后点确认下单");
+    expect(stored.some((text) => text.includes("一共 38 元"))).toBe(false);
+
+    const rows = await toolLog(sessionId);
+    expect(rows.some((row) => row.toolName === "get_draft_order" && row.status === "ok")).toBe(true);
+    expect(rows.some((row) => row.toolName === "update_draft_order" && row.status === "ok")).toBe(
+      true,
+    );
+    // 没调工具一次 + 重说后 get_draft + update + 最终回答
+    expect(fake.calls.length - beforeCalls).toBe(4);
+    expect(fake.pendingSteps).toBe(0);
+  });
+
+  it("两次都不调工具（有草稿）", async () => {
+    const { sessionId, orderId } = await draftCucumberAndRice();
+    const before = await snapshot(orderId);
+    const toolCountBefore = (await toolLog(sessionId)).length;
+    const beforeCalls = fake.calls.length;
+
+    fake.script([{ content: "拍黄瓜再加一份" }, { content: "好的，拍黄瓜两份" }]);
+
+    const response = await sendMessage(sessionId, "拍黄瓜再加一份");
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({ reply: UNGROUNDED_FALLBACK_DRAFT });
+    expect(response.json().draft_order).toBeUndefined();
+    expect(await snapshot(orderId)).toEqual(before);
+    expect(await toolLog(sessionId)).toHaveLength(toolCountBefore);
+    expect((await assistantMessages(sessionId)).at(-1)).toBe(UNGROUNDED_FALLBACK_DRAFT);
+    expect(fake.calls.length - beforeCalls).toBe(2);
+    expect(fake.pendingSteps).toBe(0);
+  });
+
+  it("两次都不调工具（没草稿）", async () => {
+    const sessionId = await createSession();
+    const beforeCalls = fake.calls.length;
+
+    fake.script([{ content: "推荐拍黄瓜 16 元" }, { content: "推荐拍黄瓜 16 元" }]);
+
+    const response = await sendMessage(sessionId, "推荐菜");
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({ reply: UNGROUNDED_FALLBACK_NO_DRAFT });
+    expect(fake.calls[beforeCalls + 1]?.system).toContain("get_menu");
+    expect(fake.calls[beforeCalls + 1]?.system).toContain("recommend_items");
+    expect(fake.calls[beforeCalls + 1]?.system).toContain("create_draft_order");
+    expect(fake.calls.length - beforeCalls).toBe(2);
+    expect(fake.pendingSteps).toBe(0);
+  });
+
+  it("两次都不调工具（已有正式单）", async () => {
+    const { sessionId, orderId } = await draftCucumberAndRice();
+    const confirmed = await confirmOrder(sessionId, orderId);
+    expect(confirmed.statusCode).toBe(200);
+
+    fake.script([{ content: "再来一份拍黄瓜 16 元" }, { content: "再来一份拍黄瓜 16 元" }]);
+
+    const response = await sendMessage(sessionId, "再来一份");
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({ reply: UNGROUNDED_FALLBACK_CONFIRMED });
+    expect(await countByStatus(sessionId, "confirmed")).toBe(1);
+    expect(fake.pendingSteps).toBe(0);
+  });
+
+  it("说「稍等」却不调工具", async () => {
+    const sessionId = await createSession();
+    const beforeCalls = fake.calls.length;
+
+    fake.script([
+      { content: "我需要查一下菜单才能给您推荐，麻烦您稍等。" },
+      { toolCalls: [{ name: "get_menu" }] },
+      { content: "为您推荐拍黄瓜" },
+    ]);
+
+    const response = await sendMessage(sessionId, "推荐一下");
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({ reply: "为您推荐拍黄瓜" });
+    expect(fake.calls[beforeCalls + 1]?.system).toContain("没有调用任何工具");
+    expect(fake.pendingSteps).toBe(0);
+
+    const sessionId2 = await createSession();
+    fake.script([{ content: "请稍等，我查一下" }, { content: "请稍等，我查一下" }]);
+    const fallback = await sendMessage(sessionId2, "有什么菜");
+    expect(fallback.json()).toEqual({ reply: UNGROUNDED_FALLBACK_NO_DRAFT });
+    expect(fake.pendingSteps).toBe(0);
+  });
+
+  it("声称改好却不调工具", async () => {
+    const { sessionId, orderId } = await draftCucumberAndRice();
+    const before = await snapshot(orderId);
+
+    fake.script([{ content: "已经帮您改好了" }, { content: "已经帮您改好了" }]);
+
+    const response = await sendMessage(sessionId, "拍黄瓜再加一份");
+    expect(response.json()).toEqual({ reply: UNGROUNDED_FALLBACK_DRAFT });
+    expect(await snapshot(orderId)).toEqual(before);
+    expect(fake.pendingSteps).toBe(0);
+  });
+
+  it("纯函数表：claimsPendingLookup / claimsEditDone", () => {
+    for (const text of [
+      "我需要查一下菜单才能给您推荐，麻烦您稍等。",
+      "请稍等，我查一下",
+      "我去查查",
+      "马上为您查询",
+      "请稍候片刻",
+      "正在为您查看菜单",
+    ]) {
+      expect(claimsPendingLookup(text)).toBe(true);
+    }
+
+    for (const text of [
+      "请问几位用餐？",
+      "您好，有什么可以帮您？",
+      "请核对后点下方的「确认下单」按钮",
+      "草稿已生成，请核对后点下方的确认下单按钮",
+      UNGROUNDED_FALLBACK_DRAFT,
+      UNGROUNDED_FALLBACK_NO_DRAFT,
+      UNGROUNDED_FALLBACK_CONFIRMED,
+    ]) {
+      expect(claimsPendingLookup(text)).toBe(false);
+    }
+
+    for (const text of [
+      "好的，已为您加上一份",
+      "已经帮您改好了",
+      "已为您取消",
+      "已更新订单",
+      "已经去掉香菜了",
+    ]) {
+      expect(claimsEditDone(text)).toBe(true);
+    }
+
+    for (const text of [
+      "请问要改哪道菜？",
+      UNGROUNDED_FALLBACK_DRAFT,
+      "还没有改，请告诉我要改什么",
+      "请问几位用餐？",
+    ]) {
+      expect(claimsEditDone(text)).toBe(false);
+    }
+  });
+
+  it("不发 tool_choice", async () => {
+    const bodies: string[] = [];
+
+    const fakeFetch: FetchLike = async (_url, init) => {
+      bodies.push(typeof init?.body === "string" ? init.body : "");
+
+      if (bodies.length === 1) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              choices: [
+                {
+                  finish_reason: "stop",
+                  message: { role: "assistant", content: "推荐拍黄瓜 16 元" },
+                },
+              ],
+            }),
+        };
+      }
+
+      if (bodies.length === 2) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              choices: [
+                {
+                  finish_reason: "tool_calls",
+                  message: {
+                    role: "assistant",
+                    content: null,
+                    tool_calls: [
+                      {
+                        id: "call_c12b",
+                        type: "function",
+                        function: { name: "get_menu", arguments: "{}" },
+                      },
+                    ],
+                  },
+                },
+              ],
+            }),
+        };
+      }
+
+      return {
+        ok: true,
+        status: 200,
+        text: async () =>
+          JSON.stringify({
+            choices: [{ message: { role: "assistant", content: "为您推荐拍黄瓜" } }],
+          }),
+      };
+    };
+
+    const realApp = buildApp({
+      logger: false,
+      db,
+      chatModel: createOpenAICompatibleChatModel({
+        baseUrl: "http://model.test/v1",
+        modelName: "test-model",
+        apiKey: "sk-test-C12B",
+        fetch: fakeFetch,
+      }),
+    });
+
+    try {
+      const created = await realApp.inject({
+        method: "POST",
+        url: "/api/sessions",
+        payload: { codeId: "AC-T00003" },
+      });
+      const sessionId: string = created.json().sessionId;
+      createdSessionIds.push(sessionId);
+
+      const response = await realApp.inject({
+        method: "POST",
+        url: `/api/sessions/${sessionId}/messages`,
+        payload: { content: "推荐菜" },
+      });
+
+      expect(response.statusCode).toBe(200);
+      expect(response.json().reply).toBe("为您推荐拍黄瓜");
+      expect(response.payload).not.toContain("sk-test-C12B");
+      expect(bodies).toHaveLength(3);
+
+      for (const body of bodies) {
+        const parsed = JSON.parse(body) as Record<string, unknown>;
+        expect(Object.prototype.hasOwnProperty.call(parsed, "tool_choice")).toBe(false);
+      }
+
+      const second = JSON.parse(bodies[1] ?? "{}") as {
+        messages: Array<{ role: string; content?: string }>;
+      };
+      const system = second.messages.find((message) => message.role === "system");
+      expect(system?.content).toContain("get_menu");
+    } finally {
+      await realApp.close();
+    }
+  });
+
+  it("历史：兜底话不进上下文，「2位」还在", async () => {
+    const sessionId = await createSession();
+
+    fake.script([{ content: "请问几位用餐？" }]);
+    await sendMessage(sessionId, "就这些，下单");
+
+    fake.script([{ content: "好的，推荐拍黄瓜 16 元" }, { content: "好的，推荐拍黄瓜 16 元" }]);
+    const fallback = await sendMessage(sessionId, "2位");
+    expect(fallback.json()).toEqual({ reply: UNGROUNDED_FALLBACK_NO_DRAFT });
+
+    const beforeCalls = fake.calls.length;
+    fake.script([{ content: "好的" }]);
+    await sendMessage(sessionId, "下单吧");
+
+    const history = fake.calls[beforeCalls]?.history ?? [];
+    expect(history).toContainEqual({ role: "user", content: "2位" });
+    expect(history).toContainEqual({ role: "user", content: "就这些，下单" });
+    expect(history.some((row) => SERVER_FALLBACK_REPLIES.has(row.content))).toBe(false);
+
+    const stored = await assistantMessages(sessionId);
+    expect(stored).toContain(UNGROUNDED_FALLBACK_NO_DRAFT);
+    expect(fake.calls[beforeCalls]?.system).toContain("不要再问");
+
+    await db.insert(messages).values({
+      sessionId,
+      role: "assistant",
+      content: "抱歉，我这边没查到准确的信息，麻烦您把刚才的问题再说一遍？",
+      model: null,
+    });
+
+    const beforeOld = fake.calls.length;
+    fake.script([{ content: "好的" }]);
+    await sendMessage(sessionId, "继续");
+    const history2 = fake.calls[beforeOld]?.history ?? [];
+    expect(
+      history2.some(
+        (row) =>
+          row.content === "抱歉，我这边没查到准确的信息，麻烦您把刚才的问题再说一遍？",
+      ),
+    ).toBe(false);
+    expect(fake.pendingSteps).toBe(0);
+  });
+
+  it("报了人数以后不再追问（system 含第 16 条）", async () => {
+    const sessionId = await createSession();
+    const beforeCalls = fake.calls.length;
+
+    fake.script([
+      { toolCalls: [{ name: "get_menu" }] },
+      { content: "请问几位用餐？" },
+    ]);
+
+    await sendMessage(sessionId, "帮我推荐两三道菜，2位");
+    expect(fake.calls[beforeCalls]?.system).toContain(
+      "顾客在这一句或之前的对话里已经说过人数（例如『2位』『我们两个人』），就直接用这个人数，不要再问；只有确实没说过才问一次。",
+    );
+
+    const beforeNext = fake.calls.length;
+    fake.script([{ content: "好的" }]);
+    await sendMessage(sessionId, "继续");
+    expect(fake.calls[beforeNext]?.history).toContainEqual({
+      role: "user",
+      content: "帮我推荐两三道菜，2位",
+    });
+    expect(fake.pendingSteps).toBe(0);
+  });
+
+  it("什么时候带 draft_order", async () => {
+    const sessionId = await createSession();
+
+    fake.script([
+      {
+        toolCalls: [
+          {
+            name: "create_draft_order",
+            arguments: { party_size: 2, items: [pick(SEED.paiHuangGua, 1), pick(SEED.miFan, 2)] },
+          },
+        ],
+      },
+      { content: "请确认" },
+    ]);
+    const created = await sendMessage(sessionId, "下单");
+    expect(created.json().draft_order).toBeDefined();
+    const orderId: string = created.json().draft_order.id;
+
+    fake.script([{ content: "您好" }]);
+    const hello = await sendMessage(sessionId, "你好");
+    expect(hello.json().draft_order).toBeUndefined();
+
+    fake.script([
+      {
+        toolCalls: [
+          {
+            name: "create_draft_order",
+            arguments: { party_size: 2, items: [pick(SEED.miFan, 1)] },
+          },
+        ],
+      },
+      { content: "又建一次" },
+    ]);
+    const exists = await sendMessage(sessionId, "再建");
+    expect(exists.json().draft_order).toBeUndefined();
+
+    fake.script([
+      {
+        toolCalls: [
+          {
+            name: "update_draft_order",
+            arguments: { items: [{ item_id: FAKE_ITEM_ID, quantity: 1 }] },
+          },
+        ],
+      },
+      { content: "假菜" },
+    ]);
+    const notFound = await sendMessage(sessionId, "改假菜");
+    expect(notFound.json().draft_order).toBeUndefined();
+
+    fake.script([
+      {
+        toolCalls: [
+          {
+            name: "update_draft_order",
+            arguments: {
+              items: [
+                { item_id: SEED.paiHuangGua, quantity: 2, note: "不要香菜" },
+                { item_id: SEED.miFan, quantity: 2 },
+              ],
+            },
+          },
+        ],
+      },
+      { content: "已更新" },
+    ]);
+    const updated = await sendMessage(sessionId, "改一下");
+    expect(updated.json().draft_order).toBeDefined();
+    expect(updated.json().draft_order.total_cents).toBe(3800);
+    expect(updated.json().draft_order.items.find((item: { name: string }) => item.name === "拍黄瓜")?.note).toBe(
+      "不要香菜",
+    );
+
+    try {
+      await db
+        .update(menuItems)
+        .set({ priceCents: 2000 })
+        .where(eq(menuItems.id, SEED.paiHuangGua));
+
+      fake.script([
+        {
+          toolCalls: [
+            {
+              name: "update_draft_order",
+              arguments: {
+                items: [
+                  { item_id: SEED.paiHuangGua, quantity: 2, note: "不要香菜" },
+                  { item_id: SEED.miFan, quantity: 2 },
+                ],
+              },
+            },
+          ],
+        },
+        { content: "改价后更新" },
+      ]);
+      const repriced = await sendMessage(sessionId, "再改一次");
+      expect(repriced.json().draft_order).toBeDefined();
+      expect(repriced.json().draft_order.total_cents).toBe(4600);
+
+      // 单价仍是改过后的：再提交完全一样的列表 → 内容没变，不带
+      fake.script([
+        {
+          toolCalls: [
+            {
+              name: "update_draft_order",
+              arguments: {
+                items: [
+                  { item_id: SEED.paiHuangGua, quantity: 2, note: "不要香菜" },
+                  { item_id: SEED.miFan, quantity: 2 },
+                ],
+              },
+            },
+          ],
+        },
+        { content: "完全一样" },
+      ]);
+      const same = await sendMessage(sessionId, "再提交同样的");
+      expect(same.json().draft_order).toBeUndefined();
+    } finally {
+      await restoreSeedMenuAndRestaurant();
+    }
+
+    fake.script([
+      { toolCalls: [{ name: "cancel_draft_order", arguments: {} }] },
+      { content: "已取消" },
+    ]);
+    const cancelled = await sendMessage(sessionId, "取消");
+    expect(cancelled.json().draft_order).toBeDefined();
+    expect(cancelled.json().draft_order.status).toBe("cancelled");
+    expect(cancelled.json().draft_order.id).toBe(orderId);
+
+    fake.script([{ content: "您好" }]);
+    const afterCancel = await sendMessage(sessionId, "你好呀");
+    expect(afterCancel.json().draft_order).toBeUndefined();
     expect(fake.pendingSteps).toBe(0);
   });
 });

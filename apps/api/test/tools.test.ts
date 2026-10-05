@@ -695,7 +695,7 @@ describe("工具调用：攻击与边界", () => {
 
     expect(response.statusCode).toBe(200);
     expect(response.json()).toEqual({
-      reply: "抱歉，我这边没查到准确的信息，麻烦您把刚才的问题再说一遍？",
+      reply: "请再说一下想点什么，或告诉我人数和预算，我来推荐。",
     });
     expect(fake.pendingSteps).toBe(0);
     expect(await toolLog(sessionId)).toHaveLength(0);
@@ -703,7 +703,7 @@ describe("工具调用：攻击与边界", () => {
     // 兜底文案本身不含菜名和金额，所以不会污染下一轮的历史
     expect(await messageContents(sessionId)).toEqual([
       "你们有什么菜",
-      "抱歉，我这边没查到准确的信息，麻烦您把刚才的问题再说一遍？",
+      "请再说一下想点什么，或告诉我人数和预算，我来推荐。",
     ]);
   });
 
