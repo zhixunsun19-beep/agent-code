@@ -37,6 +37,8 @@ pnpm db:seed
 pnpm dev
 ```
 
+现场 Demo 九步操作见 [`docs/demo-phase1.md`](docs/demo-phase1.md)（对应 PROJECT.md §55）。
+
 ## 数据库迁移与种子
 
 数据库表由 Drizzle ORM 管理，schema 在 `packages/db/src/schema.ts`，迁移 SQL 输出到 `database/migrations`。
