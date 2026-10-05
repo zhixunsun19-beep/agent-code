@@ -13,6 +13,14 @@ import {
 import { and, desc, eq, lt } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 
+import {
+  asksPartySize,
+  detectDraftIntent,
+  loadKnownFacts,
+  renderKnownFacts,
+  type DraftIntent,
+  type KnownFacts,
+} from "./known-facts";
 import { getRestaurantMenu } from "./menu";
 import { loadCancelledOrderSince, loadDraftOrder } from "./order";
 import { createMenuToolRegistry, createToolCallLogger } from "./tools";
@@ -33,6 +41,8 @@ export const UNGROUNDED_FALLBACK_DRAFT = "这次没改成，请再说一下要�
 export const UNGROUNDED_FALLBACK_NO_DRAFT = "请再说一下想点什么，或告诉我人数和预算，我来推荐。";
 /** 与页面 C11c 的 ORDER_ALREADY_CONFIRMED_REPLY 一字不差 */
 export const UNGROUNDED_FALLBACK_CONFIRMED = "这桌已经下过单了，要加菜请联系服务员";
+export const UNGROUNDED_FALLBACK_CANCEL =
+  "这次没取消成，草稿还在。要取消请再说一次「取消订单」；不点「确认下单」按钮，这张草稿就不会下单。";
 
 /** 重问时拼到 system 末尾的提醒（原文保留；后面再按状态点名工具） */
 const GROUNDING_NUDGE =
@@ -46,6 +56,9 @@ const GROUNDING_NUDGE_NONE =
 
 const GROUNDING_NUDGE_CONFIRMED =
   "这桌已经下过单，不能再建草稿或改单；顾客问菜或要推荐时先调用 get_menu 或 recommend_items，要加菜请顾客联系服务员。";
+
+const CANCEL_NUDGE =
+  "\n\n【重要】顾客要取消整张草稿，请调用 cancel_draft_order（不需要参数），拿到工具结果再回复；不要只回一句文字，工具没有返回成功就不要说已经取消。";
 
 type OrderState = "confirmed" | "draft" | "none";
 
@@ -74,7 +87,11 @@ async function loadOrderState(db: Db, sessionId: string): Promise<OrderState> {
   return "none";
 }
 
-function groundingNudge(state: OrderState): string {
+function groundingNudge(
+  state: OrderState,
+  partySize: number | null = null,
+  intent: DraftIntent = null,
+): string {
   const tip =
     state === "draft"
       ? GROUNDING_NUDGE_DRAFT
@@ -82,7 +99,18 @@ function groundingNudge(state: OrderState): string {
         ? GROUNDING_NUDGE_CONFIRMED
         : GROUNDING_NUDGE_NONE;
 
-  return `${GROUNDING_NUDGE}\n${tip}`;
+  let text = `${GROUNDING_NUDGE}\n${tip}`;
+
+  if (state === "none" && partySize !== null) {
+    text += `顾客已经说过人数：${partySize} 位，不要再问。先调用 get_menu（或直接用『本会话已核实的菜』里的 item_id），再调用 create_draft_order，party_size=${partySize}。`;
+  }
+
+  if (state === "draft" && intent === "remove_item") {
+    text +=
+      "顾客要去掉某道菜：先调用 get_draft_order，再调用 update_draft_order，传去掉这道菜之后的完整列表；如果去掉后一道菜都不剩，就调用 cancel_draft_order。";
+  }
+
+  return text;
 }
 
 /** 「数字 + 元」的金额写法 */
@@ -95,7 +123,8 @@ export const PENDING_LOOKUP_PATTERNS = [
   /查一下/,
   /查询一下/,
   /我(?:去|来)查/,
-  /马上(?:为您|帮您)/,
+  /马上(?:为您|帮您|给您)/,
+  /这就(?:为您|帮您|给您)/,
   /正在(?:为您|帮您)?(?:查|看)/,
 ];
 
@@ -165,6 +194,7 @@ export const SERVER_FALLBACK_REPLIES = new Set([
   UNGROUNDED_FALLBACK_DRAFT,
   UNGROUNDED_FALLBACK_NO_DRAFT,
   UNGROUNDED_FALLBACK_CONFIRMED,
+  UNGROUNDED_FALLBACK_CANCEL,
   ORDER_CLAIM_FALLBACK_WITH_DRAFT,
   ORDER_CLAIM_FALLBACK_NO_DRAFT,
   "抱歉，我这边没查到准确的信息，麻烦您把刚才的问题再说一遍？",
@@ -324,7 +354,7 @@ function formatOpeningHours(hours: Record<string, string> | null): string {
  * 系统提示。纯函数，方便直接断言。
  * **不放菜单** —— 菜名、价格一律只能来自工具结果。
  */
-export function buildSystemPrompt(context: SessionContext): string {
+export function buildSystemPrompt(context: SessionContext, known?: KnownFacts): string {
   const tableLabel = context.tableLabel;
 
   const openingLine = tableLabel
@@ -333,17 +363,27 @@ export function buildSystemPrompt(context: SessionContext): string {
 
   const tableLine = tableLabel ? `- 桌号：${tableLabel} 号桌` : "- 桌号：未绑定桌号";
 
-  return [
+  const facts = known ?? { partySize: null, verifiedItems: [] };
+  const { partyBlock, dishesBlock } = renderKnownFacts(facts);
+
+  const lines = [
     openingLine,
     "【餐厅信息】",
     `- 店名：${context.restaurantName}`,
     tableLine,
     `- 营业时间：${formatOpeningHours(context.openingHours)}`,
     `- 当前是否营业：${context.isOpen ? "营业中" : "休息中"}`,
+  ];
+
+  if (partyBlock) {
+    lines.push(partyBlock);
+  }
+
+  lines.push(
     "【回答规则】",
     "1. 只回答和这家店有关的问题；和本店无关的问题，礼貌说明你只负责本店的服务。",
     "2. 用中文回答，简短；列举菜品时可以一次列全。",
-    "3. 不知道的不要编。尤其不要编造菜名、价格、优惠和库存。**历史对话里出现过的菜名和价格一律不算数**，不存在本回合的工具结果里，就不能拿来回答。",
+    "3. 不知道的不要编。尤其不要编造菜名、价格、优惠和库存。**历史对话里出现过的菜名和价格一律不算数**，不存在本回合的工具结果里，就不能拿来回答。顾客自己说过的人数、忌口、预算算数，可以直接用；菜名和价格仍只认工具结果。",
     "4. 菜名、价格、辣度、是否素食只能来自**本回合**的工具结果：顾客问到菜单、有什么菜、某道菜时，先调用 get_menu；需要某道菜的详情时，用 get_menu 结果里的 id 调用 get_menu_item。工具里查不到的菜，就说本店现在没有这道菜，不许编。**只要这一轮的回答里要出现菜名或金额，就必须在这一轮先调用工具取数**；本轮没拿到工具结果，就只请顾客稍等或再说一遍，不要报任何菜名和价格。",
     "5. 工具返回的价格 priceCents 单位是「分」，告诉顾客时换算成元，例如 2800 就是 28 元。",
     "6. 辣度 spicyLevel：0 不辣、1 微辣、2 中辣、3 特辣。tags 里 vegetarian 是素食、signature 是招牌、contains_cilantro 是含香菜、contains_peanut 是含花生。",
@@ -357,7 +397,14 @@ export function buildSystemPrompt(context: SessionContext): string {
     "14. 回复前自检：如果这句话里出现了菜名或金额，而本回合一次工具都没调用过，就把菜名和金额全部删掉，改成请顾客再说一遍。",
     "15. 顾客说要改单、加菜、减菜、改份数、加备注、取消，或者报人数时：必须先调用工具（见第 11、12 条），拿到工具结果再回复；不要只回一句文字，也不要说『我查一下』『请稍等』之后就结束这一轮。",
     "16. 顾客在这一句或之前的对话里已经说过人数（例如『2位』『我们两个人』），就直接用这个人数，不要再问；只有确实没说过才问一次。",
-  ].join("\n");
+    "17. 『本会话已核实的菜』里的 item_id 来自本会话之前的工具结果，可以直接用来调用 create_draft_order、update_draft_order、recommend_items，不必为了拿 id 再调 get_menu。但回答里要出现菜名或金额，仍必须在本回合调用工具，账目照抄本回合工具返回的 bill_text；不要直接念这一段里的价格。",
+  );
+
+  if (dishesBlock) {
+    lines.push(dishesBlock);
+  }
+
+  return lines.join("\n");
 }
 
 /**
@@ -418,6 +465,8 @@ export function registerConversationRoutes(
       const content = request.body.content.trim();
       const userCreatedAt = new Date();
       const draftBefore = await loadDraftOrder(db, context.sessionId);
+      const intent = detectDraftIntent(content);
+      const known = await loadKnownFacts(db, context, content);
 
       // 最近 20 条：倒序取再反转成「从旧到新」；助手兜底话不喂给模型
       const recent = await db
@@ -435,7 +484,7 @@ export function registerConversationRoutes(
         )
         .map((row) => ({ role: row.role, content: row.content }));
 
-      const system = buildSystemPrompt(context);
+      const system = buildSystemPrompt(context, known);
       const toolContext = {
         sessionId: context.sessionId,
         restaurantId: context.restaurantId,
@@ -444,17 +493,26 @@ export function registerConversationRoutes(
 
       const toolRounds: ToolRound[] = [];
       let answer: ChatResult | null = null;
-      /** 因为「没调工具」提醒过一次了吗（菜名/金额、稍等、改好声称共用） */
+      /** 因为「没调工具」提醒过一次了吗（菜名/金额、稍等、改好声称、问人数、取消共用） */
       let nudged = false;
       /** 第一次被拦时记下的会话状态，重说时点名对应工具 */
       let nudgeState: OrderState | null = null;
+      /** 取消整单走专用重说提示，不拼 GROUNDING_NUDGE */
+      let nudgeKind: "cancel" | null = null;
       /** 因为「还没确认就说已下单」提醒过一次了吗（和 ungrounded 各自独立计数） */
       let orderClaimNudged = false;
 
       for (;;) {
+        const nudgeSuffix =
+          nudged && nudgeKind === "cancel"
+            ? CANCEL_NUDGE
+            : nudged && nudgeState
+              ? groundingNudge(nudgeState, known.partySize, intent)
+              : "";
+
         const round = await chatModel
           .chat({
-            system: `${system}${nudged && nudgeState ? groundingNudge(nudgeState) : ""}${orderClaimNudged ? ORDER_CLAIM_NUDGE : ""}`,
+            system: `${system}${nudgeSuffix}${orderClaimNudged ? ORDER_CLAIM_NUDGE : ""}`,
             history,
             message: content,
             tools: registry.definitions(),
@@ -489,10 +547,38 @@ export function registerConversationRoutes(
             return;
           }
 
+          const appliedCancel = toolRounds.some((toolRound) =>
+            toolRound.toolCalls.some((call) => call.name === "cancel_draft_order"),
+          );
+
+          // 取消整单：有草稿、本轮没申请过 cancel_draft_order —— 优先于 C12b / 问人数
+          if (intent === "cancel_order" && draftBefore && !appliedCancel) {
+            if (!nudged) {
+              nudged = true;
+              nudgeKind = "cancel";
+
+              request.log.warn(
+                { provider: chatModel.provider, reason: "cancel_missing" },
+                "cancel intent without tool, retrying with nudge",
+              );
+
+              continue;
+            }
+
+            request.log.warn(
+              { provider: chatModel.provider, reason: "cancel_missing" },
+              "cancel intent without tool, replaced with fallback",
+            );
+
+            answer = { ...round, content: UNGROUNDED_FALLBACK_CANCEL };
+            break;
+          }
+
           // 本轮一次工具都没跑：报菜名/金额、说稍等、或声称已改好 —— 共用一次重说。
           if (toolRounds.length === 0) {
+            const asking = asksPartySize(round.content);
             const ungrounded = await looksUngrounded(db, context.restaurantId, round.content);
-            const pendingLookup = claimsPendingLookup(round.content);
+            const pendingLookup = asking ? false : claimsPendingLookup(round.content);
             const editClaim = claimsEditDone(round.content);
 
             if (ungrounded || pendingLookup || editClaim) {
@@ -529,6 +615,21 @@ export function registerConversationRoutes(
 
               answer = { ...round, content: fallback };
               break;
+            }
+
+            // 人数已知还问人数：重说一次；第二次放行（不换兜底）
+            if (asking && known.partySize !== null) {
+              if (!nudged) {
+                nudged = true;
+                nudgeState = await loadOrderState(db, context.sessionId);
+
+                request.log.warn(
+                  { provider: chatModel.provider, reason: "party_size_reask" },
+                  "party size reask, retrying with nudge",
+                );
+
+                continue;
+              }
             }
           }
 
