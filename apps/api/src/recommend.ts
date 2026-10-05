@@ -64,7 +64,7 @@ export const RECOMMEND_ITEMS_SCHEMA: Record<string, unknown> = {
 };
 
 export const RECOMMEND_ITEMS_DESCRIPTION =
-  "把你从 get_menu 结果里挑好的菜交给服务端核算。只传菜品 id 和份数，不要传任何价格或总价——单价、小计、总价、是否超预算、是否符合忌口都由服务端按数据库计算和检查。budget_cents 的单位是分（300 元就是 30000）。通过时返回每道菜的 name、unit_price_cents、quantity、subtotal_cents，以及 total_cents、party_size、budget_cents、within_budget，还有一个 bill_text——那是服务端渲染好的中文账单，回给顾客时必须逐字照抄它的内容，不要自己重写、不要漏项、不要改数字。不通过时返回 error：invalid_arguments（参数不对）、item_not_found（item_ids 是查不到的菜品 id）、constraint_violation（violations 列出哪道菜违反了哪条忌口）、over_budget（total_cents 是实际总价，budget_cents 是预算）。不通过时请换菜或调整份数后再调用。";
+  "把你从 get_menu 结果里挑好的菜交给服务端核算。只传菜品 id 和份数，不要传任何价格或总价——单价、小计、总价、是否超预算、是否符合忌口都由服务端按数据库计算和检查。budget_cents 的单位是分（300 元就是 30000）。通过时返回每道菜的 name、unit_price_cents、quantity、subtotal_cents，以及 total_cents、party_size、budget_cents、within_budget，还有一个 bill_text——那是服务端渲染好的中文账单，回给顾客时必须逐字照抄它的内容，不要自己重写、不要漏项、不要改数字。不通过时返回 error：invalid_arguments（参数不对）、item_not_found（item_ids 是查不到的菜品 id）、constraint_violation（violations 列出哪道菜违反了哪条忌口）、over_budget（total_cents 是实际总价，budget_cents 是预算）、order_already_confirmed（这桌已经下过正式单，不要再推荐一套新菜来替代）。不通过时请换菜或调整份数后再调用；若已下过单，请让顾客找服务员加菜，或在 3 分钟可修改窗内用 update_draft_order 改这张单。";
 
 export type RecommendItemArg = { item_id: string; quantity: number };
 

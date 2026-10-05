@@ -22,7 +22,14 @@ import {
   type KnownFacts,
 } from "./known-facts";
 import { getRestaurantMenu } from "./menu";
-import { loadCancelledOrderSince, loadDraftOrder } from "./order";
+import {
+  isWithinEditWindow,
+  loadCancelledOrderSince,
+  loadConfirmedAt,
+  loadConfirmedOrder,
+  loadDraftOrder,
+  remainingEditSeconds,
+} from "./order";
 import { createMenuToolRegistry, createToolCallLogger } from "./tools";
 
 export const MODEL_UNAVAILABLE_REPLY = "助手暂时开小差了，请稍后再试";
@@ -43,6 +50,9 @@ export const UNGROUNDED_FALLBACK_NO_DRAFT = "请再说一下想点什么，或�
 export const UNGROUNDED_FALLBACK_CONFIRMED = "这桌已经下过单了，要加菜请联系服务员";
 export const UNGROUNDED_FALLBACK_CANCEL =
   "这次没取消成，草稿还在。要取消请再说一次「取消订单」；不点「确认下单」按钮，这张草稿就不会下单。";
+/** 窗内正式单：取消意图闸门兜底（测试锁死） */
+export const UNGROUNDED_FALLBACK_CANCEL_CONFIRMED =
+  "这次没取消成，订单还在。要取消请再说一次「取消订单」。";
 
 /** 重问时拼到 system 末尾的提醒（原文保留；后面再按状态点名工具） */
 const GROUNDING_NUDGE =
@@ -55,22 +65,33 @@ const GROUNDING_NUDGE_NONE =
   "本会话还没有草稿。顾客问菜或要推荐：先调用 get_menu 或 recommend_items；顾客已经说了要下单（人数已知）：调用 create_draft_order。不要只回复文字。";
 
 const GROUNDING_NUDGE_CONFIRMED =
-  "这桌已经下过单，不能再建草稿或改单；顾客问菜或要推荐时先调用 get_menu 或 recommend_items，要加菜请顾客联系服务员。";
+  "这桌已经下过单，且已超过 3 分钟可修改时间。加菜、改单、取消请让顾客找服务员。不要调用 create_draft_order / update_draft_order / cancel_draft_order / recommend_items。";
+
+const GROUNDING_NUDGE_CONFIRMED_EDITABLE =
+  "这桌已经下过单，仍在 3 分钟可修改窗内。顾客要改单：先调用 get_draft_order，再调用 update_draft_order（整单替换）；要取消：调用 cancel_draft_order。不要 create_draft_order，也不要另推荐一套菜来替代这张已确认单，除非顾客明确要求改这张单。不要只回复文字。";
 
 const CANCEL_NUDGE =
   "\n\n【重要】顾客要取消整张草稿，请调用 cancel_draft_order（不需要参数），拿到工具结果再回复；不要只回一句文字，工具没有返回成功就不要说已经取消。";
 
-type OrderState = "confirmed" | "draft" | "none";
+type OrderState = "confirmed" | "confirmed_editable" | "draft" | "none";
 
-/** 本会话订单状态：confirmed 优先（和 C11c 报错顺序一致） */
-async function loadOrderState(db: Db, sessionId: string): Promise<OrderState> {
+/** 本会话订单状态：confirmed（窗外）/ confirmed_editable（窗内）优先于 draft */
+async function loadOrderState(
+  db: Db,
+  sessionId: string,
+  now: Date = new Date(),
+): Promise<OrderState> {
   const [confirmed] = await db
-    .select({ id: orders.id })
+    .select({ id: orders.id, confirmedAt: orders.confirmedAt })
     .from(orders)
     .where(and(eq(orders.sessionId, sessionId), eq(orders.status, "confirmed")))
     .limit(1);
 
   if (confirmed) {
+    if (confirmed.confirmedAt && isWithinEditWindow(confirmed.confirmedAt, now)) {
+      return "confirmed_editable";
+    }
+
     return "confirmed";
   }
 
@@ -95,9 +116,11 @@ function groundingNudge(
   const tip =
     state === "draft"
       ? GROUNDING_NUDGE_DRAFT
-      : state === "confirmed"
-        ? GROUNDING_NUDGE_CONFIRMED
-        : GROUNDING_NUDGE_NONE;
+      : state === "confirmed_editable"
+        ? GROUNDING_NUDGE_CONFIRMED_EDITABLE
+        : state === "confirmed"
+          ? GROUNDING_NUDGE_CONFIRMED
+          : GROUNDING_NUDGE_NONE;
 
   let text = `${GROUNDING_NUDGE}\n${tip}`;
 
@@ -195,6 +218,7 @@ export const SERVER_FALLBACK_REPLIES = new Set([
   UNGROUNDED_FALLBACK_NO_DRAFT,
   UNGROUNDED_FALLBACK_CONFIRMED,
   UNGROUNDED_FALLBACK_CANCEL,
+  UNGROUNDED_FALLBACK_CANCEL_CONFIRMED,
   ORDER_CLAIM_FALLBACK_WITH_DRAFT,
   ORDER_CLAIM_FALLBACK_NO_DRAFT,
   "抱歉，我这边没查到准确的信息，麻烦您把刚才的问题再说一遍？",
@@ -363,7 +387,7 @@ export function buildSystemPrompt(context: SessionContext, known?: KnownFacts): 
 
   const tableLine = tableLabel ? `- 桌号：${tableLabel} 号桌` : "- 桌号：未绑定桌号";
 
-  const facts = known ?? { partySize: null, verifiedItems: [] };
+  const facts = known ?? { partySize: null, verifiedItems: [], confirmedOrder: null };
   const { partyBlock, dishesBlock } = renderKnownFacts(facts);
 
   const lines = [
@@ -465,8 +489,25 @@ export function registerConversationRoutes(
       const content = request.body.content.trim();
       const userCreatedAt = new Date();
       const draftBefore = await loadDraftOrder(db, context.sessionId);
+      const confirmedBefore = await loadConfirmedOrder(db, context.sessionId);
+      const confirmedAt = await loadConfirmedAt(db, context.sessionId);
+      const confirmedEditable =
+        confirmedAt !== null && isWithinEditWindow(confirmedAt, userCreatedAt);
       const intent = detectDraftIntent(content);
-      const known = await loadKnownFacts(db, context, content);
+      const knownBase = await loadKnownFacts(db, context, content);
+      const known: KnownFacts = {
+        ...knownBase,
+        confirmedOrder:
+          confirmedBefore && confirmedAt
+            ? {
+                orderId: confirmedBefore.id,
+                withinEditWindow: confirmedEditable,
+                remainingSeconds: remainingEditSeconds(confirmedAt, userCreatedAt),
+              }
+            : null,
+        // 有正式单时不喂已核实的菜，避免诱导再下一单
+        verifiedItems: confirmedBefore ? [] : knownBase.verifiedItems,
+      };
 
       // 最近 20 条：倒序取再反转成「从旧到新」；助手兜底话不喂给模型
       const recent = await db
@@ -551,8 +592,12 @@ export function registerConversationRoutes(
             toolRound.toolCalls.some((call) => call.name === "cancel_draft_order"),
           );
 
-          // 取消整单：有草稿、本轮没申请过 cancel_draft_order —— 优先于 C12b / 问人数
-          if (intent === "cancel_order" && draftBefore && !appliedCancel) {
+          // 取消整单：有草稿或窗内正式单、本轮没申请过 cancel_draft_order —— 优先于 C12b / 问人数
+          if (
+            intent === "cancel_order" &&
+            (draftBefore || confirmedEditable) &&
+            !appliedCancel
+          ) {
             if (!nudged) {
               nudged = true;
               nudgeKind = "cancel";
@@ -570,7 +615,12 @@ export function registerConversationRoutes(
               "cancel intent without tool, replaced with fallback",
             );
 
-            answer = { ...round, content: UNGROUNDED_FALLBACK_CANCEL };
+            answer = {
+              ...round,
+              content: draftBefore
+                ? UNGROUNDED_FALLBACK_CANCEL
+                : UNGROUNDED_FALLBACK_CANCEL_CONFIRMED,
+            };
             break;
           }
 
@@ -600,9 +650,9 @@ export function registerConversationRoutes(
                 continue;
               }
 
-              const state = await loadOrderState(db, context.sessionId);
+              const state = await loadOrderState(db, context.sessionId, userCreatedAt);
               const fallback =
-                state === "draft"
+                state === "draft" || state === "confirmed_editable"
                   ? UNGROUNDED_FALLBACK_DRAFT
                   : state === "confirmed"
                     ? UNGROUNDED_FALLBACK_CONFIRMED
@@ -754,6 +804,17 @@ export function registerConversationRoutes(
 
         if (cancelled) {
           reply.send({ reply: answer.content, draft_order: cancelled });
+          return;
+        }
+
+        // C12c：本轮成功改了窗内正式单 → 带回更新后的正式单
+        const confirmedAfter = await loadConfirmedOrder(db, context.sessionId);
+
+        if (
+          confirmedAfter &&
+          JSON.stringify(confirmedAfter) !== JSON.stringify(confirmedBefore)
+        ) {
+          reply.send({ reply: answer.content, draft_order: confirmedAfter });
           return;
         }
       }

@@ -196,6 +196,7 @@ describe("C12d known-facts 纯函数", () => {
     const withKnown = buildSystemPrompt(CONTEXT, {
       partySize: 2,
       verifiedItems: [{ itemId: ID_A, name: "拍黄瓜", unitPriceCents: 1600 }],
+      confirmedOrder: null,
     });
     expect(withKnown).toContain("【本桌已知信息】");
     expect(withKnown).toContain("party_size=2");

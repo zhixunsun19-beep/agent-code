@@ -63,6 +63,9 @@ function DraftOrderCardView({
   return (
     <div className="max-w-[85%] rounded-2xl border border-neutral-200 bg-white px-3 py-3 text-sm text-neutral-800 shadow-sm">
       {draftOrder.status === "cancelled" ? <p>已取消</p> : null}
+      {draftOrder.status === "confirmed" ? (
+        <p>已下单（订单号末 6 位：{draftOrder.id.slice(-6)}）</p>
+      ) : null}
       <table className={`w-full text-left text-sm${draftOrder.status === "cancelled" ? " line-through" : ""}`}>
         <thead>
           <tr>
@@ -186,7 +189,7 @@ export function ChatPanel({ codeId, greeting }: { codeId: string; greeting: stri
       return;
     }
 
-    // 没带 draft_order：已取消只显示一轮；草稿原样保留、锚点不动
+    // 没带 draft_order：已取消只显示一轮；草稿/正式单原样保留、锚点不动
     setDraftOrder((current) => {
       if (current?.status === "cancelled") {
         return null;
@@ -324,7 +327,13 @@ export function ChatPanel({ codeId, greeting }: { codeId: string; greeting: stri
       const orderId = order && typeof order.id === "string" ? order.id : draftOrder.id;
       const success = `已下单（订单号末 6 位：${orderId.slice(-6)}）`;
 
-      setDraftOrder(null);
+      // 确认成功后留下正式单只读卡（无确认按钮）
+      if (order && typeof order === "object" && "id" in order) {
+        setDraftOrder({ ...order, status: "confirmed" });
+      } else {
+        setDraftOrder({ ...draftOrder, status: "confirmed" });
+      }
+
       addBubble("assistant", bill ? `${success}\n${bill}` : success);
     } catch {
       addBubble("assistant", CONFIRM_FAILED_REPLY);
@@ -336,7 +345,10 @@ export function ChatPanel({ codeId, greeting }: { codeId: string; greeting: stri
   const trimmed = draft.trim();
   const canSend = trimmed.length > 0 && !sending && !confirming;
   const showDraft =
-    draftOrder !== null && (draftOrder.status === "draft" || draftOrder.status === "cancelled");
+    draftOrder !== null &&
+    (draftOrder.status === "draft" ||
+      draftOrder.status === "cancelled" ||
+      draftOrder.status === "confirmed");
 
   const draftCard =
     showDraft && draftOrder ? (

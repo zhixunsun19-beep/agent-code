@@ -32,6 +32,14 @@ export type VerifiedItem = {
 export type KnownFacts = {
   partySize: number | null;
   verifiedItems: VerifiedItem[];
+  /** 本会话正式单；无则 null */
+  confirmedOrder: ConfirmedOrderFact | null;
+};
+
+export type ConfirmedOrderFact = {
+  orderId: string;
+  withinEditWindow: boolean;
+  remainingSeconds: number;
 };
 
 /** 出现了人数说法，但不在 1–20 */
@@ -455,6 +463,18 @@ export function renderKnownFacts(known: KnownFacts): {
   partyBlock: string;
   dishesBlock: string;
 } {
+  if (known.confirmedOrder) {
+    const tail = known.confirmedOrder.orderId.slice(-6);
+    const orderLine = known.confirmedOrder.withinEditWindow
+      ? `- 已下单：订单号末 6 位 ${tail}，仍在 3 分钟可修改窗内（大约还剩 ${known.confirmedOrder.remainingSeconds} 秒）。顾客要改单：先 get_draft_order，再 update_draft_order（整单替换）；要取消：cancel_draft_order。不要另推荐一套菜来替代这张已确认单，除非顾客明确要求改这张单。不要 create_draft_order。`
+      : `- 已下单：订单号末 6 位 ${tail}，已超过 3 分钟可修改时间。加菜、改单、取消请让顾客找服务员。不要调用 create_draft_order / update_draft_order / cancel_draft_order / recommend_items。`;
+
+    return {
+      partyBlock: ["【本桌已知信息】", orderLine].join("\n"),
+      dishesBlock: "",
+    };
+  }
+
   const partyBlock =
     known.partySize === null
       ? ""
@@ -523,7 +543,7 @@ export async function loadKnownFacts(
   );
 
   if (candidates.length === 0) {
-    return { partySize, verifiedItems: [] };
+    return { partySize, verifiedItems: [], confirmedOrder: null };
   }
 
   const priced = await loadPricedItems(
@@ -534,5 +554,5 @@ export async function loadKnownFacts(
   const available = new Set(priced.map((row) => row.id));
   const verifiedItems = candidates.filter((item) => available.has(item.itemId));
 
-  return { partySize, verifiedItems };
+  return { partySize, verifiedItems, confirmedOrder: null };
 }
