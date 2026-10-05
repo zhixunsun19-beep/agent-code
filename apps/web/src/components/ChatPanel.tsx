@@ -47,22 +47,81 @@ function jsonBody(response: Response): Promise<Record<string, unknown>> {
   return response.json() as Promise<Record<string, unknown>>;
 }
 
+function DraftOrderCardView({
+  draftOrder,
+  confirming,
+  sending,
+  confirmBlocked,
+  onConfirm,
+}: {
+  draftOrder: DraftOrderCard;
+  confirming: boolean;
+  sending: boolean;
+  confirmBlocked: boolean;
+  onConfirm: () => void;
+}) {
+  return (
+    <div className="max-w-[85%] rounded-2xl border border-neutral-200 bg-white px-3 py-3 text-sm text-neutral-800 shadow-sm">
+      {draftOrder.status === "cancelled" ? <p>已取消</p> : null}
+      <table className={`w-full text-left text-sm${draftOrder.status === "cancelled" ? " line-through" : ""}`}>
+        <thead>
+          <tr>
+            <th scope="col">菜名</th>
+            <th scope="col">份数</th>
+            <th scope="col">单价</th>
+            <th scope="col">小计</th>
+          </tr>
+        </thead>
+        <tbody>
+          {draftOrder.items.map((item) => (
+            <tr key={item.item_id}>
+              <td>
+                {item.name}
+                {item.note ? (
+                  <span className="block text-xs text-neutral-500">备注：{item.note}</span>
+                ) : null}
+              </td>
+              <td>{item.quantity} 份</td>
+              <td>{formatYuan(item.unit_price_cents)} 元</td>
+              <td>{formatYuan(item.subtotal_cents)} 元</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p>合计：{formatYuan(draftOrder.total_cents)} 元</p>
+      {draftOrder.status === "draft" ? (
+        <button
+          type="button"
+          onClick={onConfirm}
+          disabled={confirming || sending || confirmBlocked} // pragma: allowlist secret
+          className="mt-3 w-full rounded-xl bg-neutral-900 px-4 py-2 text-sm text-white disabled:bg-neutral-300" // pragma: allowlist secret
+        >
+          确认下单
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
 export function ChatPanel({ codeId, greeting }: { codeId: string; greeting: string }) {
   const [draft, setDraft] = useState("");
   const [bubbles, setBubbles] = useState<ChatBubble[]>([]);
   const [sending, setSending] = useState(false);
   const [draftOrder, setDraftOrder] = useState<DraftOrderCard | null>(null);
+  /** 0 = 欢迎语后；否则紧跟该气泡 key */
+  const [draftAnchorKey, setDraftAnchorKey] = useState(0);
   const [confirming, setConfirming] = useState(false);
   const [confirmBlocked, setConfirmBlocked] = useState(false);
 
   const scrollAreaRef = useRef<HTMLDivElement>(null);
   const nextKey = useRef(0);
 
-  function addBubble(role: "user" | "assistant", content: string) {
+  function addBubble(role: "user" | "assistant", content: string): number {
     nextKey.current += 1;
     const key = nextKey.current;
 
     setBubbles((previous) => [...previous, { key, role, content }]);
+    return key;
   }
 
   // 新消息出现时滚到底部。**不用 scrollIntoView** —— 测试用的 jsdom 没实现它。
@@ -102,6 +161,7 @@ export function ChatPanel({ codeId, greeting }: { codeId: string; greeting: stri
 
         if (next && typeof next === "object" && next !== null && "id" in next) {
           setDraftOrder(next as DraftOrderCard);
+          setDraftAnchorKey(0);
         }
       })
       .catch(() => {
@@ -117,15 +177,23 @@ export function ChatPanel({ codeId, greeting }: { codeId: string; greeting: stri
     });
   }
 
-  function readDraftFromPayload(payload: Record<string, unknown>): void {
+  function readDraftFromPayload(payload: Record<string, unknown>, replyKey: number): void {
     const next = payload.draft_order;
 
     if (next && typeof next === "object" && next !== null && "id" in next) {
       setDraftOrder(next as DraftOrderCard);
+      setDraftAnchorKey(replyKey);
       return;
     }
 
-    setDraftOrder(null);
+    // 没带 draft_order：已取消只显示一轮；草稿原样保留、锚点不动
+    setDraftOrder((current) => {
+      if (current?.status === "cancelled") {
+        return null;
+      }
+
+      return current;
+    });
   }
 
   async function send(content: string) {
@@ -168,8 +236,11 @@ export function ChatPanel({ codeId, greeting }: { codeId: string; greeting: stri
 
       const payload = await jsonBody(response);
 
-      addBubble("assistant", typeof payload.reply === "string" ? payload.reply : MODEL_UNAVAILABLE_REPLY);
-      readDraftFromPayload(payload);
+      const replyKey = addBubble(
+        "assistant",
+        typeof payload.reply === "string" ? payload.reply : MODEL_UNAVAILABLE_REPLY,
+      );
+      readDraftFromPayload(payload, replyKey);
     } catch {
       // 网络错误、解析失败…… 一律给友好提示，绝不抛出去
       addBubble("assistant", MODEL_UNAVAILABLE_REPLY);
@@ -266,6 +337,20 @@ export function ChatPanel({ codeId, greeting }: { codeId: string; greeting: stri
   const canSend = trimmed.length > 0 && !sending && !confirming;
   const showDraft =
     draftOrder !== null && (draftOrder.status === "draft" || draftOrder.status === "cancelled");
+
+  const draftCard =
+    showDraft && draftOrder ? (
+      <DraftOrderCardView
+        draftOrder={draftOrder}
+        confirming={confirming}
+        sending={sending}
+        confirmBlocked={confirmBlocked}
+        onConfirm={() => {
+          void confirmOrder();
+        }}
+      />
+    ) : null;
+
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div ref={scrollAreaRef} className="flex-1 space-y-2 overflow-y-auto px-4 py-4">
@@ -274,67 +359,22 @@ export function ChatPanel({ codeId, greeting }: { codeId: string; greeting: stri
           {greeting}
         </div>
 
-        {bubbles.map((bubble) =>
-          bubble.role === "user" ? (
-            <div
-              key={bubble.key}
-              className="ml-auto max-w-[85%] rounded-2xl rounded-tr-sm bg-neutral-900 px-3 py-2 text-sm text-white"
-            >
-              {bubble.content}
-            </div>
-          ) : (
-            <div
-              key={bubble.key}
-              className="max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-tl-sm bg-white px-3 py-2 text-sm text-neutral-800 shadow-sm"
-            >
-              {bubble.content}
-            </div>
-          ),
-        )}
+        {draftAnchorKey === 0 ? draftCard : null}
 
-        {showDraft ? (
-          <div className="max-w-[85%] rounded-2xl border border-neutral-200 bg-white px-3 py-3 text-sm text-neutral-800 shadow-sm">
-            {draftOrder.status === "cancelled" ? <p>已取消</p> : null}
-            <table className={`w-full text-left text-sm${draftOrder.status === "cancelled" ? " line-through" : ""}`}>
-              <thead>
-                <tr>
-                  <th scope="col">菜名</th>
-                  <th scope="col">份数</th>
-                  <th scope="col">单价</th>
-                  <th scope="col">小计</th>
-                </tr>
-              </thead>
-              <tbody>
-                {draftOrder.items.map((item) => (
-                  <tr key={item.item_id}>
-                    <td>
-                      {item.name}
-                      {item.note ? (
-                        <span className="block text-xs text-neutral-500">备注：{item.note}</span>
-                      ) : null}
-                    </td>
-                    <td>{item.quantity} 份</td>
-                    <td>{formatYuan(item.unit_price_cents)} 元</td>
-                    <td>{formatYuan(item.subtotal_cents)} 元</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            <p>合计：{formatYuan(draftOrder.total_cents)} 元</p>
-            {draftOrder.status === "draft" ? (
-              <button
-                type="button"
-                onClick={() => {
-                  void confirmOrder();
-                }}
-                disabled={confirming || sending || confirmBlocked} // pragma: allowlist secret
-                className="mt-3 w-full rounded-xl bg-neutral-900 px-4 py-2 text-sm text-white disabled:bg-neutral-300" // pragma: allowlist secret
-              >
-                确认下单
-              </button>
-            ) : null}
+        {bubbles.map((bubble) => (
+          <div key={bubble.key} className="space-y-2">
+            {bubble.role === "user" ? (
+              <div className="ml-auto max-w-[85%] rounded-2xl rounded-tr-sm bg-neutral-900 px-3 py-2 text-sm text-white">
+                {bubble.content}
+              </div>
+            ) : (
+              <div className="max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-tl-sm bg-white px-3 py-2 text-sm text-neutral-800 shadow-sm">
+                {bubble.content}
+              </div>
+            )}
+            {draftAnchorKey === bubble.key ? draftCard : null}
           </div>
-        ) : null}
+        ))}
 
         {sending || confirming ? (
           <p role="status" className="text-sm text-neutral-400">

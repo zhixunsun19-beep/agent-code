@@ -638,6 +638,109 @@ describe("ChatPanel", () => {
     ).toBeDefined();
     expect(screen.queryByText("确认下单")).toBeNull();
   });
+
+  it("没变的卡片不挪位置", async () => {
+    window.localStorage.setItem(SESSION_KEY, "sess-1");
+    let round = 0;
+
+    stubFetch(() => {
+      round += 1;
+      if (round === 1) {
+        return jsonResponse(200, { reply: "请确认", draft_order: SAMPLE_DRAFT });
+      }
+      return jsonResponse(200, {
+        reply: "这次没改成，请再说一下要改哪道菜、改成几份。",
+      });
+    });
+
+    render(<LandingView code={baseCode} />);
+    typeAndSend("下单");
+    expect(await screen.findByText("请确认")).toBeDefined();
+    expect(await screen.findByText("确认下单")).toBeDefined();
+
+    typeAndSend("拍黄瓜再加一份");
+    const fallback = await screen.findByText("这次没改成，请再说一下要改哪道菜、改成几份。");
+    const firstReply = screen.getByText("请确认");
+    const confirmButton = screen.getByText("确认下单");
+    const card = confirmButton.closest("div");
+
+    expect(screen.getByText("合计：3 元")).toBeDefined();
+    expect(screen.getAllByText("确认下单")).toHaveLength(1);
+    expect(card).not.toBeNull();
+    expect(firstReply.compareDocumentPosition(card!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(card!.compareDocumentPosition(fallback)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+
+  it("变了的卡片跟着新回答走", async () => {
+    window.localStorage.setItem(SESSION_KEY, "sess-1");
+    let round = 0;
+    const updated = {
+      ...SAMPLE_DRAFT,
+      items: [
+        {
+          item_id: "item-1",
+          name: "米饭",
+          quantity: 2,
+          unit_price_cents: 300,
+          subtotal_cents: 600,
+        },
+      ],
+      total_cents: 600,
+      bill_text: "米饭 2 份 6 元\n合计：6 元",
+    };
+
+    stubFetch(() => {
+      round += 1;
+      if (round === 1) {
+        return jsonResponse(200, { reply: "请确认", draft_order: SAMPLE_DRAFT });
+      }
+      return jsonResponse(200, { reply: "已改好", draft_order: updated });
+    });
+
+    render(<LandingView code={baseCode} />);
+    typeAndSend("下单");
+    expect(await screen.findByText("请确认")).toBeDefined();
+
+    typeAndSend("米饭两份");
+    const secondReply = await screen.findByText("已改好");
+    const confirmButton = screen.getByText("确认下单");
+    const card = confirmButton.closest("div");
+
+    expect(screen.getByText("合计：6 元")).toBeDefined();
+    expect(card).not.toBeNull();
+    expect(secondReply.compareDocumentPosition(card!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+
+  it("已取消只显示一轮", async () => {
+    window.localStorage.setItem(SESSION_KEY, "sess-1");
+    let round = 0;
+
+    stubFetch(() => {
+      round += 1;
+      if (round === 1) {
+        return jsonResponse(200, { reply: "请确认", draft_order: SAMPLE_DRAFT });
+      }
+      if (round === 2) {
+        return jsonResponse(200, {
+          reply: "好的，不要了",
+          draft_order: { ...SAMPLE_DRAFT, status: "cancelled" },
+        });
+      }
+      return jsonResponse(200, { reply: "您好" });
+    });
+
+    render(<LandingView code={baseCode} />);
+    typeAndSend("下单");
+    expect(await screen.findByText("确认下单")).toBeDefined();
+
+    typeAndSend("取消");
+    expect(await screen.findByText("已取消")).toBeDefined();
+    expect(screen.queryByText("确认下单")).toBeNull();
+
+    typeAndSend("你好");
+    expect(await screen.findByText("您好")).toBeDefined();
+    expect(screen.queryByText("已取消")).toBeNull();
+  });
 });
 
 describe("CodeErrorView", () => {
