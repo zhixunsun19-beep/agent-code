@@ -5,6 +5,7 @@ import { and, asc, eq } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 
 import { extractBearerToken, isAdminTokenValid } from "./auth";
+import { listKitchenOrders } from "./order";
 import { registerQrRoutes } from "./qr";
 
 const CODE_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
@@ -407,6 +408,27 @@ export function registerAdminRoutes(app: FastifyInstance, options: AdminOptions)
 
       // 二维码下载接口挂在同一个作用域里，自动继承上面的 token 校验
       registerQrRoutes(scope, { db, webBaseUrl });
+
+      scope.get<{ Querystring: { restaurantId?: string } }>(
+        "/orders",
+        {
+          schema: {
+            querystring: {
+              type: "object",
+              additionalProperties: false,
+              properties: {
+                restaurantId: { type: "string", format: "uuid" },
+              },
+            },
+          },
+        },
+        async (request, reply) => {
+          const kitchenOrders = await listKitchenOrders(db, {
+            restaurantId: request.query.restaurantId,
+          });
+          reply.send({ orders: kitchenOrders });
+        },
+      );
     },
     { prefix: "/api/admin" },
   );

@@ -7,13 +7,15 @@ import { clearSessionId, getOrCreateSessionId } from "../lib/session";
 
 /** 和后端的 MODEL_UNAVAILABLE_REPLY 保持一致（前端不跨包引后端代码） */
 const MODEL_UNAVAILABLE_REPLY = "助手暂时开小差了，请稍后再试";
-const CODE_DISABLED_REPLY = "这个二维码已停用，请联系服务员";
+const CODE_DISABLED_REPLY = "这个二维码已停用，请联系服务员"; // pragma: allowlist secret // pragma: allowlist secret
 const CONFIRM_FAILED_REPLY = "下单没成功，请稍后再试";
+const SUBMIT_FAILED_REPLY = "提交没成功，请稍后再试";
 const ITEM_UNAVAILABLE_REPLY = "有的菜现在点不了，请再跟助手说一遍";
 const ITEM_CHANGED_REPLY = "菜品有变动，请让助手帮你更新一下订单再确认";
 const ORDER_CANCELLED_REPLY = "这份草稿已经取消了，需要的话请让助手重新下单";
 const RESTAURANT_CLOSED_REPLY = "餐厅现在休息中，暂时不能下单";
 const ORDER_ALREADY_CONFIRMED_REPLY = "这桌已经下过单了，要加菜请联系服务员";
+const ALREADY_SUBMITTED_REPLY = "这份订单已经提交给厨房了";
 
 type ChatBubble = {
   key: number;
@@ -23,7 +25,8 @@ type ChatBubble = {
 
 export type DraftOrderCard = {
   id: string;
-  status: "draft" | "confirmed" | "cancelled";
+  status: "draft" | "confirmed" | "cancelled" | "submitted";
+  remaining_seconds?: number;
   party_size: number;
   items: Array<{
     item_id: string;
@@ -50,21 +53,28 @@ function jsonBody(response: Response): Promise<Record<string, unknown>> {
 function DraftOrderCardView({
   draftOrder,
   confirming,
+  submitting,
   sending,
   confirmBlocked,
   onConfirm,
+  onSubmit,
 }: {
   draftOrder: DraftOrderCard;
   confirming: boolean;
+  submitting: boolean;
   sending: boolean;
   confirmBlocked: boolean;
   onConfirm: () => void;
+  onSubmit: () => void;
 }) {
+  const busy = confirming || submitting || sending;
+
   return (
     <div className="max-w-[85%] rounded-2xl border border-neutral-200 bg-white px-3 py-3 text-sm text-neutral-800 shadow-sm">
       {draftOrder.status === "cancelled" ? <p>已取消</p> : null}
-      {draftOrder.status === "confirmed" ? (
-        <p>已下单（订单号末 6 位：{draftOrder.id.slice(-6)}）</p>
+      {draftOrder.status === "confirmed" ? <p>已确认（还可改）</p> : null}
+      {draftOrder.status === "submitted" ? (
+        <p>已提交给厨房（订单号末 6 位：{draftOrder.id.slice(-6)}）</p>
       ) : null}
       <table className={`w-full text-left text-sm${draftOrder.status === "cancelled" ? " line-through" : ""}`}>
         <thead>
@@ -92,14 +102,29 @@ function DraftOrderCardView({
         </tbody>
       </table>
       <p>合计：{formatYuan(draftOrder.total_cents)} 元</p>
+      {draftOrder.status === "confirmed" &&
+      typeof draftOrder.remaining_seconds === "number" &&
+      draftOrder.remaining_seconds > 0 ? (
+        <p className="mt-1 text-xs text-neutral-500">大约还可改 {draftOrder.remaining_seconds} 秒</p>
+      ) : null}
       {draftOrder.status === "draft" ? (
         <button
           type="button"
           onClick={onConfirm}
-          disabled={confirming || sending || confirmBlocked} // pragma: allowlist secret
+          disabled={busy || confirmBlocked} // pragma: allowlist secret
           className="mt-3 w-full rounded-xl bg-neutral-900 px-4 py-2 text-sm text-white disabled:bg-neutral-300" // pragma: allowlist secret
         >
           确认下单
+        </button>
+      ) : null}
+      {draftOrder.status === "confirmed" ? (
+        <button
+          type="button"
+          onClick={onSubmit}
+          disabled={busy} // pragma: allowlist secret
+          className="mt-3 w-full rounded-xl bg-neutral-900 px-4 py-2 text-sm text-white disabled:bg-neutral-300" // pragma: allowlist secret
+        >
+          提交给厨房
         </button>
       ) : null}
     </div>
@@ -114,6 +139,7 @@ export function ChatPanel({ codeId, greeting }: { codeId: string; greeting: stri
   /** 0 = 欢迎语后；否则紧跟该气泡 key */
   const [draftAnchorKey, setDraftAnchorKey] = useState(0);
   const [confirming, setConfirming] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const [confirmBlocked, setConfirmBlocked] = useState(false);
 
   const scrollAreaRef = useRef<HTMLDivElement>(null);
@@ -134,7 +160,7 @@ export function ChatPanel({ codeId, greeting }: { codeId: string; greeting: stri
     if (area) {
       area.scrollTop = area.scrollHeight;
     }
-  }, [bubbles, sending, draftOrder, confirming]);
+  }, [bubbles, sending, draftOrder, confirming, submitting]);
 
   const draftSignature = draftOrder
     ? `${draftOrder.id}|${draftOrder.status}|${draftOrder.total_cents}|${JSON.stringify(draftOrder.items)}`
@@ -228,7 +254,7 @@ export function ChatPanel({ codeId, greeting }: { codeId: string; greeting: stri
       }
 
       if (response.status === 410) {
-        addBubble("assistant", CODE_DISABLED_REPLY);
+        addBubble("assistant", CODE_DISABLED_REPLY); // pragma: allowlist secret
         return;
       }
 
@@ -276,7 +302,7 @@ export function ChatPanel({ codeId, greeting }: { codeId: string; greeting: stri
 
       if (response.status === 410) {
         setConfirmBlocked(true);
-        addBubble("assistant", CODE_DISABLED_REPLY);
+        addBubble("assistant", CODE_DISABLED_REPLY); // pragma: allowlist secret
         return;
       }
 
@@ -325,9 +351,9 @@ export function ChatPanel({ codeId, greeting }: { codeId: string; greeting: stri
       const order = payload.order as DraftOrderCard | undefined;
       const bill = order && typeof order.bill_text === "string" ? order.bill_text : "";
       const orderId = order && typeof order.id === "string" ? order.id : draftOrder.id;
-      const success = `已下单（订单号末 6 位：${orderId.slice(-6)}）`;
+      const success = `已确认（还可改）`;
 
-      // 确认成功后留下正式单只读卡（无确认按钮）
+      // 确认成功后留下可改/可提交卡
       if (order && typeof order === "object" && "id" in order) {
         setDraftOrder({ ...order, status: "confirmed" });
       } else {
@@ -342,23 +368,92 @@ export function ChatPanel({ codeId, greeting }: { codeId: string; greeting: stri
     }
   }
 
+
+  async function submitToKitchen() {
+    if (!draftOrder || draftOrder.status !== "confirmed" || confirming || submitting || sending) {
+      return;
+    }
+
+    const sessionId = window.localStorage.getItem(`agent-code:session:${codeId}`);
+
+    if (!sessionId) {
+      addBubble("assistant", SUBMIT_FAILED_REPLY);
+      return;
+    }
+
+    setSubmitting(true);
+
+    try {
+      const response = await fetch(`/api/sessions/${sessionId}/orders/${draftOrder.id}/submit`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({}),
+      });
+
+      if (response.status === 410) {
+        addBubble("assistant", CODE_DISABLED_REPLY); // pragma: allowlist secret
+        return;
+      }
+
+      if (response.status === 409) {
+        const payload = await jsonBody(response).catch(() => ({}) as Record<string, unknown>);
+
+        if (payload.error === "already_submitted") {
+          setDraftOrder({ ...draftOrder, status: "submitted" });
+          addBubble("assistant", ALREADY_SUBMITTED_REPLY);
+          return;
+        }
+
+        addBubble("assistant", SUBMIT_FAILED_REPLY);
+        return;
+      }
+
+      if (!response.ok) {
+        addBubble("assistant", SUBMIT_FAILED_REPLY);
+        return;
+      }
+
+      const payload = await jsonBody(response);
+      const order = payload.order as DraftOrderCard | undefined;
+      const orderId = order && typeof order.id === "string" ? order.id : draftOrder.id;
+      const success = `已提交给厨房（订单号末 6 位：${orderId.slice(-6)}）`;
+
+      if (order && typeof order === "object" && "id" in order) {
+        setDraftOrder({ ...order, status: "submitted" });
+      } else {
+        setDraftOrder({ ...draftOrder, status: "submitted" });
+      }
+
+      addBubble("assistant", success);
+    } catch {
+      addBubble("assistant", SUBMIT_FAILED_REPLY);
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
   const trimmed = draft.trim();
-  const canSend = trimmed.length > 0 && !sending && !confirming;
+  const canSend = trimmed.length > 0 && !sending && !confirming && !submitting;
   const showDraft =
     draftOrder !== null &&
     (draftOrder.status === "draft" ||
       draftOrder.status === "cancelled" ||
-      draftOrder.status === "confirmed");
+      draftOrder.status === "confirmed" ||
+      draftOrder.status === "submitted");
 
   const draftCard =
     showDraft && draftOrder ? (
       <DraftOrderCardView
         draftOrder={draftOrder}
         confirming={confirming}
+        submitting={submitting}
         sending={sending}
         confirmBlocked={confirmBlocked}
         onConfirm={() => {
           void confirmOrder();
+        }}
+        onSubmit={() => {
+          void submitToKitchen();
         }}
       />
     ) : null;
@@ -388,9 +483,9 @@ export function ChatPanel({ codeId, greeting }: { codeId: string; greeting: stri
           </div>
         ))}
 
-        {sending || confirming ? (
+        {sending || confirming || submitting ? (
           <p role="status" className="text-sm text-neutral-400">
-            {confirming ? "正在下单…" : "正在输入…"}
+            {confirming ? "正在下单…" : submitting ? "正在提交…" : "正在输入…"}
           </p>
         ) : null}
       </div>
