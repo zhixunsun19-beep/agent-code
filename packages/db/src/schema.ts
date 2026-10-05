@@ -44,6 +44,8 @@ export const orderStatusEnum = pgEnum('order_status', [
   'confirmed',
   // C12 加：顾客让助手取消的草稿。新值只能加在数组最后
   'cancelled',
+  // C12e 加：已提交给厨房。新值只能加在数组最后
+  'submitted',
 ]);
 
 /** 组织（商家主体） */
@@ -249,7 +251,8 @@ export const menuItems = pgTable(
  *
  * 一个会话同时最多一张草稿（部分唯一索引）；一个会话最多一张正式单（由 apps/api 建草稿和确认时锁会话行保证）。
  * 顾客让助手取消的草稿记为 cancelled（并记 cancelled_at），不再算草稿，之后可以新建草稿。
- * 正式单在 confirmed_at 起 180 秒内允许对话改/取消（整单替换或取消）；超时后不可再改，加菜请找服务员。
+ * confirmed：顾客已确认，厨房不可见；confirmed_at 起 180 秒内允许对话改/取消。
+ * submitted：已提交给厨房，不可再改/取消（手动提交或窗外懒提升）。
  */
 export const orders = pgTable(
   'orders',
@@ -268,6 +271,7 @@ export const orders = pgTable(
     totalCents: integer('total_cents').notNull(),
     confirmedAt: timestamp('confirmed_at', { withTimezone: true }),
     cancelledAt: timestamp('cancelled_at', { withTimezone: true }),
+    submittedAt: timestamp('submitted_at', { withTimezone: true }),
     ...timestamps,
   },
   (table) => [

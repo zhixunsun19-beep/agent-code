@@ -38,6 +38,8 @@ export type KnownFacts = {
 
 export type ConfirmedOrderFact = {
   orderId: string;
+  /** confirmed=窗内可改；submitted=已提交给厨房 */
+  status: "confirmed" | "submitted";
   withinEditWindow: boolean;
   remainingSeconds: number;
 };
@@ -465,9 +467,12 @@ export function renderKnownFacts(known: KnownFacts): {
 } {
   if (known.confirmedOrder) {
     const tail = known.confirmedOrder.orderId.slice(-6);
-    const orderLine = known.confirmedOrder.withinEditWindow
-      ? `- 已下单：订单号末 6 位 ${tail}，仍在 3 分钟可修改窗内（大约还剩 ${known.confirmedOrder.remainingSeconds} 秒）。顾客要改单：先 get_draft_order，再 update_draft_order（整单替换）；要取消：cancel_draft_order。不要另推荐一套菜来替代这张已确认单，除非顾客明确要求改这张单。不要 create_draft_order。`
-      : `- 已下单：订单号末 6 位 ${tail}，已超过 3 分钟可修改时间。加菜、改单、取消请让顾客找服务员。不要调用 create_draft_order / update_draft_order / cancel_draft_order / recommend_items。`;
+    const orderLine =
+      known.confirmedOrder.status === "submitted"
+        ? `- 已提交给厨房：订单号末 6 位 ${tail}。加菜、改单、取消请让顾客找服务员。不要调用 create_draft_order / update_draft_order / cancel_draft_order / recommend_items。`
+        : known.confirmedOrder.withinEditWindow
+          ? `- 已确认（还可改）：订单号末 6 位 ${tail}，仍在 3 分钟可修改窗内（大约还剩 ${known.confirmedOrder.remainingSeconds} 秒）。顾客要改单：先 get_draft_order，再 update_draft_order（整单替换）；要取消：cancel_draft_order。确认无误后请顾客点『提交给厨房』。不要另推荐一套菜来替代这张已确认单，除非顾客明确要求改这张单。不要 create_draft_order。`
+          : `- 已提交给厨房：订单号末 6 位 ${tail}。加菜、改单、取消请让顾客找服务员。不要调用 create_draft_order / update_draft_order / cancel_draft_order / recommend_items。`;
 
     return {
       partyBlock: ["【本桌已知信息】", orderLine].join("\n"),

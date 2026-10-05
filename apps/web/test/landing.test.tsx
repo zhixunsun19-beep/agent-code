@@ -293,7 +293,8 @@ describe("ChatPanel", () => {
 
     fireEvent.click(screen.getByText("确认下单"));
 
-    expect((await screen.findAllByText(/已下单（订单号末 6 位：rder-1）/)).length).toBeGreaterThanOrEqual(1);
+    expect((await screen.findAllByText("已确认（还可改）")).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText("提交给厨房")).toBeDefined();
     expect(screen.queryByText("确认下单")).toBeNull();
 
     const confirmCall = fetchSpy.mock.calls.find(
@@ -608,7 +609,7 @@ describe("ChatPanel", () => {
     });
 
     fireEvent.click(screen.getByText("确认下单"));
-    expect((await screen.findAllByText(/已下单（订单号末 6 位：rder-1）/)).length).toBeGreaterThanOrEqual(1);
+    expect((await screen.findAllByText("已确认（还可改）")).length).toBeGreaterThanOrEqual(1);
 
     const confirmCalls = fetchSpy.mock.calls.filter(
       (call) => typeof call[0] === "string" && call[0].endsWith("/confirm"),
@@ -758,7 +759,7 @@ describe("CodeErrorView", () => {
 });
 
 describe("C12c：正式单刷新回显", () => {
-  it("刷新拉取 confirmed 正式单：显示末 6 位、合计正确、无确认按钮", async () => {
+  it("刷新拉取 confirmed 正式单：显示已确认与提交按钮、合计正确、无确认按钮", async () => {
     window.localStorage.setItem(SESSION_KEY, "sess-1");
 
     const confirmed = {
@@ -798,14 +799,13 @@ describe("C12c：正式单刷新回显", () => {
 
     render(<LandingView code={baseCode} />);
 
-    expect(
-      await screen.findByText((content) => content.includes("已下单（订单号末 6 位：abcdef）")),
-    ).toBeDefined();
+    expect(await screen.findByText("已确认（还可改）")).toBeDefined();
+    expect(screen.getByText("提交给厨房")).toBeDefined();
     expect(screen.getByText((content) => content.includes("合计") && content.includes("22 元"))).toBeDefined();
     expect(screen.queryByText("确认下单")).toBeNull();
   });
 
-  it("确认成功后页面留下正式单只读卡", async () => {
+  it("确认成功后页面留下已确认卡与提交按钮", async () => {
     window.localStorage.setItem(SESSION_KEY, "sess-1");
 
     stubFetch((url: string, init?: RequestInit) => {
@@ -823,13 +823,81 @@ describe("C12c：正式单刷新回显", () => {
     expect(await screen.findByText("确认下单")).toBeDefined();
     fireEvent.click(screen.getByText("确认下单"));
 
-    expect((await screen.findAllByText(/已下单（订单号末 6 位：rder-1）/)).length).toBeGreaterThanOrEqual(1);
+    expect((await screen.findAllByText("已确认（还可改）")).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText("提交给厨房")).toBeDefined();
     expect(screen.queryByText("确认下单")).toBeNull();
     expect(
-      screen.getAllByText((content) => content.includes("已下单（订单号末 6 位：rder-1）")).length,
+      screen.getAllByText("已确认（还可改）").length,
     ).toBeGreaterThanOrEqual(1);
     expect(
       screen.getAllByText((content) => content.includes("合计") && content.includes("3 元")).length,
     ).toBeGreaterThanOrEqual(1);
+  });
+});
+
+
+describe("C12e：提交给厨房按钮", () => {
+  it("confirmed 卡有提交给厨房、无确认下单；提交成功变为已提交", async () => {
+    window.localStorage.setItem(SESSION_KEY, "sess-1");
+
+    stubFetch((url: string, init?: RequestInit) => {
+      if (typeof url === "string" && url.endsWith("/confirm")) {
+        return jsonResponse(200, {
+          order: { ...SAMPLE_DRAFT, status: "confirmed", bill_text: SAMPLE_DRAFT.bill_text },
+        });
+      }
+
+      if (typeof url === "string" && url.endsWith("/submit")) {
+        expect(init?.method).toBe("POST");
+        expect(init?.body).toBe("{}");
+        return jsonResponse(200, {
+          order: { ...SAMPLE_DRAFT, status: "submitted", bill_text: SAMPLE_DRAFT.bill_text },
+        });
+      }
+
+      return jsonResponse(200, { reply: "请点确认下单", draft_order: SAMPLE_DRAFT });
+    });
+
+    render(<LandingView code={baseCode} />);
+    typeAndSend("就这样下单");
+    expect(await screen.findByText("确认下单")).toBeDefined();
+    fireEvent.click(screen.getByText("确认下单"));
+
+    expect(await screen.findByText("已确认（还可改）")).toBeDefined();
+    expect(screen.getByText("提交给厨房")).toBeDefined();
+    expect(screen.queryByText("确认下单")).toBeNull();
+
+    fireEvent.click(screen.getByText("提交给厨房"));
+    expect(
+      (await screen.findAllByText(/已提交给厨房（订单号末 6 位：rder-1）/)).length,
+    ).toBeGreaterThanOrEqual(1);
+    expect(screen.queryByText("提交给厨房")).toBeNull();
+    expect(screen.queryByText("确认下单")).toBeNull();
+  });
+
+  it("刷新拉取 submitted：显示已提交文案、无按钮", async () => {
+    window.localStorage.setItem(SESSION_KEY, "sess-refresh-sub");
+    const submitted = {
+      ...SAMPLE_DRAFT,
+      id: "order-submitted-abcdef",
+      status: "submitted" as const,
+    };
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((url: string) => {
+        if (typeof url === "string" && url.includes("/draft-order")) {
+          return Promise.resolve(jsonResponse(200, { draft_order: submitted }));
+        }
+        return Promise.resolve(jsonResponse(200, { reply: "你好" }));
+      }),
+    );
+
+    render(<LandingView code={baseCode} />);
+    expect(
+      await screen.findByText((content) => content.includes("已提交给厨房（订单号末 6 位：abcdef）")),
+    ).toBeDefined();
+    expect(screen.queryByText("确认下单")).toBeNull();
+    expect(screen.queryByText("提交给厨房")).toBeNull();
   });
 });

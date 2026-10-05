@@ -5,7 +5,7 @@ import {
   type ToolRegistry,
 } from "@agent-code/agent-tools";
 import { orders, toolCalls, type Db } from "@agent-code/db";
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 
 import { getMenuItem, getRestaurantMenu } from "./menu";
 import {
@@ -20,6 +20,7 @@ import {
   cancelDraftOrder,
   createDraftOrder,
   getDraftOrderForTool,
+  promoteExpiredConfirmed,
   updateDraftOrder,
   type DraftOrderArgs,
   type UpdateDraftOrderArgs,
@@ -94,10 +95,17 @@ export function createMenuToolRegistry(db: Db): ToolRegistry {
       inputSchema: RECOMMEND_ITEMS_SCHEMA,
       execute: async (args, context) => {
         // 已经过 Ajv 校验，形状和 RecommendArgs 一致
+        await promoteExpiredConfirmed(db, { sessionId: context.sessionId });
+
         const [confirmed] = await db
           .select({ id: orders.id })
           .from(orders)
-          .where(and(eq(orders.sessionId, context.sessionId), eq(orders.status, "confirmed")))
+          .where(
+            and(
+              eq(orders.sessionId, context.sessionId),
+              inArray(orders.status, ["confirmed", "submitted"]),
+            ),
+          )
           .limit(1);
 
         if (confirmed) {

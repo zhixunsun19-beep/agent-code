@@ -2,9 +2,13 @@ import type { Db } from "@agent-code/db";
 import type { FastifyInstance } from "fastify";
 
 import { loadSessionContext } from "./conversation";
-import { confirmDraftOrder, loadConfirmedOrder, loadDraftOrder } from "./order";
+import {
+  confirmDraftOrder,
+  loadCustomerOrderView,
+  submitOrder,
+} from "./order";
 
-/** 确认请求体只能是「没带内容」或正好是 {}；带任何字段都不行（价格、菜品、状态一律不由客户端说了算） */
+/** 确认/提交请求体只能是「没带内容」或正好是 {}；带任何字段都不行（价格、菜品、状态一律不由客户端说了算） */
 function isEmptyConfirmBody(body: unknown): boolean {
   if (body === undefined) {
     return true;
@@ -36,15 +40,8 @@ export function registerOrderRoutes(app: FastifyInstance, options: { db: Db }): 
         return;
       }
 
-      const draft = await loadDraftOrder(db, result.context.sessionId);
-
-      if (draft) {
-        reply.send({ draft_order: draft });
-        return;
-      }
-
-      const confirmed = await loadConfirmedOrder(db, result.context.sessionId);
-      reply.send({ draft_order: confirmed });
+      const draftOrder = await loadCustomerOrderView(db, result.context.sessionId);
+      reply.send({ draft_order: draftOrder });
     },
   );
 
@@ -111,6 +108,56 @@ export function registerOrderRoutes(app: FastifyInstance, options: { db: Db }): 
       }
 
       reply.send({ order: confirmed.order });
+    },
+  );
+
+  app.post<{ Params: { sessionId: string; orderId: string }; Body: unknown }>(
+    "/api/sessions/:sessionId/orders/:orderId/submit",
+    async (request, reply) => {
+      if (!isEmptyConfirmBody(request.body)) {
+        reply.code(400).send({ error: "invalid_request" });
+        return;
+      }
+
+      const result = await loadSessionContext(db, request.params.sessionId);
+
+      if (result.status === "not_found") {
+        reply.code(404).send({ error: "session_not_found" });
+        return;
+      }
+
+      if (result.status === "disabled") { // pragma: allowlist secret
+        reply.code(410).send({ error: "code_disabled" }); // pragma: allowlist secret
+        return;
+      }
+
+      const submitted = await submitOrder(
+        db,
+        result.context.sessionId,
+        request.params.orderId,
+      );
+
+      if (submitted.status === "order_not_found") {
+        reply.code(404).send({ error: "order_not_found" });
+        return;
+      }
+
+      if (submitted.status === "already_submitted") {
+        reply.code(409).send({ error: "already_submitted" });
+        return;
+      }
+
+      if (submitted.status === "order_cancelled") {
+        reply.code(409).send({ error: "order_cancelled" });
+        return;
+      }
+
+      if (submitted.status === "order_draft") {
+        reply.code(409).send({ error: "order_draft" });
+        return;
+      }
+
+      reply.send({ order: submitted.order });
     },
   );
 }

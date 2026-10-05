@@ -1,6 +1,6 @@
 import type { ToolContext, ToolOutcome } from "@agent-code/agent-tools";
 import { orderItems, orders, sessions, type Db } from "@agent-code/db";
-import { and, asc, desc, eq, gte, ne } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, ne } from "drizzle-orm";
 
 import { isUniqueViolation } from "./admin";
 import {
@@ -64,7 +64,7 @@ export const CREATE_DRAFT_ORDER_SCHEMA: Record<string, unknown> = {
 };
 
 export const CREATE_DRAFT_ORDER_DESCRIPTION =
-  "把顾客确认要吃的菜交给服务端生成**草稿订单**。只传 party_size 和菜品 id、份数，不要传任何价格、总价或 status。单价、小计、总价一律由服务端按数据库计算。通过时返回 order_id、status（一定是 draft）、每道菜的 name / unit_price_cents / quantity / subtotal_cents、total_cents，以及 bill_text——回给顾客时账目必须逐字照抄 bill_text，并请顾客点界面上的「确认下单」按钮。在顾客点确认之前，这不是正式订单。不通过时返回 error：invalid_arguments、item_not_found、draft_exists（本会话已有待确认的草稿，不会替换；要改请用 update_draft_order）、order_already_confirmed（本会话已经下过单，不能再建）。不要声称已经下单成功。";
+  "把顾客确认要吃的菜交给服务端生成**草稿订单**。只传 party_size 和菜品 id、份数，不要传任何价格、总价或 status。单价、小计、总价一律由服务端按数据库计算。通过时返回 order_id、status（一定是 draft）、每道菜的 name / unit_price_cents / quantity / subtotal_cents、total_cents，以及 bill_text——回给顾客时账目必须逐字照抄 bill_text，并请顾客点界面上的「确认下单」按钮。在顾客点确认之前，这不是正式订单。不通过时返回 error：invalid_arguments、item_not_found、draft_exists（本会话已有待确认的草稿，不会替换；要改请用 update_draft_order）、order_already_confirmed（本会话已有已确认或已提交给厨房的单，不能再建）。不要声称已经下单成功。";
 
 export const GET_DRAFT_ORDER_SCHEMA: Record<string, unknown> = {
   type: "object",
@@ -73,7 +73,7 @@ export const GET_DRAFT_ORDER_SCHEMA: Record<string, unknown> = {
 };
 
 export const GET_DRAFT_ORDER_DESCRIPTION =
-  "读取本会话当前可操作的订单：优先返回待确认草稿；没有草稿时，若正式单仍在确认后 3 分钟可修改窗内，则返回正式单（status=confirmed，含 confirmed_at、remaining_seconds、editable）。通过时返回 items（item_id、name、quantity、unit_price_cents、subtotal_cents、note）、total_cents、status、editable。顾客要改单前先调用它拿到当前完整菜单。价格是当时快照，改单时服务端按最新价格重算。窗外正式单返回 order_locked；都没有返回 no_draft。不需要任何参数。";
+  "读取本会话当前可操作的订单：优先返回待确认草稿；没有草稿时，若已确认单仍在确认后 3 分钟可修改窗内，则返回正式单（status=confirmed，含 confirmed_at、remaining_seconds、editable）。通过时返回 items（item_id、name、quantity、unit_price_cents、subtotal_cents、note）、total_cents、status、editable。顾客要改单前先调用它拿到当前完整菜单。价格是当时快照，改单时服务端按最新价格重算。已提交给厨房（含窗外自动提交）返回 order_locked；都没有返回 no_draft。不需要任何参数。";
 
 export const UPDATE_DRAFT_ORDER_SCHEMA: Record<string, unknown> = {
   type: "object",
@@ -109,7 +109,7 @@ export const UPDATE_DRAFT_ORDER_SCHEMA: Record<string, unknown> = {
 };
 
 export const UPDATE_DRAFT_ORDER_DESCRIPTION =
-  "修改本会话当前可改的订单：优先改待确认草稿；没有草稿时，若正式单仍在确认后 3 分钟可修改窗内，也可整单替换（status 仍为 confirmed）。items 交**改完之后的完整菜单**（没改的菜也要带上，原有备注也要带上）。每项只传 item_id、quantity（1–10）和可选的 note（最多 50 字）。不要传 order_id、价格、总价、人数或 status。服务端按当前菜单价格重新计算，返回新的订单和 bill_text——回给顾客时账目必须逐字照抄 bill_text。改草稿时请顾客重新核对后点「确认下单」；改窗内正式单后无需再确认。备注只是转给后厨的文字，不影响价格和任何规则。不通过时返回 error：invalid_arguments、item_not_found（整单不改）、no_draft、order_locked（正式单已超过 3 分钟可修改时间，请顾客找服务员）。不要声称已经下单成功。";
+  "修改本会话当前可改的订单：优先改待确认草稿；没有草稿时，若已确认单仍在确认后 3 分钟可修改窗内，也可整单替换（status 仍为 confirmed）。items 交**改完之后的完整菜单**（没改的菜也要带上，原有备注也要带上）。每项只传 item_id、quantity（1–10）和可选的 note（最多 50 字）。不要传 order_id、价格、总价、人数或 status。服务端按当前菜单价格重新计算，返回新的订单和 bill_text——回给顾客时账目必须逐字照抄 bill_text。改草稿时请顾客重新核对后点「确认下单」；改窗内已确认单后无需再确认，可请顾客点「提交给厨房」。备注只是转给后厨的文字，不影响价格和任何规则。不通过时返回 error：invalid_arguments、item_not_found（整单不改）、no_draft、order_locked（已提交给厨房或已超过 3 分钟可修改时间，请顾客找服务员）。不要声称已经下单成功。";
 
 export const CANCEL_DRAFT_ORDER_SCHEMA: Record<string, unknown> = {
   type: "object",
@@ -118,7 +118,7 @@ export const CANCEL_DRAFT_ORDER_SCHEMA: Record<string, unknown> = {
 };
 
 export const CANCEL_DRAFT_ORDER_DESCRIPTION =
-  "取消本会话当前可取消的订单（顾客明确说不要了、取消时才调用）：优先取消待确认草稿；没有草稿时，若正式单仍在确认后 3 分钟可修改窗内，也可取消（status→cancelled）。取消后可以再用 create_draft_order 建新草稿。不需要任何参数。不通过时返回 error：no_draft、order_locked（正式单已超过 3 分钟可修改时间，请顾客找服务员）。";
+  "取消本会话当前可取消的订单（顾客明确说不要了、取消时才调用）：优先取消待确认草稿；没有草稿时，若已确认单仍在确认后 3 分钟可修改窗内，也可取消（status→cancelled）。取消后可以再用 create_draft_order 建新草稿。不需要任何参数。不通过时返回 error：no_draft、order_locked（已提交给厨房或已超过 3 分钟可修改时间，请顾客找服务员）。";
 
 export type DraftOrderArgs = {
   party_size: number;
@@ -140,11 +140,14 @@ export type OrderLineView = {
 
 export type OrderView = {
   id: string;
-  status: "draft" | "confirmed" | "cancelled";
+  status: "draft" | "confirmed" | "cancelled" | "submitted";
   party_size: number;
   items: OrderLineView[];
   total_cents: number;
   bill_text: string;
+  confirmed_at?: string;
+  submitted_at?: string;
+  remaining_seconds?: number;
 };
 
 type PricedLine = { row: PricedItem; quantity: number; subtotalCents: number; note?: string | null };
@@ -247,7 +250,14 @@ export function evaluateLineItems(items: RecommendItemArg[], rows: PricedItem[])
 }
 
 function toOrderView(
-  order: { id: string; status: "draft" | "confirmed" | "cancelled"; partySize: number; totalCents: number },
+  order: {
+    id: string;
+    status: "draft" | "confirmed" | "cancelled" | "submitted";
+    partySize: number;
+    totalCents: number;
+    confirmedAt?: Date | null;
+    submittedAt?: Date | null;
+  },
   lines: Array<{
     menuItemId: string;
     name: string;
@@ -256,6 +266,7 @@ function toOrderView(
     subtotalCents: number;
     note?: string | null;
   }>,
+  now?: Date,
 ): OrderView {
   const items = lines.map((line) => {
     const item: OrderLineView = {
@@ -273,7 +284,7 @@ function toOrderView(
     return item;
   });
 
-  return {
+  const view: OrderView = {
     id: order.id,
     status: order.status,
     party_size: order.partySize,
@@ -289,6 +300,19 @@ function toOrderView(
       order.totalCents,
     ),
   };
+
+  if (order.confirmedAt) {
+    view.confirmed_at = order.confirmedAt.toISOString();
+    if (order.status === "confirmed" && now) {
+      view.remaining_seconds = remainingEditSeconds(order.confirmedAt, now);
+    }
+  }
+
+  if (order.submittedAt) {
+    view.submitted_at = order.submittedAt.toISOString();
+  }
+
+  return view;
 }
 
 async function loadOrderLines(
@@ -318,6 +342,62 @@ async function loadOrderLines(
     .orderBy(asc(orderItems.sortOrder), asc(orderItems.id));
 }
 
+export type PromoteScope = {
+  sessionId?: string;
+  orderId?: string;
+  restaurantId?: string;
+};
+
+/**
+ * 懒提升：窗外 confirmed → submitted，submitted_at = confirmed_at + EDIT_WINDOW_MS。
+ * 无 cron；调用方应在同一事务里先 promote 再业务读写。
+ */
+export async function promoteExpiredConfirmed(
+  db: Db,
+  scope: PromoteScope = {},
+  now: Date = new Date(),
+): Promise<string[]> {
+  const filters = [eq(orders.status, "confirmed")];
+
+  if (scope.sessionId) {
+    filters.push(eq(orders.sessionId, scope.sessionId));
+  }
+
+  if (scope.orderId) {
+    filters.push(eq(orders.id, scope.orderId));
+  }
+
+  if (scope.restaurantId) {
+    filters.push(eq(orders.restaurantId, scope.restaurantId));
+  }
+
+  const rows = await db
+    .select({ id: orders.id, confirmedAt: orders.confirmedAt })
+    .from(orders)
+    .where(and(...filters));
+
+  const promoted: string[] = [];
+
+  for (const row of rows) {
+    if (!row.confirmedAt || isWithinEditWindow(row.confirmedAt, now)) {
+      continue;
+    }
+
+    const submittedAt = new Date(row.confirmedAt.getTime() + EDIT_WINDOW_MS);
+    const [updated] = await db
+      .update(orders)
+      .set({ status: "submitted", submittedAt })
+      .where(and(eq(orders.id, row.id), eq(orders.status, "confirmed")))
+      .returning({ id: orders.id });
+
+    if (updated) {
+      promoted.push(updated.id);
+    }
+  }
+
+  return promoted;
+}
+
 export async function loadDraftOrder(db: Db, sessionId: string): Promise<OrderView | null> {
   const [row] = await db
     .select({
@@ -338,8 +418,14 @@ export async function loadDraftOrder(db: Db, sessionId: string): Promise<OrderVi
   return toOrderView(row, lines);
 }
 
-/** 本会话当前正式单（不论是否在 3 分钟窗内） */
-export async function loadConfirmedOrder(db: Db, sessionId: string): Promise<OrderView | null> {
+/** 本会话当前已确认、尚未提交的正式单（不论是否在 3 分钟窗内） */
+export async function loadConfirmedOrder(
+  db: Db,
+  sessionId: string,
+  now: Date = new Date(),
+): Promise<OrderView | null> {
+  await promoteExpiredConfirmed(db, { sessionId }, now);
+
   const [row] = await db
     .select({
       id: orders.id,
@@ -347,6 +433,7 @@ export async function loadConfirmedOrder(db: Db, sessionId: string): Promise<Ord
       partySize: orders.partySize,
       totalCents: orders.totalCents,
       confirmedAt: orders.confirmedAt,
+      submittedAt: orders.submittedAt,
     })
     .from(orders)
     .where(and(eq(orders.sessionId, sessionId), eq(orders.status, "confirmed")))
@@ -357,7 +444,62 @@ export async function loadConfirmedOrder(db: Db, sessionId: string): Promise<Ord
   }
 
   const lines = await loadOrderLines(db, row.id);
-  return toOrderView(row, lines);
+  return toOrderView(row, lines, now);
+}
+
+/** 本会话已提交给厨房的单 */
+export async function loadSubmittedOrder(
+  db: Db,
+  sessionId: string,
+  now: Date = new Date(),
+): Promise<OrderView | null> {
+  await promoteExpiredConfirmed(db, { sessionId }, now);
+
+  const [row] = await db
+    .select({
+      id: orders.id,
+      status: orders.status,
+      partySize: orders.partySize,
+      totalCents: orders.totalCents,
+      confirmedAt: orders.confirmedAt,
+      submittedAt: orders.submittedAt,
+    })
+    .from(orders)
+    .where(and(eq(orders.sessionId, sessionId), eq(orders.status, "submitted")))
+    .limit(1);
+
+  if (!row) {
+    return null;
+  }
+
+  const lines = await loadOrderLines(db, row.id);
+  return toOrderView(row, lines, now);
+}
+
+/**
+ * GET draft-order 用：优先草稿；否则懒提升后返回 confirmed 或 submitted。
+ * 不回 cancelled。
+ */
+export async function loadCustomerOrderView(
+  db: Db,
+  sessionId: string,
+  now: Date = new Date(),
+): Promise<OrderView | null> {
+  const draft = await loadDraftOrder(db, sessionId);
+
+  if (draft) {
+    return draft;
+  }
+
+  await promoteExpiredConfirmed(db, { sessionId }, now);
+
+  const confirmed = await loadConfirmedOrder(db, sessionId, now);
+
+  if (confirmed) {
+    return confirmed;
+  }
+
+  return loadSubmittedOrder(db, sessionId, now);
 }
 
 /** 本会话正式单的 confirmed_at（没有正式单 → null） */
@@ -426,7 +568,7 @@ function itemValues(
 
 /**
  * 模型只能走到这里：为本会话新建一张草稿。
- * 已有草稿 → draft_exists（不替换）；已有正式单 → order_already_confirmed。
+ * 已有草稿 → draft_exists（不替换）；已有正式单（confirmed 或 submitted）→ order_already_confirmed。
  * 价格全部按菜单重算。
  */
 export async function createDraftOrder(
@@ -443,13 +585,20 @@ export async function createDraftOrder(
         .where(eq(sessions.id, context.sessionId))
         .for("no key update");
 
-      const [confirmed] = await tx
+      await promoteExpiredConfirmed(tx as unknown as Db, { sessionId: context.sessionId });
+
+      const [formal] = await tx
         .select({ id: orders.id })
         .from(orders)
-        .where(and(eq(orders.sessionId, context.sessionId), eq(orders.status, "confirmed")))
+        .where(
+          and(
+            eq(orders.sessionId, context.sessionId),
+            inArray(orders.status, ["confirmed", "submitted"]),
+          ),
+        )
         .limit(1);
 
-      if (confirmed) {
+      if (formal) {
         return { kind: "rejected_rule" as const, errorCode: "order_already_confirmed" };
       }
 
@@ -525,110 +674,120 @@ export async function createDraftOrder(
   }
 }
 
-/** 只读：本会话可操作单快照（草稿，或窗内正式单） */
+/** 只读：本会话可操作单快照（草稿，或窗内已确认单）；已提交 → order_locked */
 export async function getDraftOrderForTool(
   db: Db,
   context: ToolContext,
   now: Date = new Date(),
 ): Promise<ToolOutcome> {
-  const draft = await loadDraftOrder(db, context.sessionId);
+  return db.transaction(async (tx) => {
+    await promoteExpiredConfirmed(tx as unknown as Db, { sessionId: context.sessionId }, now);
 
-  if (draft) {
-    return {
-      kind: "ok",
-      data: {
-        items: draft.items.map((item) => {
-          const entry: {
-            item_id: string;
-            name: string;
-            quantity: number;
-            unit_price_cents: number;
-            subtotal_cents: number;
-            note?: string;
-          } = {
-            item_id: item.item_id,
-            name: item.name,
-            quantity: item.quantity,
-            unit_price_cents: item.unit_price_cents,
-            subtotal_cents: item.subtotal_cents,
-          };
+    const draft = await loadDraftOrder(tx as unknown as Db, context.sessionId);
 
-          if (item.note !== undefined) {
-            entry.note = item.note;
-          }
+    if (draft) {
+      return {
+        kind: "ok" as const,
+        data: {
+          items: draft.items.map((item) => {
+            const entry: {
+              item_id: string;
+              name: string;
+              quantity: number;
+              unit_price_cents: number;
+              subtotal_cents: number;
+              note?: string;
+            } = {
+              item_id: item.item_id,
+              name: item.name,
+              quantity: item.quantity,
+              unit_price_cents: item.unit_price_cents,
+              subtotal_cents: item.subtotal_cents,
+            };
 
-          return entry;
-        }),
-        total_cents: draft.total_cents,
-        status: "draft" as const,
-        editable: true,
-      },
-    };
-  }
+            if (item.note !== undefined) {
+              entry.note = item.note;
+            }
 
-  const [confirmed] = await db
-    .select({
-      id: orders.id,
-      status: orders.status,
-      partySize: orders.partySize,
-      totalCents: orders.totalCents,
-      confirmedAt: orders.confirmedAt,
-    })
-    .from(orders)
-    .where(and(eq(orders.sessionId, context.sessionId), eq(orders.status, "confirmed")))
-    .limit(1);
+            return entry;
+          }),
+          total_cents: draft.total_cents,
+          status: "draft" as const,
+          editable: true,
+        },
+      };
+    }
 
-  if (!confirmed || !confirmed.confirmedAt) {
-    return { kind: "not_found", errorCode: "no_draft" };
-  }
+    const [confirmed] = await tx
+      .select({
+        id: orders.id,
+        status: orders.status,
+        partySize: orders.partySize,
+        totalCents: orders.totalCents,
+        confirmedAt: orders.confirmedAt,
+      })
+      .from(orders)
+      .where(and(eq(orders.sessionId, context.sessionId), eq(orders.status, "confirmed")))
+      .limit(1);
 
-  if (!isWithinEditWindow(confirmed.confirmedAt, now)) {
-    return {
-      kind: "rejected_rule",
-      errorCode: "order_locked",
-      details: { order_id_tail: confirmed.id.slice(-6) },
-    };
-  }
+    if (confirmed?.confirmedAt && isWithinEditWindow(confirmed.confirmedAt, now)) {
+      const lines = await loadOrderLines(tx as unknown as Db, confirmed.id);
+      const view = toOrderView(confirmed, lines, now);
 
-  const lines = await loadOrderLines(db, confirmed.id);
-  const view = toOrderView(confirmed, lines);
+      return {
+        kind: "ok" as const,
+        data: {
+          items: view.items.map((item) => {
+            const entry: {
+              item_id: string;
+              name: string;
+              quantity: number;
+              unit_price_cents: number;
+              subtotal_cents: number;
+              note?: string;
+            } = {
+              item_id: item.item_id,
+              name: item.name,
+              quantity: item.quantity,
+              unit_price_cents: item.unit_price_cents,
+              subtotal_cents: item.subtotal_cents,
+            };
 
-  return {
-    kind: "ok",
-    data: {
-      items: view.items.map((item) => {
-        const entry: {
-          item_id: string;
-          name: string;
-          quantity: number;
-          unit_price_cents: number;
-          subtotal_cents: number;
-          note?: string;
-        } = {
-          item_id: item.item_id,
-          name: item.name,
-          quantity: item.quantity,
-          unit_price_cents: item.unit_price_cents,
-          subtotal_cents: item.subtotal_cents,
-        };
+            if (item.note !== undefined) {
+              entry.note = item.note;
+            }
 
-        if (item.note !== undefined) {
-          entry.note = item.note;
-        }
+            return entry;
+          }),
+          total_cents: view.total_cents,
+          status: "confirmed" as const,
+          confirmed_at: confirmed.confirmedAt.toISOString(),
+          remaining_seconds: remainingEditSeconds(confirmed.confirmedAt, now),
+          editable: true,
+        },
+      };
+    }
 
-        return entry;
-      }),
-      total_cents: view.total_cents,
-      status: "confirmed" as const,
-      confirmed_at: confirmed.confirmedAt.toISOString(),
-      remaining_seconds: remainingEditSeconds(confirmed.confirmedAt, now),
-      editable: true,
-    },
-  };
+    const [submitted] = await tx
+      .select({ id: orders.id })
+      .from(orders)
+      .where(and(eq(orders.sessionId, context.sessionId), eq(orders.status, "submitted")))
+      .limit(1);
+
+    if (submitted) {
+      return {
+        kind: "rejected_rule" as const,
+        errorCode: "order_locked",
+        details: { order_id_tail: submitted.id.slice(-6) },
+      };
+    }
+
+    return { kind: "not_found" as const, errorCode: "no_draft" };
+  });
 }
 
 /**
- * 整张替换本会话草稿；无草稿时，窗内正式单也可整单替换（status 仍为 confirmed）。
+ * 整张替换本会话草稿；无草稿时，窗内已确认单也可整单替换（status 仍为 confirmed）。
  * 订单 id / party_size / confirmed_at 不变；价格按当前菜单重算。
  */
 export async function updateDraftOrder(
@@ -643,6 +802,8 @@ export async function updateDraftOrder(
       .from(sessions)
       .where(eq(sessions.id, context.sessionId))
       .for("no key update");
+
+    await promoteExpiredConfirmed(tx as unknown as Db, { sessionId: context.sessionId }, now);
 
     const [draft] = await tx
       .select({
@@ -674,6 +835,16 @@ export async function updateDraftOrder(
     }
 
     if (!draft && !confirmed) {
+      const [submitted] = await tx
+        .select({ id: orders.id })
+        .from(orders)
+        .where(and(eq(orders.sessionId, context.sessionId), eq(orders.status, "submitted")))
+        .limit(1);
+
+      if (submitted) {
+        return { kind: "rejected_rule" as const, errorCode: "order_locked" };
+      }
+
       return { kind: "rejected_rule" as const, errorCode: "no_draft" };
     }
 
@@ -730,7 +901,7 @@ export async function updateDraftOrder(
   });
 }
 
-/** 取消本会话草稿；无草稿时，窗内正式单也可取消。明细不删 */
+/** 取消本会话草稿；无草稿时，窗内已确认单也可取消。明细不删 */
 export async function cancelDraftOrder(
   db: Db,
   context: ToolContext,
@@ -742,6 +913,8 @@ export async function cancelDraftOrder(
       .from(sessions)
       .where(eq(sessions.id, context.sessionId))
       .for("no key update");
+
+    await promoteExpiredConfirmed(tx as unknown as Db, { sessionId: context.sessionId }, now);
 
     const [draft] = await tx
       .select({
@@ -775,6 +948,16 @@ export async function cancelDraftOrder(
     }
 
     if (!draft && !confirmed) {
+      const [submitted] = await tx
+        .select({ id: orders.id })
+        .from(orders)
+        .where(and(eq(orders.sessionId, context.sessionId), eq(orders.status, "submitted")))
+        .limit(1);
+
+      if (submitted) {
+        return { kind: "rejected_rule" as const, errorCode: "order_locked" };
+      }
+
       return { kind: "rejected_rule" as const, errorCode: "no_draft" };
     }
 
@@ -867,24 +1050,28 @@ export async function confirmDraftOrder(
       return { status: "already_confirmed" };
     }
 
+    if (row.status === "submitted") {
+      return { status: "already_confirmed" };
+    }
+
     if (row.status === "cancelled") {
       return { status: "order_cancelled" };
     }
 
-    // C11 时期老数据：同一会话可能已有别的正式单
-    const [otherConfirmed] = await tx
+    // C11 时期老数据：同一会话可能已有别的正式单（confirmed 或 submitted）
+    const [otherFormal] = await tx
       .select({ id: orders.id })
       .from(orders)
       .where(
         and(
           eq(orders.sessionId, sessionId),
-          eq(orders.status, "confirmed"),
+          inArray(orders.status, ["confirmed", "submitted"]),
           ne(orders.id, orderId),
         ),
       )
       .limit(1);
 
-    if (otherConfirmed) {
+    if (otherFormal) {
       return { status: "order_already_confirmed" };
     }
 
@@ -946,4 +1133,157 @@ export async function confirmDraftOrder(
       ),
     };
   });
+}
+
+export type SubmitOrderResult =
+  | { status: "ok"; order: OrderView }
+  | { status: "order_not_found" }
+  | { status: "already_submitted" }
+  | { status: "order_cancelled" }
+  | { status: "order_draft" };
+
+/**
+ * 顾客点「提交给厨房」：confirmed → submitted。
+ * 手动提交时 submitted_at = now；窗外 confirmed 先懒提升再返回已 submitted（200）。
+ * 本来就是 submitted → 409 already_submitted。
+ */
+export async function submitOrder(
+  db: Db,
+  sessionId: string,
+  orderId: string,
+  now: Date = new Date(),
+): Promise<SubmitOrderResult> {
+  if (!UUID_PATTERN.test(orderId)) {
+    return { status: "order_not_found" };
+  }
+
+  return db.transaction(async (tx) => {
+    await tx
+      .select({ id: sessions.id })
+      .from(sessions)
+      .where(eq(sessions.id, sessionId))
+      .for("no key update");
+
+    const promoted = await promoteExpiredConfirmed(
+      tx as unknown as Db,
+      { sessionId, orderId },
+      now,
+    );
+
+    const [row] = await tx
+      .select({
+        id: orders.id,
+        sessionId: orders.sessionId,
+        status: orders.status,
+        partySize: orders.partySize,
+        totalCents: orders.totalCents,
+        confirmedAt: orders.confirmedAt,
+        submittedAt: orders.submittedAt,
+      })
+      .from(orders)
+      .where(eq(orders.id, orderId))
+      .for("update")
+      .limit(1);
+
+    if (!row || row.sessionId !== sessionId) {
+      return { status: "order_not_found" };
+    }
+
+    if (row.status === "draft") {
+      return { status: "order_draft" };
+    }
+
+    if (row.status === "cancelled") {
+      return { status: "order_cancelled" };
+    }
+
+    if (row.status === "submitted") {
+      if (promoted.includes(row.id)) {
+        const lines = await loadOrderLines(tx as unknown as Db, row.id);
+        return { status: "ok", order: toOrderView(row, lines, now) };
+      }
+
+      return { status: "already_submitted" };
+    }
+
+    if (row.status !== "confirmed") {
+      return { status: "order_not_found" };
+    }
+
+    const submittedAt = now;
+    const [updated] = await tx
+      .update(orders)
+      .set({ status: "submitted", submittedAt })
+      .where(and(eq(orders.id, row.id), eq(orders.status, "confirmed")))
+      .returning({
+        id: orders.id,
+        status: orders.status,
+        partySize: orders.partySize,
+        totalCents: orders.totalCents,
+        confirmedAt: orders.confirmedAt,
+        submittedAt: orders.submittedAt,
+      });
+
+    if (!updated) {
+      return { status: "already_submitted" };
+    }
+
+    const lines = await loadOrderLines(tx as unknown as Db, updated.id);
+    return { status: "ok", order: toOrderView(updated, lines, now) };
+  });
+}
+
+export type KitchenOrderRow = {
+  id: string;
+  status: "submitted";
+  submitted_at: string | null;
+  total_cents: number;
+  party_size: number;
+  session_id: string;
+  restaurant_id: string;
+  order_id_tail: string;
+};
+
+/** 厨房列表：先懒提升再只返回 submitted */
+export async function listKitchenOrders(
+  db: Db,
+  options: { restaurantId?: string } = {},
+  now: Date = new Date(),
+): Promise<KitchenOrderRow[]> {
+  await promoteExpiredConfirmed(
+    db,
+    options.restaurantId ? { restaurantId: options.restaurantId } : {},
+    now,
+  );
+
+  const filters = [eq(orders.status, "submitted")];
+
+  if (options.restaurantId) {
+    filters.push(eq(orders.restaurantId, options.restaurantId));
+  }
+
+  const rows = await db
+    .select({
+      id: orders.id,
+      status: orders.status,
+      submittedAt: orders.submittedAt,
+      totalCents: orders.totalCents,
+      partySize: orders.partySize,
+      sessionId: orders.sessionId,
+      restaurantId: orders.restaurantId,
+    })
+    .from(orders)
+    .where(and(...filters))
+    .orderBy(desc(orders.submittedAt), desc(orders.createdAt));
+
+  return rows.map((row) => ({
+    id: row.id,
+    status: "submitted" as const,
+    submitted_at: row.submittedAt ? row.submittedAt.toISOString() : null,
+    total_cents: row.totalCents,
+    party_size: row.partySize,
+    session_id: row.sessionId,
+    restaurant_id: row.restaurantId,
+    order_id_tail: row.id.slice(-6),
+  }));
 }
