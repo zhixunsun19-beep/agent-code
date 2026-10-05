@@ -31,6 +31,7 @@ import {
   ORDER_CLAIM_FALLBACK_NO_DRAFT,
   ORDER_CLAIM_FALLBACK_WITH_DRAFT,
   SERVER_FALLBACK_REPLIES,
+  UNGROUNDED_FALLBACK_CANCEL,
   UNGROUNDED_FALLBACK_CONFIRMED,
   UNGROUNDED_FALLBACK_DRAFT,
   UNGROUNDED_FALLBACK_NO_DRAFT,
@@ -61,6 +62,7 @@ const fake = createFakeChatModel();
 const app = buildApp({ logger: false, db, chatModel: fake });
 
 const SEED = {
+  kouShuiJi: "f0000000-0000-4000-8000-000000000001", // 口水鸡 3800 辣
   paiHuangGua: "f0000000-0000-4000-8000-000000000003", // 拍黄瓜 1600
   tangCuPaiGu: "f0000000-0000-4000-8000-000000000011", // 糖醋排骨 4800
   fanQieChaoDan: "f0000000-0000-4000-8000-000000000012", // 番茄炒蛋 2200
@@ -2787,6 +2789,537 @@ describe("C12b：没调工具的补救", () => {
     fake.script([{ content: "您好" }]);
     const afterCancel = await sendMessage(sessionId, "你好呀");
     expect(afterCancel.json().draft_order).toBeUndefined();
+    expect(fake.pendingSteps).toBe(0);
+  });
+});
+
+describe("C12d：已知信息喂回", () => {
+  async function assistantMessages(sessionId: string): Promise<string[]> {
+    const rows = await db
+      .select({ role: messages.role, content: messages.content })
+      .from(messages)
+      .where(eq(messages.sessionId, sessionId))
+      .orderBy(asc(messages.createdAt), asc(messages.id));
+
+    return rows.filter((row) => row.role === "assistant").map((row) => row.content);
+  }
+
+  it("人数进提示", async () => {
+    const sessionId = await createSession();
+
+    fake.script([{ toolCalls: [{ name: "get_menu" }] }, { content: "为您推荐" }]);
+    await sendMessage(sessionId, "帮我推荐两三道菜，2位");
+
+    const beforeCalls = fake.calls.length;
+    fake.script([{ content: "好的" }]);
+    await sendMessage(sessionId, "就这些，下单");
+
+    const system = fake.calls[beforeCalls]?.system ?? "";
+    expect(system).toContain("人数：2 位");
+    expect(system).toContain("party_size=2");
+    expect(fake.pendingSteps).toBe(0);
+  });
+
+  it("反问一次，重说后建成", async () => {
+    const sessionId = await createSession();
+
+    fake.script([{ toolCalls: [{ name: "get_menu" }] }, { content: "为您推荐" }]);
+    await sendMessage(sessionId, "帮我推荐两三道菜，2位");
+
+    const beforeCalls = fake.calls.length;
+    fake.script([
+      { content: "请问您这次是几位用餐？确认后我马上给您生成订单。" },
+      { toolCalls: [{ name: "get_menu" }] },
+      {
+        toolCalls: [
+          {
+            name: "create_draft_order",
+            arguments: {
+              party_size: 2,
+              items: [pick(SEED.paiHuangGua, 1), pick(SEED.miFan, 2)],
+            },
+          },
+        ],
+      },
+      { content: "已生成草稿，请核对后点确认下单" },
+    ]);
+
+    const response = await sendMessage(sessionId, "就这些，下单");
+    expect(response.statusCode).toBe(200);
+
+    const secondSystem = fake.calls[beforeCalls + 1]?.system ?? "";
+    expect(secondSystem).toContain("顾客已经说过人数：2 位");
+    expect(secondSystem).toContain("create_draft_order");
+
+    const draft = response.json().draft_order;
+    expect(draft.party_size).toBe(2);
+    expect(draft.total_cents).toBe(
+      await dbTotal([
+        { itemId: SEED.paiHuangGua, quantity: 1 },
+        { itemId: SEED.miFan, quantity: 2 },
+      ]),
+    );
+
+    const stored = await assistantMessages(sessionId);
+    expect(stored.at(-1)).toBe("已生成草稿，请核对后点确认下单");
+    expect(stored.some((text) => text.includes("几位"))).toBe(false);
+    expect(fake.calls.length - beforeCalls).toBe(4);
+    expect(fake.pendingSteps).toBe(0);
+  });
+
+  it("两次都反问 → 放行", async () => {
+    const sessionId = await createSession();
+
+    fake.script([{ toolCalls: [{ name: "get_menu" }] }, { content: "为您推荐" }]);
+    await sendMessage(sessionId, "帮我推荐两三道菜，2位");
+
+    const toolCountBefore = (await toolLog(sessionId)).length;
+    const beforeCalls = fake.calls.length;
+    fake.script([{ content: "请问几位用餐？" }, { content: "请问几位用餐？" }]);
+
+    const response = await sendMessage(sessionId, "就这些，下单");
+    expect(response.json()).toEqual({ reply: "请问几位用餐？" });
+    expect(response.json().draft_order).toBeUndefined();
+    expect(await toolLog(sessionId)).toHaveLength(toolCountBefore);
+    expect(fake.calls.length - beforeCalls).toBe(2);
+    expect(fake.pendingSteps).toBe(0);
+  });
+
+  it("人数没说过时问人数 → 不重说", async () => {
+    const sessionId = await createSession();
+    const beforeCalls = fake.calls.length;
+
+    fake.script([
+      { content: "请问您这次是几位用餐？确认后我马上给您生成订单。" },
+    ]);
+
+    const response = await sendMessage(sessionId, "就这些，下单");
+    expect(response.json()).toEqual({
+      reply: "请问您这次是几位用餐？确认后我马上给您生成订单。",
+    });
+    expect(fake.calls.length - beforeCalls).toBe(1);
+    expect(fake.pendingSteps).toBe(0);
+  });
+
+  it("「马上给您」不调工具 → 重说", async () => {
+    const sessionId = await createSession();
+    const beforeCalls = fake.calls.length;
+
+    fake.script([
+      { content: "好的，马上给您安排" },
+      { toolCalls: [{ name: "get_menu" }] },
+      { content: "为您推荐" },
+    ]);
+
+    const response = await sendMessage(sessionId, "推荐一下");
+    expect(response.json()).toEqual({ reply: "为您推荐" });
+    expect(fake.calls[beforeCalls + 1]?.system).toContain("没有调用任何工具");
+    expect(fake.pendingSteps).toBe(0);
+  });
+
+  it("改口以最新为准", async () => {
+    const sessionId = await createSession();
+
+    fake.script([{ toolCalls: [{ name: "get_menu" }] }, { content: "为您推荐" }]);
+    await sendMessage(sessionId, "帮我推荐两三道菜，2位");
+
+    fake.script([{ content: "好的，已记下 3 位" }]);
+    // 「好的，已记下 3 位」不含菜名/金额，不触发 ungrounded；人数从本句认到 3
+    await sendMessage(sessionId, "改成3位");
+
+    const beforeCalls = fake.calls.length;
+    fake.script([{ content: "好的" }]);
+    await sendMessage(sessionId, "就这些，下单");
+
+    const system = fake.calls[beforeCalls]?.system ?? "";
+    expect(system).toContain("人数：3 位");
+    expect(system).not.toContain("人数：2 位");
+    expect(fake.pendingSteps).toBe(0);
+  });
+
+  it("喂回只来自本会话", async () => {
+    const sessionA = await createSession();
+    const sessionB = await createSession();
+
+    fake.script([
+      {
+        toolCalls: [
+          {
+            name: "recommend_items",
+            arguments: { party_size: 2, items: [pick(SEED.paiHuangGua, 1)] },
+          },
+        ],
+      },
+      { content: "推荐拍黄瓜" },
+    ]);
+    await sendMessage(sessionA, "推荐");
+
+    fake.script([
+      {
+        toolCalls: [
+          {
+            name: "get_menu_item",
+            arguments: { item_id: SEED.miFan },
+          },
+        ],
+      },
+      { content: "米饭详情" },
+    ]);
+    await sendMessage(sessionB, "查米饭");
+
+    const beforeB = fake.calls.length;
+    fake.script([{ content: "好的" }]);
+    await sendMessage(sessionB, "继续");
+    const systemB = fake.calls[beforeB]?.system ?? "";
+    expect(systemB).toContain(SEED.miFan);
+    expect(systemB).not.toContain(SEED.paiHuangGua);
+
+    const beforeA = fake.calls.length;
+    fake.script([{ content: "好的" }]);
+    await sendMessage(sessionA, "继续");
+    const systemA = fake.calls[beforeA]?.system ?? "";
+    expect(systemA).toContain(SEED.paiHuangGua);
+    expect(systemA).not.toContain(SEED.miFan);
+    expect(fake.pendingSteps).toBe(0);
+  });
+
+  it("被拒的调用不进", async () => {
+    const sessionId = await createSession();
+    const fakeId = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+
+    fake.script([
+      { toolCalls: [{ name: "get_menu_item", arguments: { item_id: fakeId } }] },
+      {
+        toolCalls: [
+          {
+            name: "recommend_items",
+            arguments: {
+              party_size: 2,
+              constraints: { no_spicy: true },
+              items: [pick(SEED.kouShuiJi, 1)],
+            },
+          },
+        ],
+      },
+      { content: "没有合适的" },
+    ]);
+    await sendMessage(sessionId, "查一下");
+
+    await db.insert(toolCalls).values({
+      sessionId,
+      toolName: "get_menu_item",
+      arguments: { item_id: SEED.paiHuangGua },
+      status: "error",
+      errorCode: "internal_error",
+      output: {
+        id: SEED.paiHuangGua,
+        name: "拍黄瓜",
+        priceCents: 1600,
+      },
+    });
+
+    const beforeCalls = fake.calls.length;
+    fake.script([{ content: "好的" }]);
+    await sendMessage(sessionId, "继续");
+
+    const system = fake.calls[beforeCalls]?.system ?? "";
+    expect(system).not.toContain("【本会话已核实的菜】");
+    expect(system).not.toContain(SEED.kouShuiJi);
+    expect(system).not.toContain(SEED.paiHuangGua);
+    expect(fake.pendingSteps).toBe(0);
+  });
+
+  it("下架的不进", async () => {
+    const sessionId = await createSession();
+
+    try {
+      fake.script([
+        {
+          toolCalls: [
+            { name: "get_menu_item", arguments: { item_id: SEED.qingChaoShiShu } },
+          ],
+        },
+        { content: "清炒时蔬" },
+      ]);
+      await sendMessage(sessionId, "查清炒时蔬");
+
+      await db
+        .update(menuItems)
+        .set({ isAvailable: false })
+        .where(eq(menuItems.id, SEED.qingChaoShiShu));
+
+      const beforeCalls = fake.calls.length;
+      fake.script([{ content: "好的" }]);
+      await sendMessage(sessionId, "继续");
+
+      const system = fake.calls[beforeCalls]?.system ?? "";
+      expect(system).not.toContain(SEED.qingChaoShiShu);
+      expect(fake.pendingSteps).toBe(0);
+    } finally {
+      await restoreSeedMenuAndRestaurant();
+      await db
+        .update(menuItems)
+        .set({ isAvailable: true })
+        .where(eq(menuItems.id, SEED.qingChaoShiShu));
+    }
+  });
+
+  it("快照价 vs 现价", async () => {
+    const sessionId = await createSession();
+
+    try {
+      fake.script([
+        {
+          toolCalls: [
+            { name: "get_menu_item", arguments: { item_id: SEED.paiHuangGua } },
+          ],
+        },
+        { content: "拍黄瓜" },
+      ]);
+      await sendMessage(sessionId, "查拍黄瓜");
+
+      await db
+        .update(menuItems)
+        .set({ priceCents: 2000 })
+        .where(eq(menuItems.id, SEED.paiHuangGua));
+
+      const beforeCalls = fake.calls.length;
+      fake.script([
+        {
+          toolCalls: [
+            {
+              name: "create_draft_order",
+              arguments: { party_size: 1, items: [pick(SEED.paiHuangGua, 1)] },
+            },
+          ],
+        },
+        { content: "请确认" },
+      ]);
+      const drafted = await sendMessage(sessionId, "就这些，下单");
+
+      const system = fake.calls[beforeCalls]?.system ?? "";
+      expect(system).toContain("查询时单价 1600 分");
+
+      const draft = drafted.json().draft_order;
+      expect(draft.items[0].unit_price_cents).toBe(2000);
+      expect(draft.total_cents).toBe(
+        await dbTotal([{ itemId: SEED.paiHuangGua, quantity: 1 }]),
+      );
+      expect(draft.total_cents).toBe(2000);
+
+      await db
+        .update(menuItems)
+        .set({ priceCents: 2400 })
+        .where(eq(menuItems.id, SEED.paiHuangGua));
+
+      const confirmed = await confirmOrder(sessionId, draft.id);
+      expect(confirmed.statusCode).toBe(409);
+      expect(confirmed.json().error).toBe("price_changed");
+      expect(await countByStatus(sessionId, "draft")).toBe(1);
+      expect(fake.pendingSteps).toBe(0);
+    } finally {
+      await restoreSeedMenuAndRestaurant();
+    }
+  });
+
+  it("最多 20 行", async () => {
+    const sessionId = await createSession();
+    const base = new Date("2024-01-01T00:00:00.000Z");
+
+    await db.insert(toolCalls).values(
+      Array.from({ length: 21 }, (_, index) => {
+        const itemId = index === 0 ? SEED.paiHuangGua : SEED.miFan;
+        const name = index === 0 ? "拍黄瓜" : "米饭";
+        const price = index === 0 ? 1600 : 300;
+
+        return {
+          sessionId,
+          toolName: "get_menu_item",
+          arguments: { item_id: itemId },
+          status: "ok" as const,
+          output: { id: itemId, name, priceCents: price },
+          createdAt: new Date(base.getTime() + index * 1000),
+        };
+      }),
+    );
+
+    const beforeCalls = fake.calls.length;
+    fake.script([{ content: "好的" }]);
+    await sendMessage(sessionId, "继续");
+
+    const system = fake.calls[beforeCalls]?.system ?? "";
+    expect(system).toContain(SEED.miFan);
+    expect(system).not.toContain(SEED.paiHuangGua);
+    expect(fake.pendingSteps).toBe(0);
+  });
+
+  it("只用以前几轮的结果", async () => {
+    const sessionId = await createSession();
+    const beforeCalls = fake.calls.length;
+
+    fake.script([{ toolCalls: [{ name: "get_menu" }] }, { content: "为您推荐" }]);
+    await sendMessage(sessionId, "推荐");
+
+    expect(fake.calls[beforeCalls]?.system).not.toContain("【本会话已核实的菜】");
+    expect(fake.calls[beforeCalls + 1]?.system).not.toContain("【本会话已核实的菜】");
+
+    const beforeNext = fake.calls.length;
+    fake.script([{ content: "好的" }]);
+    await sendMessage(sessionId, "继续");
+    expect(fake.calls[beforeNext]?.system).toContain("【本会话已核实的菜】");
+    expect(fake.pendingSteps).toBe(0);
+  });
+
+  it("取消：重说后成功", async () => {
+    const { sessionId, orderId } = await draftCucumberAndRice();
+    const beforeCalls = fake.calls.length;
+
+    fake.script([
+      { content: "好的，已为您取消" },
+      { toolCalls: [{ name: "cancel_draft_order", arguments: {} }] },
+      { content: "已为您取消，需要再点菜随时告诉我" },
+    ]);
+
+    const response = await sendMessage(sessionId, "不要了，取消");
+    expect(response.statusCode).toBe(200);
+
+    const secondSystem = fake.calls[beforeCalls + 1]?.system ?? "";
+    expect(secondSystem).toContain("顾客要取消整张草稿");
+    expect(secondSystem).toContain("cancel_draft_order");
+
+    expect(response.json().draft_order.status).toBe("cancelled");
+    expect(response.json().draft_order.id).toBe(orderId);
+
+    const snap = await snapshot(orderId);
+    expect(snap.order?.status).toBe("cancelled");
+    expect(snap.order?.cancelledAt).toBeTruthy();
+
+    const rows = await toolLog(sessionId);
+    expect(rows.some((row) => row.toolName === "cancel_draft_order" && row.status === "ok")).toBe(
+      true,
+    );
+    expect(fake.pendingSteps).toBe(0);
+  });
+
+  it("取消：先调了别的工具但没取消", async () => {
+    const { sessionId } = await draftCucumberAndRice();
+    const beforeCalls = fake.calls.length;
+
+    fake.script([
+      { toolCalls: [{ name: "get_draft_order" }] },
+      { content: "好的" },
+      { toolCalls: [{ name: "cancel_draft_order", arguments: {} }] },
+      { content: "已取消" },
+    ]);
+
+    const response = await sendMessage(sessionId, "不点了");
+    expect(response.json().draft_order.status).toBe("cancelled");
+
+    const thirdSystem = fake.calls[beforeCalls + 2]?.system ?? "";
+    expect(thirdSystem).toContain("顾客要取消整张草稿");
+    expect(thirdSystem).not.toContain("没有调用任何工具");
+    expect(fake.pendingSteps).toBe(0);
+  });
+
+  it("取消：两次都不调 → 取消兜底，服务端不自己取消", async () => {
+    const { sessionId, orderId } = await draftCucumberAndRice();
+    const before = await snapshot(orderId);
+    const toolCountBefore = (await toolLog(sessionId)).length;
+
+    fake.script([{ content: "好的，已为您取消" }, { content: "好的，已为您取消" }]);
+    const response = await sendMessage(sessionId, "算了不点了");
+
+    expect(response.json()).toEqual({ reply: UNGROUNDED_FALLBACK_CANCEL });
+    expect(response.json().draft_order).toBeUndefined();
+    expect(await snapshot(orderId)).toEqual(before);
+    expect(await toolLog(sessionId)).toHaveLength(toolCountBefore);
+
+    const beforeNext = fake.calls.length;
+    fake.script([{ content: "好的" }]);
+    await sendMessage(sessionId, "你好");
+    const history = fake.calls[beforeNext]?.history ?? [];
+    expect(history.some((row) => row.content === UNGROUNDED_FALLBACK_CANCEL)).toBe(false);
+    expect(fake.pendingSteps).toBe(0);
+  });
+
+  it("「不要香菜」「口水鸡不要了」不当取消", async () => {
+    const { sessionId, orderId } = await draftCucumberAndRice();
+
+    const beforeNote = fake.calls.length;
+    fake.script([{ content: "好的" }]);
+    const noteReply = await sendMessage(sessionId, "拍黄瓜不要香菜");
+    expect(noteReply.json()).toEqual({ reply: "好的" });
+    expect(fake.calls.length - beforeNote).toBe(1);
+    expect(fake.calls[beforeNote]?.system).not.toContain("顾客要取消整张草稿");
+
+    const beforeRemove = fake.calls.length;
+    fake.script([
+      { content: "好的，拍黄瓜不要了" },
+      { toolCalls: [{ name: "get_draft_order" }] },
+      {
+        toolCalls: [
+          {
+            name: "update_draft_order",
+            arguments: { items: [pick(SEED.miFan, 2)] },
+          },
+        ],
+      },
+      { content: "已更新" },
+    ]);
+    const removed = await sendMessage(sessionId, "拍黄瓜不要了");
+    const secondSystem = fake.calls[beforeRemove + 1]?.system ?? "";
+    expect(secondSystem).toContain("update_draft_order");
+    expect(secondSystem).toContain("顾客要去掉某道菜");
+    expect(secondSystem).not.toContain("顾客要取消整张草稿");
+
+    expect(removed.json().draft_order.id).toBe(orderId);
+    expect(removed.json().draft_order.items).toHaveLength(1);
+    expect(removed.json().draft_order.items[0].name).toBe("米饭");
+    expect(await countByStatus(sessionId, "draft")).toBe(1);
+    expect(fake.pendingSteps).toBe(0);
+  });
+
+  it("没有草稿时说「取消」→ 不进取消闸门", async () => {
+    const sessionId = await createSession();
+    const beforeCalls = fake.calls.length;
+
+    fake.script([{ content: "现在没有待确认的订单" }]);
+    const response = await sendMessage(sessionId, "取消");
+    expect(response.json()).toEqual({ reply: "现在没有待确认的订单" });
+    expect(fake.calls.length - beforeCalls).toBe(1);
+    expect(fake.pendingSteps).toBe(0);
+  });
+
+  it("模型调了 cancel_draft_order 就听工具的", async () => {
+    const { sessionId } = await draftCucumberAndRice();
+    const beforeCalls = fake.calls.length;
+
+    fake.script([
+      { toolCalls: [{ name: "cancel_draft_order", arguments: {} }] },
+      { content: "已取消" },
+    ]);
+    const response = await sendMessage(sessionId, "取消");
+    expect(fake.calls.length - beforeCalls).toBe(2);
+    expect(response.json().draft_order.status).toBe("cancelled");
+    expect(fake.pendingSteps).toBe(0);
+  });
+
+  it("底线：没调工具报菜名价格仍拦", async () => {
+    const sessionId = await createSession();
+
+    fake.script([
+      {
+        toolCalls: [
+          { name: "get_menu_item", arguments: { item_id: SEED.paiHuangGua } },
+        ],
+      },
+      { content: "拍黄瓜" },
+    ]);
+    await sendMessage(sessionId, "查拍黄瓜");
+
+    fake.script([{ content: "拍黄瓜 16 元" }, { content: "拍黄瓜 16 元" }]);
+    const response = await sendMessage(sessionId, "推荐一下");
+    expect(response.json()).toEqual({ reply: UNGROUNDED_FALLBACK_NO_DRAFT });
     expect(fake.pendingSteps).toBe(0);
   });
 });
