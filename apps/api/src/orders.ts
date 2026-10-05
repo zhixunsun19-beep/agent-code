@@ -2,7 +2,7 @@ import type { Db } from "@agent-code/db";
 import type { FastifyInstance } from "fastify";
 
 import { loadSessionContext } from "./conversation";
-import { confirmDraftOrder, loadDraftOrder } from "./order";
+import { confirmDraftOrder, loadConfirmedOrder, loadDraftOrder } from "./order";
 
 /** 确认请求体只能是「没带内容」或正好是 {}；带任何字段都不行（价格、菜品、状态一律不由客户端说了算） */
 function isEmptyConfirmBody(body: unknown): boolean {
@@ -37,7 +37,14 @@ export function registerOrderRoutes(app: FastifyInstance, options: { db: Db }): 
       }
 
       const draft = await loadDraftOrder(db, result.context.sessionId);
-      reply.send({ draft_order: draft });
+
+      if (draft) {
+        reply.send({ draft_order: draft });
+        return;
+      }
+
+      const confirmed = await loadConfirmedOrder(db, result.context.sessionId);
+      reply.send({ draft_order: confirmed });
     },
   );
 

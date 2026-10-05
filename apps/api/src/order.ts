@@ -14,6 +14,19 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 
 const NOTE_CONTROL_CHARS = /[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u2028\u2029\u202A-\u202E\u2060-\u206F\uFEFF]/g;
 
+/** 确认后可对话改/取消的时间窗（毫秒）。刚好满 180000ms 起算窗外。 */
+export const EDIT_WINDOW_MS = 180_000;
+
+/** `confirmedAt + EDIT_WINDOW_MS > now` 为窗内（开区间右端）。 */
+export function isWithinEditWindow(confirmedAt: Date, now: Date): boolean {
+  return confirmedAt.getTime() + EDIT_WINDOW_MS > now.getTime();
+}
+
+/** 窗内剩余秒数（向上取整）；窗外为 0。 */
+export function remainingEditSeconds(confirmedAt: Date, now: Date): number {
+  return Math.max(0, Math.ceil((confirmedAt.getTime() + EDIT_WINDOW_MS - now.getTime()) / 1000));
+}
+
 /**
  * `create_draft_order` 的参数规则。
  *
@@ -60,7 +73,7 @@ export const GET_DRAFT_ORDER_SCHEMA: Record<string, unknown> = {
 };
 
 export const GET_DRAFT_ORDER_DESCRIPTION =
-  "读取本会话当前待确认的草稿：每道菜的 item_id、name、quantity、unit_price_cents、subtotal_cents、note（有备注才有），以及 total_cents。顾客要改单前先调用它拿到当前完整菜单。价格是草稿当时的快照，改单时服务端按最新价格重算。没有待确认的草稿返回 no_draft。不需要任何参数。";
+  "读取本会话当前可操作的订单：优先返回待确认草稿；没有草稿时，若正式单仍在确认后 3 分钟可修改窗内，则返回正式单（status=confirmed，含 confirmed_at、remaining_seconds、editable）。通过时返回 items（item_id、name、quantity、unit_price_cents、subtotal_cents、note）、total_cents、status、editable。顾客要改单前先调用它拿到当前完整菜单。价格是当时快照，改单时服务端按最新价格重算。窗外正式单返回 order_locked；都没有返回 no_draft。不需要任何参数。";
 
 export const UPDATE_DRAFT_ORDER_SCHEMA: Record<string, unknown> = {
   type: "object",
@@ -96,7 +109,7 @@ export const UPDATE_DRAFT_ORDER_SCHEMA: Record<string, unknown> = {
 };
 
 export const UPDATE_DRAFT_ORDER_DESCRIPTION =
-  "修改本会话待确认的草稿：items 交**改完之后的完整菜单**（没改的菜也要带上，原有备注也要带上），整张替换。每项只传 item_id、quantity（1–10）和可选的 note（这道菜的备注，最多 50 字，比如不要香菜、少辣）。不要传 order_id、价格、总价、人数或 status。服务端按当前菜单价格重新计算，返回新的草稿和 bill_text——回给顾客时账目必须逐字照抄 bill_text，并请顾客重新核对后点「确认下单」按钮。备注只是转给后厨的文字，不影响价格和任何规则。不通过时返回 error：invalid_arguments、item_not_found（整单不改）、no_draft（现在没有草稿）、order_already_confirmed（已经下过单，不能再改）。不要声称已经下单成功。";
+  "修改本会话当前可改的订单：优先改待确认草稿；没有草稿时，若正式单仍在确认后 3 分钟可修改窗内，也可整单替换（status 仍为 confirmed）。items 交**改完之后的完整菜单**（没改的菜也要带上，原有备注也要带上）。每项只传 item_id、quantity（1–10）和可选的 note（最多 50 字）。不要传 order_id、价格、总价、人数或 status。服务端按当前菜单价格重新计算，返回新的订单和 bill_text——回给顾客时账目必须逐字照抄 bill_text。改草稿时请顾客重新核对后点「确认下单」；改窗内正式单后无需再确认。备注只是转给后厨的文字，不影响价格和任何规则。不通过时返回 error：invalid_arguments、item_not_found（整单不改）、no_draft、order_locked（正式单已超过 3 分钟可修改时间，请顾客找服务员）。不要声称已经下单成功。";
 
 export const CANCEL_DRAFT_ORDER_SCHEMA: Record<string, unknown> = {
   type: "object",
@@ -105,7 +118,7 @@ export const CANCEL_DRAFT_ORDER_SCHEMA: Record<string, unknown> = {
 };
 
 export const CANCEL_DRAFT_ORDER_DESCRIPTION =
-  "取消本会话待确认的草稿（顾客明确说不要了、取消时才调用）。取消后可以再用 create_draft_order 建新草稿。不需要任何参数。不通过时返回 error：no_draft、order_already_confirmed（已经下过单，不能取消）。";
+  "取消本会话当前可取消的订单（顾客明确说不要了、取消时才调用）：优先取消待确认草稿；没有草稿时，若正式单仍在确认后 3 分钟可修改窗内，也可取消（status→cancelled）。取消后可以再用 create_draft_order 建新草稿。不需要任何参数。不通过时返回 error：no_draft、order_locked（正式单已超过 3 分钟可修改时间，请顾客找服务员）。";
 
 export type DraftOrderArgs = {
   party_size: number;
@@ -325,6 +338,39 @@ export async function loadDraftOrder(db: Db, sessionId: string): Promise<OrderVi
   return toOrderView(row, lines);
 }
 
+/** 本会话当前正式单（不论是否在 3 分钟窗内） */
+export async function loadConfirmedOrder(db: Db, sessionId: string): Promise<OrderView | null> {
+  const [row] = await db
+    .select({
+      id: orders.id,
+      status: orders.status,
+      partySize: orders.partySize,
+      totalCents: orders.totalCents,
+      confirmedAt: orders.confirmedAt,
+    })
+    .from(orders)
+    .where(and(eq(orders.sessionId, sessionId), eq(orders.status, "confirmed")))
+    .limit(1);
+
+  if (!row) {
+    return null;
+  }
+
+  const lines = await loadOrderLines(db, row.id);
+  return toOrderView(row, lines);
+}
+
+/** 本会话正式单的 confirmed_at（没有正式单 → null） */
+export async function loadConfirmedAt(db: Db, sessionId: string): Promise<Date | null> {
+  const [row] = await db
+    .select({ confirmedAt: orders.confirmedAt })
+    .from(orders)
+    .where(and(eq(orders.sessionId, sessionId), eq(orders.status, "confirmed")))
+    .limit(1);
+
+  return row?.confirmedAt ?? null;
+}
+
 /** 本轮取消的草稿：cancelled_at >= since，按取消时间倒序取 1 条 */
 export async function loadCancelledOrderSince(
   db: Db,
@@ -479,18 +525,78 @@ export async function createDraftOrder(
   }
 }
 
-/** 只读：本会话当前草稿快照（不含 order_id / status / party_size / bill_text） */
-export async function getDraftOrderForTool(db: Db, context: ToolContext): Promise<ToolOutcome> {
+/** 只读：本会话可操作单快照（草稿，或窗内正式单） */
+export async function getDraftOrderForTool(
+  db: Db,
+  context: ToolContext,
+  now: Date = new Date(),
+): Promise<ToolOutcome> {
   const draft = await loadDraftOrder(db, context.sessionId);
 
-  if (!draft) {
+  if (draft) {
+    return {
+      kind: "ok",
+      data: {
+        items: draft.items.map((item) => {
+          const entry: {
+            item_id: string;
+            name: string;
+            quantity: number;
+            unit_price_cents: number;
+            subtotal_cents: number;
+            note?: string;
+          } = {
+            item_id: item.item_id,
+            name: item.name,
+            quantity: item.quantity,
+            unit_price_cents: item.unit_price_cents,
+            subtotal_cents: item.subtotal_cents,
+          };
+
+          if (item.note !== undefined) {
+            entry.note = item.note;
+          }
+
+          return entry;
+        }),
+        total_cents: draft.total_cents,
+        status: "draft" as const,
+        editable: true,
+      },
+    };
+  }
+
+  const [confirmed] = await db
+    .select({
+      id: orders.id,
+      status: orders.status,
+      partySize: orders.partySize,
+      totalCents: orders.totalCents,
+      confirmedAt: orders.confirmedAt,
+    })
+    .from(orders)
+    .where(and(eq(orders.sessionId, context.sessionId), eq(orders.status, "confirmed")))
+    .limit(1);
+
+  if (!confirmed || !confirmed.confirmedAt) {
     return { kind: "not_found", errorCode: "no_draft" };
   }
+
+  if (!isWithinEditWindow(confirmed.confirmedAt, now)) {
+    return {
+      kind: "rejected_rule",
+      errorCode: "order_locked",
+      details: { order_id_tail: confirmed.id.slice(-6) },
+    };
+  }
+
+  const lines = await loadOrderLines(db, confirmed.id);
+  const view = toOrderView(confirmed, lines);
 
   return {
     kind: "ok",
     data: {
-      items: draft.items.map((item) => {
+      items: view.items.map((item) => {
         const entry: {
           item_id: string;
           name: string;
@@ -512,18 +618,24 @@ export async function getDraftOrderForTool(db: Db, context: ToolContext): Promis
 
         return entry;
       }),
-      total_cents: draft.total_cents,
+      total_cents: view.total_cents,
+      status: "confirmed" as const,
+      confirmed_at: confirmed.confirmedAt.toISOString(),
+      remaining_seconds: remainingEditSeconds(confirmed.confirmedAt, now),
+      editable: true,
     },
   };
 }
 
 /**
- * 整张替换本会话草稿。订单 id / party_size / status 不变；价格按当前菜单重算。
+ * 整张替换本会话草稿；无草稿时，窗内正式单也可整单替换（status 仍为 confirmed）。
+ * 订单 id / party_size / confirmed_at 不变；价格按当前菜单重算。
  */
 export async function updateDraftOrder(
   db: Db,
   context: ToolContext,
   args: UpdateDraftOrderArgs,
+  now: Date = new Date(),
 ): Promise<ToolOutcome> {
   return db.transaction(async (tx) => {
     await tx
@@ -531,16 +643,6 @@ export async function updateDraftOrder(
       .from(sessions)
       .where(eq(sessions.id, context.sessionId))
       .for("no key update");
-
-    const [confirmed] = await tx
-      .select({ id: orders.id })
-      .from(orders)
-      .where(and(eq(orders.sessionId, context.sessionId), eq(orders.status, "confirmed")))
-      .limit(1);
-
-    if (confirmed) {
-      return { kind: "rejected_rule" as const, errorCode: "order_already_confirmed" };
-    }
 
     const [draft] = await tx
       .select({
@@ -552,7 +654,32 @@ export async function updateDraftOrder(
       .for("update")
       .limit(1);
 
-    if (!draft) {
+    const [confirmed] = !draft
+      ? await tx
+          .select({
+            id: orders.id,
+            partySize: orders.partySize,
+            confirmedAt: orders.confirmedAt,
+          })
+          .from(orders)
+          .where(and(eq(orders.sessionId, context.sessionId), eq(orders.status, "confirmed")))
+          .for("update")
+          .limit(1)
+      : [undefined];
+
+    if (!draft && confirmed) {
+      if (!confirmed.confirmedAt || !isWithinEditWindow(confirmed.confirmedAt, now)) {
+        return { kind: "rejected_rule" as const, errorCode: "order_locked" };
+      }
+    }
+
+    if (!draft && !confirmed) {
+      return { kind: "rejected_rule" as const, errorCode: "no_draft" };
+    }
+
+    const target = draft ?? confirmed;
+
+    if (!target) {
       return { kind: "rejected_rule" as const, errorCode: "no_draft" };
     }
 
@@ -575,17 +702,19 @@ export async function updateDraftOrder(
       note: notesById.get(entry.row.id) ?? null,
     }));
 
-    await tx.delete(orderItems).where(eq(orderItems.orderId, draft.id));
-    await tx.insert(orderItems).values(itemValues(draft.id, withNotes));
-    await tx.update(orders).set({ totalCents: priced.totalCents }).where(eq(orders.id, draft.id));
+    await tx.delete(orderItems).where(eq(orderItems.orderId, target.id));
+    await tx.insert(orderItems).values(itemValues(target.id, withNotes));
+    await tx.update(orders).set({ totalCents: priced.totalCents }).where(eq(orders.id, target.id));
+
+    const status = draft ? ("draft" as const) : ("confirmed" as const);
 
     return {
       kind: "ok" as const,
       data: toOrderView(
         {
-          id: draft.id,
-          status: "draft",
-          partySize: draft.partySize,
+          id: target.id,
+          status,
+          partySize: target.partySize,
           totalCents: priced.totalCents,
         },
         withNotes.map((entry) => ({
@@ -601,24 +730,18 @@ export async function updateDraftOrder(
   });
 }
 
-/** 取消本会话草稿：status → cancelled，明细不删 */
-export async function cancelDraftOrder(db: Db, context: ToolContext): Promise<ToolOutcome> {
+/** 取消本会话草稿；无草稿时，窗内正式单也可取消。明细不删 */
+export async function cancelDraftOrder(
+  db: Db,
+  context: ToolContext,
+  now: Date = new Date(),
+): Promise<ToolOutcome> {
   return db.transaction(async (tx) => {
     await tx
       .select({ id: sessions.id })
       .from(sessions)
       .where(eq(sessions.id, context.sessionId))
       .for("no key update");
-
-    const [confirmed] = await tx
-      .select({ id: orders.id })
-      .from(orders)
-      .where(and(eq(orders.sessionId, context.sessionId), eq(orders.status, "confirmed")))
-      .limit(1);
-
-    if (confirmed) {
-      return { kind: "rejected_rule" as const, errorCode: "order_already_confirmed" };
-    }
 
     const [draft] = await tx
       .select({
@@ -631,25 +754,57 @@ export async function cancelDraftOrder(db: Db, context: ToolContext): Promise<To
       .for("update")
       .limit(1);
 
-    if (!draft) {
+    const [confirmed] = !draft
+      ? await tx
+          .select({
+            id: orders.id,
+            partySize: orders.partySize,
+            totalCents: orders.totalCents,
+            confirmedAt: orders.confirmedAt,
+          })
+          .from(orders)
+          .where(and(eq(orders.sessionId, context.sessionId), eq(orders.status, "confirmed")))
+          .for("update")
+          .limit(1)
+      : [undefined];
+
+    if (!draft && confirmed) {
+      if (!confirmed.confirmedAt || !isWithinEditWindow(confirmed.confirmedAt, now)) {
+        return { kind: "rejected_rule" as const, errorCode: "order_locked" };
+      }
+    }
+
+    if (!draft && !confirmed) {
       return { kind: "rejected_rule" as const, errorCode: "no_draft" };
     }
 
-    const lines = await loadOrderLines(tx as unknown as Db, draft.id);
+    const target = draft ?? confirmed;
+
+    if (!target) {
+      return { kind: "rejected_rule" as const, errorCode: "no_draft" };
+    }
+
+    const lines = await loadOrderLines(tx as unknown as Db, target.id);
+    const cancelledAt = now;
 
     await tx
       .update(orders)
-      .set({ status: "cancelled", cancelledAt: new Date() })
-      .where(and(eq(orders.id, draft.id), eq(orders.status, "draft")));
+      .set({ status: "cancelled", cancelledAt })
+      .where(
+        and(
+          eq(orders.id, target.id),
+          eq(orders.status, draft ? "draft" : "confirmed"),
+        ),
+      );
 
     return {
       kind: "ok" as const,
       data: toOrderView(
         {
-          id: draft.id,
+          id: target.id,
           status: "cancelled",
-          partySize: draft.partySize,
-          totalCents: draft.totalCents,
+          partySize: target.partySize,
+          totalCents: target.totalCents,
         },
         lines,
       ),

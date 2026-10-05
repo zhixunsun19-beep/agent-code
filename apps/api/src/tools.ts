@@ -4,7 +4,8 @@ import {
   type ToolCallRecord,
   type ToolRegistry,
 } from "@agent-code/agent-tools";
-import { toolCalls, type Db } from "@agent-code/db";
+import { orders, toolCalls, type Db } from "@agent-code/db";
+import { and, eq } from "drizzle-orm";
 
 import { getMenuItem, getRestaurantMenu } from "./menu";
 import {
@@ -93,6 +94,16 @@ export function createMenuToolRegistry(db: Db): ToolRegistry {
       inputSchema: RECOMMEND_ITEMS_SCHEMA,
       execute: async (args, context) => {
         // 已经过 Ajv 校验，形状和 RecommendArgs 一致
+        const [confirmed] = await db
+          .select({ id: orders.id })
+          .from(orders)
+          .where(and(eq(orders.sessionId, context.sessionId), eq(orders.status, "confirmed")))
+          .limit(1);
+
+        if (confirmed) {
+          return { kind: "rejected_rule", errorCode: "order_already_confirmed" };
+        }
+
         const recommendArgs = args as unknown as RecommendArgs;
         const rows = await loadPricedItems(
           db,
