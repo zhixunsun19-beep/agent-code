@@ -4315,3 +4315,141 @@ describe("C12f：一会话多单", () => {
     expect(fake.pendingSteps).toBe(0);
   });
 });
+
+
+describe("C13：厨房列表字段与鉴权", () => {
+  const ADMIN_TOKEN = "test-admin-token-c13";
+  const adminApp = buildApp({ logger: false, db, chatModel: fake, adminToken: ADMIN_TOKEN });
+
+  function adminOrders(query = "", token: string | null = ADMIN_TOKEN) {
+    const headers: Record<string, string> = {};
+    if (token !== null) {
+      headers.authorization = `Bearer ${token}`;
+    }
+    return adminApp.inject({
+      method: "GET",
+      url: `/api/admin/orders${query}`,
+      headers,
+    });
+  }
+
+  function submitOrderHttp(sessionId: string, orderId: string) {
+    return app.inject({
+      method: "POST",
+      url: `/api/sessions/${sessionId}/orders/${orderId}/submit`,
+      payload: {},
+    });
+  }
+
+  it("无 Bearer / 错 Bearer → 401", async () => {
+    const missing = await adminOrders("", null);
+    expect(missing.statusCode).toBe(401);
+    expect(missing.json()).toEqual({ error: "unauthorized" });
+
+    const wrong = await adminOrders("", "not-the-token");
+    expect(wrong.statusCode).toBe(401);
+    expect(wrong.json()).toEqual({ error: "unauthorized" });
+  });
+
+  it("confirmed 不可见；submit 后含 table_label 与 items", async () => {
+    const { sessionId, orderId } = await draftCucumberAndRice();
+    expect((await confirmOrder(sessionId, orderId)).statusCode).toBe(200);
+
+    const before = await adminOrders();
+    expect(before.statusCode).toBe(200);
+    expect(before.json().orders.some((o: { id: string }) => o.id === orderId)).toBe(false);
+
+    expect((await submitOrderHttp(sessionId, orderId)).statusCode).toBe(200);
+
+    const after = await adminOrders();
+    expect(after.statusCode).toBe(200);
+    const row = after.json().orders.find((o: { id: string }) => o.id === orderId);
+    expect(row).toBeDefined();
+    expect(row.table_label).toBe("3");
+    expect(row.order_id_tail).toBe(orderId.slice(-6));
+    expect(Array.isArray(row.items)).toBe(true);
+    expect(row.items.length).toBeGreaterThanOrEqual(1);
+    expect(row.items).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          name: "拍黄瓜",
+          quantity: 1,
+          unit_price_cents: 1600,
+          subtotal_cents: 1600,
+        }),
+        expect.objectContaining({
+          name: "米饭",
+          quantity: 2,
+          unit_price_cents: 300,
+          subtotal_cents: 600,
+        }),
+      ]),
+    );
+  });
+
+  it("两张 submitted：都在，且 submitted_at 新的在前", async () => {
+    const first = await draftCucumberAndRice();
+    expect((await confirmOrder(first.sessionId, first.orderId)).statusCode).toBe(200);
+    expect((await submitOrderHttp(first.sessionId, first.orderId)).statusCode).toBe(200);
+
+    // 拉开 submitted_at，保证排序可断言
+    await db
+      .update(orders)
+      .set({ submittedAt: new Date(Date.now() - 60_000) })
+      .where(eq(orders.id, first.orderId));
+
+    fake.script([
+      {
+        toolCalls: [
+          {
+            name: "create_draft_order",
+            arguments: { party_size: 1, items: [pick(SEED.miFan, 2)] },
+          },
+        ],
+      },
+      { content: "第二单" },
+    ]);
+    const secondDraft = await sendMessage(first.sessionId, "再来米饭另算");
+    const secondId = secondDraft.json().draft_order.id as string;
+    expect((await confirmOrder(first.sessionId, secondId)).statusCode).toBe(200);
+    expect((await submitOrderHttp(first.sessionId, secondId)).statusCode).toBe(200);
+
+    const kitchen = await adminOrders();
+    expect(kitchen.statusCode).toBe(200);
+    const ids = kitchen.json().orders.map((o: { id: string }) => o.id);
+    expect(ids).toEqual(expect.arrayContaining([first.orderId, secondId]));
+    expect(ids.indexOf(secondId)).toBeLessThan(ids.indexOf(first.orderId));
+    expect(fake.pendingSteps).toBe(0);
+  });
+
+  it("拨 confirmed_at 过窗后 admin GET 懒提升出现该单", async () => {
+    const { sessionId, orderId } = await draftCucumberAndRice();
+    expect((await confirmOrder(sessionId, orderId)).statusCode).toBe(200);
+
+    await db
+      .update(orders)
+      .set({ confirmedAt: new Date(Date.now() - 181_000) })
+      .where(eq(orders.id, orderId));
+
+    const kitchen = await adminOrders();
+    expect(kitchen.statusCode).toBe(200);
+    const row = kitchen.json().orders.find((o: { id: string }) => o.id === orderId);
+    expect(row).toBeDefined();
+    expect(row.status).toBe("submitted");
+    expect(row.table_label).toBe("3");
+    expect(row.items.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("restaurantId 过滤：别店不可见", async () => {
+    const { sessionId, orderId } = await draftCucumberAndRice();
+    expect((await confirmOrder(sessionId, orderId)).statusCode).toBe(200);
+    expect((await submitOrderHttp(sessionId, orderId)).statusCode).toBe(200);
+
+    const restaurantId = await restaurantIdFor(sessionId);
+    const filtered = await adminOrders(`?restaurantId=${restaurantId}`);
+    expect(filtered.json().orders.some((o: { id: string }) => o.id === orderId)).toBe(true);
+
+    const other = await adminOrders(`?restaurantId=00000000-0000-4000-8000-000000000099`);
+    expect(other.json().orders.some((o: { id: string }) => o.id === orderId)).toBe(false);
+  });
+});

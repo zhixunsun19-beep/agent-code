@@ -1,6 +1,6 @@
 import type { ToolContext, ToolOutcome } from "@agent-code/agent-tools";
-import { orderItems, orders, sessions, type Db } from "@agent-code/db";
-import { and, asc, desc, eq, gte, ne } from "drizzle-orm";
+import { orderItems, orders, sessions, tables, type Db } from "@agent-code/db";
+import { and, asc, desc, eq, gte, inArray, ne } from "drizzle-orm";
 
 import { isUniqueViolation } from "./admin";
 import {
@@ -1245,6 +1245,14 @@ export async function submitOrder(
   });
 }
 
+export type KitchenOrderItem = {
+  name: string;
+  quantity: number;
+  unit_price_cents: number;
+  subtotal_cents: number;
+  note?: string | null;
+};
+
 export type KitchenOrderRow = {
   id: string;
   status: "submitted";
@@ -1254,9 +1262,11 @@ export type KitchenOrderRow = {
   session_id: string;
   restaurant_id: string;
   order_id_tail: string;
+  table_label: string | null;
+  items: KitchenOrderItem[];
 };
 
-/** 厨房列表：先懒提升再只返回 submitted */
+/** 厨房列表：先懒提升再只返回 submitted（含桌号与行项目） */
 export async function listKitchenOrders(
   db: Db,
   options: { restaurantId?: string } = {},
@@ -1283,10 +1293,46 @@ export async function listKitchenOrders(
       partySize: orders.partySize,
       sessionId: orders.sessionId,
       restaurantId: orders.restaurantId,
+      tableLabel: tables.label,
     })
     .from(orders)
+    .leftJoin(tables, eq(tables.id, orders.tableId))
     .where(and(...filters))
     .orderBy(desc(orders.submittedAt), desc(orders.createdAt));
+
+  if (rows.length === 0) {
+    return [];
+  }
+
+  const orderIds = rows.map((row) => row.id);
+  const lines = await db
+    .select({
+      orderId: orderItems.orderId,
+      name: orderItems.name,
+      quantity: orderItems.quantity,
+      unitPriceCents: orderItems.unitPriceCents,
+      subtotalCents: orderItems.subtotalCents,
+      note: orderItems.note,
+    })
+    .from(orderItems)
+    .where(inArray(orderItems.orderId, orderIds))
+    .orderBy(asc(orderItems.sortOrder), asc(orderItems.id));
+
+  const itemsByOrder = new Map<string, KitchenOrderItem[]>();
+  for (const line of lines) {
+    const list = itemsByOrder.get(line.orderId) ?? [];
+    const item: KitchenOrderItem = {
+      name: line.name,
+      quantity: line.quantity,
+      unit_price_cents: line.unitPriceCents,
+      subtotal_cents: line.subtotalCents,
+    };
+    if (line.note) {
+      item.note = line.note;
+    }
+    list.push(item);
+    itemsByOrder.set(line.orderId, list);
+  }
 
   return rows.map((row) => ({
     id: row.id,
@@ -1297,5 +1343,7 @@ export async function listKitchenOrders(
     session_id: row.sessionId,
     restaurant_id: row.restaurantId,
     order_id_tail: row.id.slice(-6),
+    table_label: row.tableLabel ?? null,
+    items: itemsByOrder.get(row.id) ?? [],
   }));
 }
