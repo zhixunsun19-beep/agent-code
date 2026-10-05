@@ -36,6 +36,7 @@ import {
   UNGROUNDED_FALLBACK_CONFIRMED,
   UNGROUNDED_FALLBACK_DRAFT,
   UNGROUNDED_FALLBACK_NO_DRAFT,
+  UNGROUNDED_FALLBACK_SUBMITTED,
 } from "../src/conversation";
 import {
   cancelDraftOrder,
@@ -1109,7 +1110,7 @@ describe("C11c：一张草稿、一张正式单", () => {
     expect(fake.pendingSteps).toBe(0);
   });
 
-  it("确认后再建 → order_already_confirmed", async () => {
+  it("确认后再建 → confirm_pending", async () => {
     const sessionId = await createSession();
 
     fake.script([
@@ -1136,8 +1137,8 @@ describe("C11c：一张草稿、一张正式单", () => {
       const rows = await toolLog(sessionId);
       const last = rows.at(-1);
       expect(last?.status).toBe("rejected_rule");
-      expect(last?.errorCode).toBe("order_already_confirmed");
-      expect(last?.output).toEqual({ error: "order_already_confirmed" });
+      expect(last?.errorCode).toBe("confirm_pending");
+      expect(last?.output).toMatchObject({ error: "confirm_pending" });
       expect(await countByStatus(sessionId, "confirmed")).toBe(1);
       expect(await countByStatus(sessionId, "draft")).toBe(0);
     }
@@ -1236,14 +1237,14 @@ describe("C11c：一张草稿、一张正式单", () => {
     expect(confirmResult.statusCode).toBe(200);
     expect(createResult.kind).toBe("rejected_rule");
     if (createResult.kind === "rejected_rule") {
-      expect(["draft_exists", "order_already_confirmed"]).toContain(createResult.errorCode);
+      expect(["draft_exists", "confirm_pending"]).toContain(createResult.errorCode);
     }
     expect(await countByStatus(sessionId, "confirmed")).toBe(1);
     expect(await countByStatus(sessionId, "draft")).toBe(0);
     expect(fake.pendingSteps).toBe(0);
   });
 
-  it("老数据：已有正式单还有草稿 → 确认 409 order_already_confirmed", async () => {
+  it("老数据：已有另一张 confirmed 还有草稿 → 确认 409 confirm_pending", async () => {
     const sessionId = await createSession();
 
     fake.script([
@@ -1295,7 +1296,7 @@ describe("C11c：一张草稿、一张正式单", () => {
     const before = await snapshot(orderB.id);
     const response = await confirmOrder(sessionId, orderB.id);
     expect(response.statusCode).toBe(409);
-    expect(response.json()).toEqual({ error: "order_already_confirmed" });
+    expect(response.json()).toEqual({ error: "confirm_pending" });
     expect(await snapshot(orderB.id)).toEqual(before);
     expect(await countByStatus(sessionId, "confirmed")).toBe(1);
     expect(await countByStatus(sessionId, "draft")).toBe(1);
@@ -1674,7 +1675,7 @@ describe("C12：改草稿、备注、取消", () => {
     expect(fake.pendingSteps).toBe(0);
   });
 
-  it("改已确认的单（窗外）：update/cancel/get → order_locked", async () => {
+  it("改已确认的单（窗外）：update/cancel → order_locked；get → no_draft", async () => {
     const { sessionId, orderId } = await draftCucumberAndRice();
     const confirmed = await confirmOrder(sessionId, orderId);
     expect(confirmed.statusCode).toBe(200);
@@ -1721,9 +1722,9 @@ describe("C12：改草稿、备注、取消", () => {
     expect(cancelRow?.status).toBe("rejected_rule");
     expect(cancelRow?.errorCode).toBe("order_locked");
     expect(cancelRow?.output).toEqual({ error: "order_locked" });
-    expect(getRow?.status).toBe("rejected_rule");
-    expect(getRow?.errorCode).toBe("order_locked");
-    expect(getRow?.output).toMatchObject({ error: "order_locked" });
+    expect(getRow?.status).toBe("not_found");
+    expect(getRow?.errorCode).toBe("no_draft");
+    expect(getRow?.output).toMatchObject({ error: "no_draft" });
     const after = await snapshot(orderId);
     expect(after.order).toBeDefined();
     expect(after.items).toEqual(before.items);
@@ -1940,7 +1941,7 @@ describe("C12：改草稿、备注、取消", () => {
       { content: "被拒" },
     ]);
     await sendMessage(sessionId, "再建");
-    expect((await toolLog(sessionId)).at(-1)?.errorCode).toBe("order_already_confirmed");
+    expect((await toolLog(sessionId)).at(-1)?.errorCode).toBe("confirm_pending");
 
     await db
       .update(orders)
@@ -2436,7 +2437,7 @@ describe("C12b：没调工具的补救", () => {
     expect(fake.pendingSteps).toBe(0);
   });
 
-  it("两次都不调工具（已有正式单）", async () => {
+  it("两次都不调工具（仅有已提交单）", async () => {
     const { sessionId, orderId } = await draftCucumberAndRice();
     const confirmed = await confirmOrder(sessionId, orderId);
     expect(confirmed.statusCode).toBe(200);
@@ -2450,7 +2451,7 @@ describe("C12b：没调工具的补救", () => {
 
     const response = await sendMessage(sessionId, "再来一份");
     expect(response.statusCode).toBe(200);
-    expect(response.json()).toEqual({ reply: UNGROUNDED_FALLBACK_CONFIRMED });
+    expect(response.json()).toEqual({ reply: UNGROUNDED_FALLBACK_SUBMITTED });
     expect(await countByStatus(sessionId, "confirmed")).toBe(0);
     expect(await countByStatus(sessionId, "submitted")).toBe(1);
     expect(fake.pendingSteps).toBe(0);
@@ -2511,6 +2512,7 @@ describe("C12b：没调工具的补救", () => {
       UNGROUNDED_FALLBACK_DRAFT,
       UNGROUNDED_FALLBACK_NO_DRAFT,
       UNGROUNDED_FALLBACK_CONFIRMED,
+      UNGROUNDED_FALLBACK_SUBMITTED,
     ]) {
       expect(claimsPendingLookup(text)).toBe(false);
     }
@@ -3536,7 +3538,7 @@ describe("C12c：确认后 3 分钟", () => {
     expect(fake.pendingSteps).toBe(0);
   });
 
-  it("窗内仍有 confirmed 时 create → order_already_confirmed", async () => {
+  it("窗内仍有 confirmed 时 create → confirm_pending", async () => {
     const { sessionId, orderId } = await draftCucumberAndRice();
     expect((await confirmOrder(sessionId, orderId)).statusCode).toBe(200);
     await db
@@ -3556,11 +3558,11 @@ describe("C12c：确认后 3 分钟", () => {
       { content: "被拒" },
     ]);
     await sendMessage(sessionId, "再建草稿");
-    expect((await toolLog(sessionId)).at(-1)?.errorCode).toBe("order_already_confirmed");
+    expect((await toolLog(sessionId)).at(-1)?.errorCode).toBe("confirm_pending");
     expect(fake.pendingSteps).toBe(0);
   });
 
-  it("有 confirmed 时 recommend_items → order_already_confirmed", async () => {
+  it("有 confirmed 时 recommend_items 仍成功", async () => {
     const { sessionId, orderId } = await draftCucumberAndRice();
     expect((await confirmOrder(sessionId, orderId)).statusCode).toBe(200);
 
@@ -3576,14 +3578,14 @@ describe("C12c：确认后 3 分钟", () => {
           },
         ],
       },
-      { content: "不能推荐" },
+      { content: "可以推荐" },
     ]);
     await sendMessage(sessionId, "再推荐");
-    expect((await toolLog(sessionId)).at(-1)?.errorCode).toBe("order_already_confirmed");
+    expect((await toolLog(sessionId)).at(-1)?.status).toBe("ok");
     expect(fake.pendingSteps).toBe(0);
   });
 
-  it("窗内 get_draft_order 返回 confirmed + remaining_seconds；窗外 get → order_locked", async () => {
+  it("窗内 get_draft_order 返回 confirmed + remaining_seconds；窗外 get → no_draft", async () => {
     const { sessionId, orderId } = await draftCucumberAndRice();
     expect((await confirmOrder(sessionId, orderId)).statusCode).toBe(200);
     await db
@@ -3614,7 +3616,7 @@ describe("C12c：确认后 3 分钟", () => {
       { content: "锁住了" },
     ]);
     await sendMessage(sessionId, "再看");
-    expect((await toolLog(sessionId)).at(-1)?.errorCode).toBe("order_locked");
+    expect((await toolLog(sessionId)).at(-1)?.errorCode).toBe("no_draft");
     expect(fake.pendingSteps).toBe(0);
   });
 
@@ -3655,7 +3657,7 @@ describe("C12c：确认后 3 分钟", () => {
 
     const sessionB = await createSession("AC-T00004");
     const getB = await getDraft(sessionB);
-    expect(getB.json()).toEqual({ draft_order: null });
+    expect(getB.json()).toEqual({ draft_order: null, submitted_orders: [] });
 
     fake.script([
       { toolCalls: [{ name: "get_draft_order", arguments: {} }] },
@@ -3697,7 +3699,7 @@ describe("C12c：确认后 3 分钟", () => {
     expect(fake.pendingSteps).toBe(0);
   });
 
-  it("系统提示：窗内含末 6 位与可修改指引；窗外含找服务员", async () => {
+  it("系统提示：窗内含末 6 位与可修改指引；窗外含已交订单", async () => {
     const { sessionId, orderId } = await draftCucumberAndRice();
     expect((await confirmOrder(sessionId, orderId)).statusCode).toBe(200);
     const tail = orderId.slice(-6);
@@ -3737,7 +3739,7 @@ describe("C12c：确认后 3 分钟", () => {
     await sendMessage(sessionId, "再加米饭");
     const systemOut = fake.calls[beforeOut]?.system ?? "";
     expect(systemOut).toContain(tail);
-    expect(systemOut).toMatch(/找服务员|超过|提交给厨房/);
+    expect(systemOut).toMatch(/本桌已交订单|另开新单|提交给厨房/);
     expect((await toolLog(sessionId)).at(-1)?.errorCode).toBe("order_locked");
     expect(await countByStatus(sessionId, "draft")).toBe(0);
     expect(fake.pendingSteps).toBe(0);
@@ -3860,7 +3862,12 @@ describe("C12e：确认 vs 提交给厨房", () => {
       url: `/api/sessions/${sessionId}/draft-order`,
     });
     expect(get.statusCode).toBe(200);
-    expect(get.json().draft_order.status).toBe("submitted");
+    expect(get.json().draft_order).toBeNull();
+    expect(get.json().submitted_orders).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: orderId, status: "submitted" }),
+      ]),
+    );
 
     const [row] = await db
       .select({ status: orders.status, confirmedAt: orders.confirmedAt, submittedAt: orders.submittedAt })
@@ -3927,7 +3934,7 @@ describe("C12e：确认 vs 提交给厨房", () => {
     expect(fake.pendingSteps).toBe(0);
   });
 
-  it("有 submitted 时 create_draft / recommend → order_already_confirmed", async () => {
+  it("有 submitted 时 create_draft / recommend 成功", async () => {
     const { sessionId, orderId } = await draftCucumberAndRice();
     expect((await confirmOrder(sessionId, orderId)).statusCode).toBe(200);
     expect((await submitOrderHttp(sessionId, orderId, {})).statusCode).toBe(200);
@@ -3941,10 +3948,12 @@ describe("C12e：确认 vs 提交给厨房", () => {
           },
         ],
       },
-      { content: "被拒" },
+      { content: "新草稿" },
     ]);
-    await sendMessage(sessionId, "再建");
-    expect((await toolLog(sessionId)).at(-1)?.errorCode).toBe("order_already_confirmed");
+    const created = await sendMessage(sessionId, "再建");
+    expect(created.json().draft_order.status).toBe("draft");
+    expect(await countByStatus(sessionId, "submitted")).toBe(1);
+    expect(await countByStatus(sessionId, "draft")).toBe(1);
 
     fake.script([
       {
@@ -3958,10 +3967,10 @@ describe("C12e：确认 vs 提交给厨房", () => {
           },
         ],
       },
-      { content: "不能推荐" },
+      { content: "可以推荐" },
     ]);
     await sendMessage(sessionId, "再推荐");
-    expect((await toolLog(sessionId)).at(-1)?.errorCode).toBe("order_already_confirmed");
+    expect((await toolLog(sessionId)).at(-1)?.status).toBe("ok");
     expect(fake.pendingSteps).toBe(0);
   });
 
@@ -4000,13 +4009,309 @@ describe("C12e：确认 vs 提交给厨房", () => {
     fake.script([{ content: "好的" }]);
     await sendMessage(sessionId, "你好");
     const system = fake.calls[before]?.system ?? "";
-    expect(system).toMatch(/提交给厨房|找服务员/);
+    expect(system).toMatch(/本桌已交订单|提交给厨房|另开新单/);
     expect(system).not.toMatch(/仍在 3 分钟可修改窗内/);
 
     fake.script([{ content: "好的，请找服务员取消" }]);
     const cancel = await sendMessage(sessionId, "取消订单");
     // 不应进入取消工具闸门兜底（UNGROUNDED_FALLBACK_CANCEL_CONFIRMED）
     expect(cancel.json().reply).not.toBe(UNGROUNDED_FALLBACK_CANCEL_CONFIRMED);
+    expect(fake.pendingSteps).toBe(0);
+  });
+});
+
+
+describe("C12f：一会话多单", () => {
+  const ADMIN_TOKEN = "test-admin-token-c12f";
+  const adminApp = buildApp({ logger: false, db, chatModel: fake, adminToken: ADMIN_TOKEN });
+
+  function adminOrders(query = "") {
+    return adminApp.inject({
+      method: "GET",
+      url: `/api/admin/orders${query}`,
+      headers: { authorization: `Bearer ${ADMIN_TOKEN}` },
+    });
+  }
+
+  function submitOrderHttp(sessionId: string, orderId: string, body: unknown = {}) {
+    return app.inject({
+      method: "POST",
+      url: `/api/sessions/${sessionId}/orders/${orderId}/submit`,
+      payload: body as Record<string, unknown>,
+    });
+  }
+
+  it("提交后可再建草稿：submitted + draft 并存", async () => {
+    const { sessionId, orderId } = await draftCucumberAndRice();
+    expect((await confirmOrder(sessionId, orderId)).statusCode).toBe(200);
+    expect((await submitOrderHttp(sessionId, orderId, {})).statusCode).toBe(200);
+
+    fake.script([
+      {
+        toolCalls: [
+          {
+            name: "create_draft_order",
+            arguments: { party_size: 1, items: [pick(SEED.miFan, 1)] },
+          },
+        ],
+      },
+      { content: "饮料草稿" },
+    ]);
+    const second = await sendMessage(sessionId, "再来一碗米饭另算");
+    expect(second.statusCode).toBe(200);
+    expect(second.json().draft_order.status).toBe("draft");
+    expect(await countByStatus(sessionId, "submitted")).toBe(1);
+    expect(await countByStatus(sessionId, "draft")).toBe(1);
+    expect(fake.pendingSteps).toBe(0);
+  });
+
+  it("有 confirmed 时 create → confirm_pending；recommend 成功；第二张 draft → draft_exists", async () => {
+    const { sessionId, orderId } = await draftCucumberAndRice();
+    expect((await confirmOrder(sessionId, orderId)).statusCode).toBe(200);
+
+    fake.script([
+      {
+        toolCalls: [
+          {
+            name: "create_draft_order",
+            arguments: { party_size: 1, items: [pick(SEED.miFan, 1)] },
+          },
+        ],
+      },
+      { content: "请先提交" },
+    ]);
+    await sendMessage(sessionId, "另开一单");
+    expect((await toolLog(sessionId)).at(-1)?.errorCode).toBe("confirm_pending");
+
+    fake.script([
+      {
+        toolCalls: [
+          {
+            name: "recommend_items",
+            arguments: {
+              party_size: 2,
+              items: [pick(SEED.paiHuangGua, 1), pick(SEED.miFan, 1)],
+            },
+          },
+        ],
+      },
+      { content: "推荐好了" },
+    ]);
+    await sendMessage(sessionId, "推荐饮料");
+    expect((await toolLog(sessionId)).at(-1)?.status).toBe("ok");
+
+    // 取消 confirmed 后建一张 draft，再试图建第二张
+    fake.script([
+      { toolCalls: [{ name: "cancel_draft_order", arguments: {} }] },
+      { content: "已取消" },
+    ]);
+    await sendMessage(sessionId, "取消订单");
+    expect(await countByStatus(sessionId, "cancelled")).toBe(1);
+
+    fake.script([
+      {
+        toolCalls: [
+          {
+            name: "create_draft_order",
+            arguments: { party_size: 1, items: [pick(SEED.miFan, 1)] },
+          },
+        ],
+      },
+      { content: "草稿1" },
+    ]);
+    await sendMessage(sessionId, "再下单");
+    expect(await countByStatus(sessionId, "draft")).toBe(1);
+
+    fake.script([
+      {
+        toolCalls: [
+          {
+            name: "create_draft_order",
+            arguments: { party_size: 1, items: [pick(SEED.paiHuangGua, 1)] },
+          },
+        ],
+      },
+      { content: "已有草稿" },
+    ]);
+    await sendMessage(sessionId, "再建一张");
+    expect((await toolLog(sessionId)).at(-1)?.errorCode).toBe("draft_exists");
+    expect(fake.pendingSteps).toBe(0);
+  });
+
+  it("两张 submitted 厨房都可见；跨 restaurantId 不可见", async () => {
+    const first = await draftCucumberAndRice();
+    expect((await confirmOrder(first.sessionId, first.orderId)).statusCode).toBe(200);
+    expect((await submitOrderHttp(first.sessionId, first.orderId, {})).statusCode).toBe(200);
+
+    fake.script([
+      {
+        toolCalls: [
+          {
+            name: "create_draft_order",
+            arguments: { party_size: 1, items: [pick(SEED.miFan, 2)] },
+          },
+        ],
+      },
+      { content: "第二单" },
+    ]);
+    const secondDraft = await sendMessage(first.sessionId, "饮料另开");
+    const secondId = secondDraft.json().draft_order.id as string;
+    expect((await confirmOrder(first.sessionId, secondId)).statusCode).toBe(200);
+    expect((await submitOrderHttp(first.sessionId, secondId, {})).statusCode).toBe(200);
+
+    const kitchen = await adminOrders();
+    expect(kitchen.statusCode).toBe(200);
+    const ids = kitchen.json().orders.map((o: { id: string }) => o.id);
+    expect(ids).toEqual(expect.arrayContaining([first.orderId, secondId]));
+
+    const restaurantId = await restaurantIdFor(first.sessionId);
+    const filtered = await adminOrders(`?restaurantId=${restaurantId}`);
+    expect(filtered.json().orders.some((o: { id: string }) => o.id === first.orderId)).toBe(true);
+
+    const fakeRestaurant = "00000000-0000-4000-8000-000000000099";
+    const other = await adminOrders(`?restaurantId=${fakeRestaurant}`);
+    expect(other.json().orders.some((o: { id: string }) => o.id === first.orderId)).toBe(false);
+    expect(fake.pendingSteps).toBe(0);
+  });
+
+  it("旧 submitted 上 update/cancel → order_locked", async () => {
+    const { sessionId, orderId } = await draftCucumberAndRice();
+    expect((await confirmOrder(sessionId, orderId)).statusCode).toBe(200);
+    expect((await submitOrderHttp(sessionId, orderId, {})).statusCode).toBe(200);
+
+    fake.script([
+      {
+        toolCalls: [
+          { name: "update_draft_order", arguments: { items: [pick(SEED.miFan, 1)] } },
+        ],
+      },
+      { content: "锁住" },
+    ]);
+    await sendMessage(sessionId, "改旧单");
+    expect((await toolLog(sessionId)).at(-1)?.errorCode).toBe("order_locked");
+
+    fake.script([
+      { toolCalls: [{ name: "cancel_draft_order", arguments: {} }] },
+      { content: "锁住" },
+    ]);
+    await sendMessage(sessionId, "取消旧单");
+    expect((await toolLog(sessionId)).at(-1)?.errorCode).toBe("order_locked");
+    expect(fake.pendingSteps).toBe(0);
+  });
+
+  it("仅 submitted 时 get → no_draft；recommend 允许", async () => {
+    const { sessionId, orderId } = await draftCucumberAndRice();
+    expect((await confirmOrder(sessionId, orderId)).statusCode).toBe(200);
+    expect((await submitOrderHttp(sessionId, orderId, {})).statusCode).toBe(200);
+
+    fake.script([
+      { toolCalls: [{ name: "get_draft_order", arguments: {} }] },
+      { content: "没有草稿" },
+    ]);
+    await sendMessage(sessionId, "看单");
+    expect((await toolLog(sessionId)).at(-1)?.errorCode).toBe("no_draft");
+
+    fake.script([
+      {
+        toolCalls: [
+          {
+            name: "recommend_items",
+            arguments: {
+              party_size: 1,
+              items: [pick(SEED.miFan, 1)],
+            },
+          },
+        ],
+      },
+      { content: "推荐好了" },
+    ]);
+    await sendMessage(sessionId, "推荐");
+    expect((await toolLog(sessionId)).at(-1)?.status).toBe("ok");
+    expect(fake.pendingSteps).toBe(0);
+  });
+
+  it("confirm：已有另一张 confirmed → confirm_pending；已有 submitted 允许确认新草稿", async () => {
+    const { sessionId, orderId } = await draftCucumberAndRice();
+    expect((await confirmOrder(sessionId, orderId)).statusCode).toBe(200);
+    expect((await submitOrderHttp(sessionId, orderId, {})).statusCode).toBe(200);
+
+    fake.script([
+      {
+        toolCalls: [
+          {
+            name: "create_draft_order",
+            arguments: { party_size: 1, items: [pick(SEED.miFan, 1)] },
+          },
+        ],
+      },
+      { content: "新草稿" },
+    ]);
+    const drafted = await sendMessage(sessionId, "另开");
+    const draftId = drafted.json().draft_order.id as string;
+    expect((await confirmOrder(sessionId, draftId)).statusCode).toBe(200);
+    expect(await countByStatus(sessionId, "confirmed")).toBe(1);
+    expect(await countByStatus(sessionId, "submitted")).toBe(1);
+
+    // 手工再插一张 draft，尝试确认（已有 confirmed）
+    const [session] = await db
+      .select({ restaurantId: sessions.restaurantId, tableId: sessions.tableId })
+      .from(sessions)
+      .where(eq(sessions.id, sessionId));
+    const [extra] = await db
+      .insert(orders)
+      .values({
+        sessionId,
+        restaurantId: session!.restaurantId,
+        tableId: session!.tableId,
+        status: "draft",
+        partySize: 1,
+        totalCents: 300,
+      })
+      .returning({ id: orders.id });
+    await db.insert(orderItems).values({
+      orderId: extra!.id,
+      menuItemId: SEED.miFan,
+      name: "米饭",
+      quantity: 1,
+      unitPriceCents: 300,
+      subtotalCents: 300,
+      sortOrder: 0,
+    });
+    const blocked = await confirmOrder(sessionId, extra!.id);
+    expect(blocked.statusCode).toBe(409);
+    expect(blocked.json()).toEqual({ error: "confirm_pending" });
+    expect(fake.pendingSteps).toBe(0);
+  });
+
+  it("第二轮 chat 的 system 含两张已交末 6 位与另开新单", async () => {
+    const first = await draftCucumberAndRice();
+    expect((await confirmOrder(first.sessionId, first.orderId)).statusCode).toBe(200);
+    expect((await submitOrderHttp(first.sessionId, first.orderId, {})).statusCode).toBe(200);
+
+    fake.script([
+      {
+        toolCalls: [
+          {
+            name: "create_draft_order",
+            arguments: { party_size: 1, items: [pick(SEED.paiHuangGua, 1)] },
+          },
+        ],
+      },
+      { content: "第二单草稿" },
+    ]);
+    const secondDraft = await sendMessage(first.sessionId, "再来拍黄瓜另算");
+    const secondId = secondDraft.json().draft_order.id as string;
+    expect((await confirmOrder(first.sessionId, secondId)).statusCode).toBe(200);
+    expect((await submitOrderHttp(first.sessionId, secondId, {})).statusCode).toBe(200);
+
+    const before = fake.calls.length;
+    fake.script([{ content: "好的" }]);
+    await sendMessage(first.sessionId, "你好");
+    const system = fake.calls[before]?.system ?? "";
+    expect(system).toContain("本桌已交订单");
+    expect(system).toContain(first.orderId.slice(-6));
+    expect(system).toContain(secondId.slice(-6));
+    expect(system).toMatch(/另开新单/);
     expect(fake.pendingSteps).toBe(0);
   });
 });

@@ -249,7 +249,8 @@ export const menuItems = pgTable(
 /**
  * 订单。模型只能建 status=draft 的草稿；顾客点确认后服务端再核一次价，才改成 confirmed。
  *
- * 一个会话同时最多一张草稿（部分唯一索引）；一个会话最多一张正式单（由 apps/api 建草稿和确认时锁会话行保证）。
+ * 一个会话同时最多一张草稿（部分唯一索引）；同时最多一张未提交的 confirmed（由 apps/api 建草稿/确认时锁会话行保证）。
+ * submitted / cancelled 不占位：同一会话允许多张已提交给厨房的单（例如饮料另开新单）。
  * 顾客让助手取消的草稿记为 cancelled（并记 cancelled_at），不再算草稿，之后可以新建草稿。
  * confirmed：顾客已确认，厨房不可见；confirmed_at 起 180 秒内允许对话改/取消。
  * submitted：已提交给厨房，不可再改/取消（手动提交或窗外懒提升）。

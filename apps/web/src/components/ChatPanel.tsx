@@ -14,7 +14,7 @@ const ITEM_UNAVAILABLE_REPLY = "有的菜现在点不了，请再跟助手说一
 const ITEM_CHANGED_REPLY = "菜品有变动，请让助手帮你更新一下订单再确认";
 const ORDER_CANCELLED_REPLY = "这份草稿已经取消了，需要的话请让助手重新下单";
 const RESTAURANT_CLOSED_REPLY = "餐厅现在休息中，暂时不能下单";
-const ORDER_ALREADY_CONFIRMED_REPLY = "这桌已经下过单了，要加菜请联系服务员";
+const ORDER_ALREADY_CONFIRMED_REPLY = "请先点『提交给厨房』或取消当前确认单，再另开新单";
 const ALREADY_SUBMITTED_REPLY = "这份订单已经提交给厨房了";
 
 type ChatBubble = {
@@ -38,6 +38,7 @@ export type DraftOrderCard = {
   }>;
   total_cents: number;
   bill_text: string;
+  submitted_at?: string;
 };
 
 /** 和后端 recommend.ts 的 formatYuan 一致：整元不带小数，有角分保留两位 */
@@ -48,6 +49,55 @@ function formatYuan(cents: number): string {
 
 function jsonBody(response: Response): Promise<Record<string, unknown>> {
   return response.json() as Promise<Record<string, unknown>>;
+}
+
+function asOrderCard(value: unknown): DraftOrderCard | null {
+  if (value && typeof value === "object" && value !== null && "id" in value) {
+    return value as DraftOrderCard;
+  }
+
+  return null;
+}
+
+function asSubmittedList(value: unknown): DraftOrderCard[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+
+  return value
+    .map((entry) => asOrderCard(entry))
+    .filter((entry): entry is DraftOrderCard => entry !== null);
+}
+
+function SubmittedOrdersList({ orders }: { orders: DraftOrderCard[] }) {
+  if (orders.length === 0) {
+    return null;
+  }
+
+  return (
+    <div className="space-y-2">
+      <p className="text-xs text-neutral-500">已提交订单</p>
+      {orders.map((order) => (
+        <div
+          key={order.id}
+          className="max-w-[85%] rounded-2xl border border-neutral-200 bg-neutral-50 px-3 py-3 text-sm text-neutral-800"
+        >
+          <p>已提交给厨房（订单号末 6 位：{order.id.slice(-6)}）</p>
+          <ul className="mt-2 space-y-1">
+            {order.items.map((item) => (
+              <li key={`${order.id}-${item.item_id}`}>
+                {item.name} × {item.quantity}
+                {item.note ? (
+                  <span className="block text-xs text-neutral-500">备注：{item.note}</span>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+          <p className="mt-2">合计：{formatYuan(order.total_cents)} 元</p>
+        </div>
+      ))}
+    </div>
+  );
 }
 
 function DraftOrderCardView({
@@ -73,9 +123,6 @@ function DraftOrderCardView({
     <div className="max-w-[85%] rounded-2xl border border-neutral-200 bg-white px-3 py-3 text-sm text-neutral-800 shadow-sm">
       {draftOrder.status === "cancelled" ? <p>已取消</p> : null}
       {draftOrder.status === "confirmed" ? <p>已确认（还可改）</p> : null}
-      {draftOrder.status === "submitted" ? (
-        <p>已提交给厨房（订单号末 6 位：{draftOrder.id.slice(-6)}）</p>
-      ) : null}
       <table className={`w-full text-left text-sm${draftOrder.status === "cancelled" ? " line-through" : ""}`}>
         <thead>
           <tr>
@@ -136,6 +183,7 @@ export function ChatPanel({ codeId, greeting }: { codeId: string; greeting: stri
   const [bubbles, setBubbles] = useState<ChatBubble[]>([]);
   const [sending, setSending] = useState(false);
   const [draftOrder, setDraftOrder] = useState<DraftOrderCard | null>(null);
+  const [submittedOrders, setSubmittedOrders] = useState<DraftOrderCard[]>([]);
   /** 0 = 欢迎语后；否则紧跟该气泡 key */
   const [draftAnchorKey, setDraftAnchorKey] = useState(0);
   const [confirming, setConfirming] = useState(false);
@@ -153,6 +201,17 @@ export function ChatPanel({ codeId, greeting }: { codeId: string; greeting: stri
     return key;
   }
 
+  function sinkToSubmitted(order: DraftOrderCard): void {
+    setSubmittedOrders((previous) => {
+      if (previous.some((entry) => entry.id === order.id)) {
+        return previous;
+      }
+
+      return [{ ...order, status: "submitted" as const }, ...previous];
+    });
+    setDraftOrder(null);
+  }
+
   // 新消息出现时滚到底部。**不用 scrollIntoView** —— 测试用的 jsdom 没实现它。
   useEffect(() => {
     const area = scrollAreaRef.current;
@@ -160,7 +219,7 @@ export function ChatPanel({ codeId, greeting }: { codeId: string; greeting: stri
     if (area) {
       area.scrollTop = area.scrollHeight;
     }
-  }, [bubbles, sending, draftOrder, confirming, submitting]);
+  }, [bubbles, sending, draftOrder, submittedOrders, confirming, submitting]);
 
   const draftSignature = draftOrder
     ? `${draftOrder.id}|${draftOrder.status}|${draftOrder.total_cents}|${JSON.stringify(draftOrder.items)}`
@@ -186,12 +245,17 @@ export function ChatPanel({ codeId, greeting }: { codeId: string; greeting: stri
         }
 
         const payload = await jsonBody(response);
-        const next = payload.draft_order;
+        const next = asOrderCard(payload.draft_order);
+        const submitted = asSubmittedList(payload.submitted_orders);
 
-        if (next && typeof next === "object" && next !== null && "id" in next) {
-          setDraftOrder(next as DraftOrderCard);
+        if (next && (next.status === "draft" || next.status === "confirmed" || next.status === "cancelled")) {
+          setDraftOrder(next);
           setDraftAnchorKey(0);
+        } else {
+          setDraftOrder(null);
         }
+
+        setSubmittedOrders(submitted);
       })
       .catch(() => {
         // 拉草稿失败不影响聊天
@@ -207,10 +271,20 @@ export function ChatPanel({ codeId, greeting }: { codeId: string; greeting: stri
   }
 
   function readDraftFromPayload(payload: Record<string, unknown>, replyKey: number): void {
-    const next = payload.draft_order;
+    if (Array.isArray(payload.submitted_orders)) {
+      setSubmittedOrders(asSubmittedList(payload.submitted_orders));
+    }
 
-    if (next && typeof next === "object" && next !== null && "id" in next) {
-      setDraftOrder(next as DraftOrderCard);
+    const next = asOrderCard(payload.draft_order);
+
+    if (next) {
+      if (next.status === "submitted") {
+        sinkToSubmitted(next);
+        setDraftAnchorKey(replyKey);
+        return;
+      }
+
+      setDraftOrder(next);
       setDraftAnchorKey(replyKey);
       return;
     }
@@ -333,7 +407,7 @@ export function ChatPanel({ codeId, greeting }: { codeId: string; greeting: stri
           return;
         }
 
-        if (payload.error === "order_already_confirmed") {
+        if (payload.error === "confirm_pending" || payload.error === "order_already_confirmed") {
           addBubble("assistant", ORDER_ALREADY_CONFIRMED_REPLY);
           return;
         }
@@ -399,7 +473,7 @@ export function ChatPanel({ codeId, greeting }: { codeId: string; greeting: stri
         const payload = await jsonBody(response).catch(() => ({}) as Record<string, unknown>);
 
         if (payload.error === "already_submitted") {
-          setDraftOrder({ ...draftOrder, status: "submitted" });
+          sinkToSubmitted(draftOrder);
           addBubble("assistant", ALREADY_SUBMITTED_REPLY);
           return;
         }
@@ -414,16 +488,11 @@ export function ChatPanel({ codeId, greeting }: { codeId: string; greeting: stri
       }
 
       const payload = await jsonBody(response);
-      const order = payload.order as DraftOrderCard | undefined;
+      const order = asOrderCard(payload.order);
       const orderId = order && typeof order.id === "string" ? order.id : draftOrder.id;
       const success = `已提交给厨房（订单号末 6 位：${orderId.slice(-6)}）`;
 
-      if (order && typeof order === "object" && "id" in order) {
-        setDraftOrder({ ...order, status: "submitted" });
-      } else {
-        setDraftOrder({ ...draftOrder, status: "submitted" });
-      }
-
+      sinkToSubmitted(order ?? draftOrder);
       addBubble("assistant", success);
     } catch {
       addBubble("assistant", SUBMIT_FAILED_REPLY);
@@ -438,8 +507,9 @@ export function ChatPanel({ codeId, greeting }: { codeId: string; greeting: stri
     draftOrder !== null &&
     (draftOrder.status === "draft" ||
       draftOrder.status === "cancelled" ||
-      draftOrder.status === "confirmed" ||
-      draftOrder.status === "submitted");
+      draftOrder.status === "confirmed");
+
+  const submittedList = <SubmittedOrdersList orders={submittedOrders} />;
 
   const draftCard =
     showDraft && draftOrder ? (
@@ -466,7 +536,14 @@ export function ChatPanel({ codeId, greeting }: { codeId: string; greeting: stri
           {greeting}
         </div>
 
-        {draftAnchorKey === 0 ? draftCard : null}
+        {draftAnchorKey === 0 ? (
+          <>
+            {submittedList}
+            {draftCard}
+          </>
+        ) : (
+          submittedList
+        )}
 
         {bubbles.map((bubble) => (
           <div key={bubble.key} className="space-y-2">
