@@ -39,7 +39,12 @@ export const toolCallStatusEnum = pgEnum('tool_call_status', [
   // C10 加：规则不通过（忌口、超预算）。新值只能加在数组最后 —— 加在中间会生成 BEFORE '...'
   'rejected_rule',
 ]);
-export const orderStatusEnum = pgEnum('order_status', ['draft', 'confirmed']);
+export const orderStatusEnum = pgEnum('order_status', [
+  'draft',
+  'confirmed',
+  // C12 加：顾客让助手取消的草稿。新值只能加在数组最后
+  'cancelled',
+]);
 
 /** 组织（商家主体） */
 export const organizations = pgTable('organizations', {
@@ -243,6 +248,7 @@ export const menuItems = pgTable(
  * 订单。模型只能建 status=draft 的草稿；顾客点确认后服务端再核一次价，才改成 confirmed。
  *
  * 一个会话同时最多一张草稿（部分唯一索引）；一个会话最多一张正式单（由 apps/api 建草稿和确认时锁会话行保证）。
+ * 顾客让助手取消的草稿记为 cancelled（并记 cancelled_at），不再算草稿，之后可以新建草稿；cancelled 和 confirmed 都不能再改。
  */
 export const orders = pgTable(
   'orders',
@@ -260,6 +266,7 @@ export const orders = pgTable(
     /** 服务端按菜单核算的总价（分），不信模型也不信请求体 */
     totalCents: integer('total_cents').notNull(),
     confirmedAt: timestamp('confirmed_at', { withTimezone: true }),
+    cancelledAt: timestamp('cancelled_at', { withTimezone: true }),
     ...timestamps,
   },
   (table) => [
@@ -287,6 +294,7 @@ export const orderItems = pgTable(
     quantity: integer('quantity').notNull(),
     unitPriceCents: integer('unit_price_cents').notNull(),
     subtotalCents: integer('subtotal_cents').notNull(),
+    note: text('note'),
     sortOrder: integer('sort_order').notNull().default(0),
   },
   (table) => [

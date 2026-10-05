@@ -8,10 +8,20 @@ import { toolCalls, type Db } from "@agent-code/db";
 
 import { getMenuItem, getRestaurantMenu } from "./menu";
 import {
+  CANCEL_DRAFT_ORDER_DESCRIPTION,
+  CANCEL_DRAFT_ORDER_SCHEMA,
   CREATE_DRAFT_ORDER_DESCRIPTION,
   CREATE_DRAFT_ORDER_SCHEMA,
+  GET_DRAFT_ORDER_DESCRIPTION,
+  GET_DRAFT_ORDER_SCHEMA,
+  UPDATE_DRAFT_ORDER_DESCRIPTION,
+  UPDATE_DRAFT_ORDER_SCHEMA,
+  cancelDraftOrder,
   createDraftOrder,
+  getDraftOrderForTool,
+  updateDraftOrder,
   type DraftOrderArgs,
+  type UpdateDraftOrderArgs,
 } from "./order";
 import {
   RECOMMEND_ITEMS_DESCRIPTION,
@@ -24,7 +34,7 @@ import {
 /**
  * 本店的菜单、推荐和草稿订单工具。
  *
- * 餐厅**只从 context.restaurantId 拿**（服务端按会话查出来的），三个工具的参数里
+ * 餐厅**只从 context.restaurantId 拿**（服务端按会话查出来的），这些工具的参数里
  * 都没有餐厅 —— 模型多传一个 restaurant_id 会被参数校验直接拒掉。
  *
  * 菜单和价格查询直接复用 menu.ts / recommend.ts 里的函数，menu.ts 一个字都不用改。
@@ -102,6 +112,27 @@ export function createMenuToolRegistry(db: Db): ToolRegistry {
         const draftArgs = args as unknown as DraftOrderArgs;
         return createDraftOrder(db, context, draftArgs);
       },
+    },
+    {
+      name: "get_draft_order",
+      description: GET_DRAFT_ORDER_DESCRIPTION,
+      inputSchema: GET_DRAFT_ORDER_SCHEMA,
+      execute: async (_args, context) => getDraftOrderForTool(db, context),
+    },
+    {
+      name: "update_draft_order",
+      description: UPDATE_DRAFT_ORDER_DESCRIPTION,
+      inputSchema: UPDATE_DRAFT_ORDER_SCHEMA,
+      execute: async (args, context) => {
+        const updateArgs = args as unknown as UpdateDraftOrderArgs;
+        return updateDraftOrder(db, context, updateArgs);
+      },
+    },
+    {
+      name: "cancel_draft_order",
+      description: CANCEL_DRAFT_ORDER_DESCRIPTION,
+      inputSchema: CANCEL_DRAFT_ORDER_SCHEMA,
+      execute: async (_args, context) => cancelDraftOrder(db, context),
     },
   ]);
 }

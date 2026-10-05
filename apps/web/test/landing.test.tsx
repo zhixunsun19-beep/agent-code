@@ -306,7 +306,7 @@ describe("ChatPanel", () => {
     });
   });
 
-  it("确认 409 price_changed 显示请联系服务员，草稿卡片仍在", async () => {
+  it("确认 409 price_changed 显示菜品有变动，草稿卡片仍在", async () => {
     window.localStorage.setItem(SESSION_KEY, "sess-1");
 
     stubFetch((url: string) => {
@@ -323,11 +323,11 @@ describe("ChatPanel", () => {
     expect(await screen.findByText("确认下单")).toBeDefined();
     fireEvent.click(screen.getByText("确认下单"));
 
-    expect(await screen.findByText("有菜品价格变了，请联系服务员")).toBeDefined();
+    expect(await screen.findByText("菜品有变动，请让助手帮你更新一下订单再确认")).toBeDefined();
     expect(screen.getByText("确认下单")).toBeDefined();
   });
 
-  it("确认 409 item_unavailable 显示已下架，草稿卡片仍在", async () => {
+  it("确认 409 item_unavailable 显示菜品有变动，草稿卡片仍在", async () => {
     window.localStorage.setItem(SESSION_KEY, "sess-1");
 
     stubFetch((url: string) => {
@@ -344,7 +344,7 @@ describe("ChatPanel", () => {
     expect(await screen.findByText("确认下单")).toBeDefined();
     fireEvent.click(screen.getByText("确认下单"));
 
-    expect(await screen.findByText("有菜品已经下架了，请联系服务员")).toBeDefined();
+    expect(await screen.findByText("菜品有变动，请让助手帮你更新一下订单再确认")).toBeDefined();
     expect(screen.getByText("确认下单")).toBeDefined();
   });
 
@@ -437,7 +437,7 @@ describe("ChatPanel", () => {
     expect(await screen.findByText("确认下单")).toBeDefined();
     fireEvent.click(screen.getByText("确认下单"));
 
-    expect(await screen.findByText("有菜品价格变了，请联系服务员")).toBeDefined();
+    expect(await screen.findByText("菜品有变动，请让助手帮你更新一下订单再确认")).toBeDefined();
     const button = screen.getByText("确认下单");
     expect((button as HTMLButtonElement).disabled).toBe(true); // pragma: allowlist secret
 
@@ -495,6 +495,150 @@ describe("ChatPanel", () => {
     expect(screen.getByText("确认下单")).toBeDefined();
     expect((screen.getByText("确认下单") as HTMLButtonElement).disabled).toBe(true); // pragma: allowlist secret
   });
+
+
+describe("ChatPanel", () => {
+  it("备注显示：有备注的行显示备注，没备注的行不含备注", async () => {
+    window.localStorage.setItem(SESSION_KEY, "sess-1");
+
+    const draft = {
+      ...SAMPLE_DRAFT,
+      items: [
+        {
+          item_id: "item-1",
+          name: "米饭",
+          quantity: 1,
+          unit_price_cents: 300,
+          subtotal_cents: 300,
+        },
+        {
+          item_id: "item-2",
+          name: "清炒时蔬",
+          quantity: 1,
+          unit_price_cents: 2000,
+          subtotal_cents: 2000,
+          note: "不要香菜",
+        },
+      ],
+      total_cents: 2300,
+      bill_text: "x",
+    };
+
+    stubFetch(() => jsonResponse(200, { reply: "请核对", draft_order: draft }));
+
+    render(<LandingView code={baseCode} />);
+    typeAndSend("下单");
+
+    expect(await screen.findByText("确认下单")).toBeDefined();
+    const rows = screen.getAllByRole("row");
+    const rice = rows.find((row) => row.textContent?.includes("米饭"));
+    const veg = rows.find((row) => row.textContent?.includes("清炒时蔬"));
+    expect(veg?.textContent).toContain("备注：不要香菜");
+    expect(rice?.textContent).not.toContain("备注");
+  });
+
+  it("已取消：显示已取消，确认按钮消失", async () => {
+    window.localStorage.setItem(SESSION_KEY, "sess-1");
+
+    stubFetch(() =>
+      jsonResponse(200, {
+        reply: "好的，这份草稿不要了",
+        draft_order: { ...SAMPLE_DRAFT, status: "cancelled" },
+      }),
+    );
+
+    render(<LandingView code={baseCode} />);
+    typeAndSend("不要了");
+
+    expect(await screen.findByText("已取消")).toBeDefined();
+    expect(screen.queryByText("确认下单")).toBeNull();
+  });
+
+  it("改单后按钮恢复可点", async () => {
+    window.localStorage.setItem(SESSION_KEY, "sess-1");
+    let confirmCount = 0;
+
+    const updatedDraft = {
+      ...SAMPLE_DRAFT,
+      items: [
+        {
+          item_id: "item-1",
+          name: "米饭",
+          quantity: 1,
+          unit_price_cents: 400,
+          subtotal_cents: 400,
+        },
+      ],
+      total_cents: 400,
+      bill_text: "米饭 1 份 4 元\n合计：4 元",
+    };
+
+    let round = 0;
+    const fetchSpy = stubFetch((url: string) => {
+      if (typeof url === "string" && url.endsWith("/confirm")) {
+        confirmCount += 1;
+        if (confirmCount === 1) {
+          return jsonResponse(409, { error: "price_changed", item_ids: ["item-1"] });
+        }
+        return jsonResponse(200, {
+          order: { ...updatedDraft, status: "confirmed", bill_text: updatedDraft.bill_text },
+        });
+      }
+
+      round += 1;
+      if (round === 1) {
+        return jsonResponse(200, { reply: "请点确认下单", draft_order: SAMPLE_DRAFT });
+      }
+      return jsonResponse(200, { reply: "已改好", draft_order: updatedDraft });
+    });
+
+    render(<LandingView code={baseCode} />);
+    typeAndSend("就这样下单");
+
+    expect(await screen.findByText("确认下单")).toBeDefined();
+    fireEvent.click(screen.getByText("确认下单"));
+
+    expect(await screen.findByText("菜品有变动，请让助手帮你更新一下订单再确认")).toBeDefined();
+    expect((screen.getByText("确认下单") as HTMLButtonElement).disabled).toBe(true); // pragma: allowlist secret
+
+    typeAndSend("改一下");
+    expect(await screen.findByText("已改好")).toBeDefined();
+    await waitFor(() => {
+      expect((screen.getByText("确认下单") as HTMLButtonElement).disabled).toBe(false); // pragma: allowlist secret
+    });
+
+    fireEvent.click(screen.getByText("确认下单"));
+    expect(await screen.findByText(/已下单（订单号末 6 位：rder-1）/)).toBeDefined();
+
+    const confirmCalls = fetchSpy.mock.calls.filter(
+      (call) => typeof call[0] === "string" && call[0].endsWith("/confirm"),
+    );
+    expect(confirmCalls).toHaveLength(2);
+  });
+
+  it("确认 409 order_cancelled 显示提示且卡片消失", async () => {
+    window.localStorage.setItem(SESSION_KEY, "sess-1");
+
+    stubFetch((url: string) => {
+      if (typeof url === "string" && url.endsWith("/confirm")) {
+        return jsonResponse(409, { error: "order_cancelled" });
+      }
+
+      return jsonResponse(200, { reply: "请点确认下单", draft_order: SAMPLE_DRAFT });
+    });
+
+    render(<LandingView code={baseCode} />);
+    typeAndSend("就这样下单");
+
+    expect(await screen.findByText("确认下单")).toBeDefined();
+    fireEvent.click(screen.getByText("确认下单"));
+
+    expect(
+      await screen.findByText("这份草稿已经取消了，需要的话请让助手重新下单"),
+    ).toBeDefined();
+    expect(screen.queryByText("确认下单")).toBeNull();
+  });
+});
 
 describe("CodeErrorView", () => {
   it("invalid 显示「这个二维码无效，请联系服务员」", () => {
