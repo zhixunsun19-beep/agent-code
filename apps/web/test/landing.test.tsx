@@ -152,6 +152,37 @@ describe("LandingView", () => {
     fireEvent.click(screen.getByText("呼叫服务员"));
     expect(await screen.findByText("已叫过，服务员正在来")).toBeDefined();
   });
+
+  it("呼叫服务员：本地会话已失效时清掉并重建后成功", async () => {
+    window.localStorage.setItem(SESSION_KEY, "dead-session");
+    let staffHits = 0;
+    stubFetch((url, init) => {
+      if (typeof url === "string" && url === "/api/sessions" && init?.method === "POST") {
+        return jsonResponse(201, { sessionId: "fresh-session" });
+      }
+      if (typeof url === "string" && url.includes("/staff-requests") && init?.method === "POST") {
+        staffHits += 1;
+        if (url.includes("dead-session")) {
+          return jsonResponse(404, { error: "session_not_found" });
+        }
+        return jsonResponse(201, {
+          request: {
+            id: "sr-2",
+            already_open: false,
+            message: "已呼叫服务员，请稍候",
+          },
+        });
+      }
+      return jsonResponse(200, { reply: "ok" });
+    });
+
+    render(<LandingView code={baseCode} />);
+    fireEvent.click(screen.getByText("呼叫服务员"));
+
+    expect(await screen.findByText("已呼叫服务员，请稍候")).toBeDefined();
+    expect(staffHits).toBe(2);
+    expect(window.localStorage.getItem(SESSION_KEY)).toBe("fresh-session");
+  });
 });
 
 describe("ChatPanel", () => {

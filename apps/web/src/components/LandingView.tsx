@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 
 // 组件之间用相对路径：vitest 没有配 `@/` 别名解析，用别名测试会直接解析失败
-import { getOrCreateSessionId } from "../lib/session";
+import { clearSessionId, getOrCreateSessionId } from "../lib/session";
 import { ChatPanel } from "./ChatPanel";
 
 /** 字段和 C04 返回的 ResolvedCode 一致；web 这边自己定义一份，不跨包引后端类型 */
@@ -43,6 +43,15 @@ export function LandingView({ code }: { code: ResolvedCode }) {
     return () => window.clearTimeout(timer);
   }, [notice]);
 
+  async function postStaffRequest(sessionId: string): Promise<Response> {
+    return fetch(`/api/sessions/${sessionId}/staff-requests`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      // 故意塞假桌号：服务端必须忽略，只信 session
+      body: JSON.stringify({ tableId: "forged-table-id" }),
+    });
+  }
+
   async function handleCallStaff() {
     if (calling) {
       return;
@@ -51,19 +60,25 @@ export function LandingView({ code }: { code: ResolvedCode }) {
     setCalling(true);
 
     try {
-      const sessionId = await getOrCreateSessionId(code.code);
+      let sessionId = await getOrCreateSessionId(code.code);
 
       if (!sessionId) {
         setNotice("呼叫失败，请稍后再试");
         return;
       }
 
-      const response = await fetch(`/api/sessions/${sessionId}/staff-requests`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        // 故意塞假桌号：服务端必须忽略，只信 session
-        body: JSON.stringify({ tableId: "forged-table-id" }),
-      });
+      let response = await postStaffRequest(sessionId);
+
+      // 库重置后 localStorage 里可能是死会话：清掉再建一次（同 ChatPanel）
+      if (response.status === 404) {
+        clearSessionId(code.code);
+        sessionId = await getOrCreateSessionId(code.code);
+        if (!sessionId) {
+          setNotice("呼叫失败，请稍后再试");
+          return;
+        }
+        response = await postStaffRequest(sessionId);
+      }
 
       if (!response.ok) {
         setNotice("呼叫失败，请稍后再试");
