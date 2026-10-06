@@ -5,8 +5,10 @@ import { and, asc, eq } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 
 import { extractBearerToken, isAdminTokenValid } from "./auth";
-import { listKitchenOrders } from "./order";
+import { registerAdminMenuRoutes } from "./admin-menu";
+import { advanceOrderProgress, listKitchenOrders } from "./order";
 import { registerQrRoutes } from "./qr";
+import { registerAdminStaffRoutes } from "./staff";
 
 const CODE_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
 const CODE_LENGTH = 6;
@@ -409,6 +411,12 @@ export function registerAdminRoutes(app: FastifyInstance, options: AdminOptions)
       // 二维码下载接口挂在同一个作用域里，自动继承上面的 token 校验
       registerQrRoutes(scope, { db, webBaseUrl });
 
+      // C15a：呼叫服务员列表 / 已处理
+      registerAdminStaffRoutes(scope, { db });
+
+      // C15c：菜单管理
+      registerAdminMenuRoutes(scope, { db });
+
       scope.get<{ Querystring: { restaurantId?: string } }>(
         "/orders",
         {
@@ -427,6 +435,50 @@ export function registerAdminRoutes(app: FastifyInstance, options: AdminOptions)
             restaurantId: request.query.restaurantId,
           });
           reply.send({ orders: kitchenOrders });
+        },
+      );
+
+      scope.post<{
+        Params: { orderId: string };
+        Body: { status: "preparing" | "ready" | "served" };
+      }>(
+        "/orders/:orderId/progress",
+        {
+          schema: {
+            params: {
+              type: "object",
+              required: ["orderId"],
+              additionalProperties: false,
+              properties: { orderId: { type: "string", format: "uuid" } },
+            },
+            body: {
+              type: "object",
+              required: ["status"],
+              additionalProperties: false,
+              properties: {
+                status: { type: "string", enum: ["preparing", "ready", "served"] },
+              },
+            },
+          },
+        },
+        async (request, reply) => {
+          const result = await advanceOrderProgress(
+            db,
+            request.params.orderId,
+            request.body.status,
+          );
+
+          if (result.status === "order_not_found") {
+            reply.code(404).send({ error: "order_not_found" });
+            return;
+          }
+
+          if (result.status === "invalid_transition") {
+            reply.code(409).send({ error: "invalid_transition" });
+            return;
+          }
+
+          reply.send({ order: result.order });
         },
       );
     },

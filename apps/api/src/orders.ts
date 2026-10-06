@@ -36,8 +36,8 @@ export function registerOrderRoutes(app: FastifyInstance, options: { db: Db }): 
         return;
       }
 
-      if (result.status === "disabled") { // pragma: allowlist secret
-        reply.code(410).send({ error: "code_disabled" }); // pragma: allowlist secret
+      if (result.status === "disabled") {
+        reply.code(410).send({ error: "code_disabled" });
         return;
       }
 
@@ -63,8 +63,8 @@ export function registerOrderRoutes(app: FastifyInstance, options: { db: Db }): 
         return;
       }
 
-      if (result.status === "disabled") { // pragma: allowlist secret
-        reply.code(410).send({ error: "code_disabled" }); // pragma: allowlist secret
+      if (result.status === "disabled") {
+        reply.code(410).send({ error: "code_disabled" });
         return;
       }
 
@@ -134,8 +134,8 @@ export function registerOrderRoutes(app: FastifyInstance, options: { db: Db }): 
         return;
       }
 
-      if (result.status === "disabled") { // pragma: allowlist secret
-        reply.code(410).send({ error: "code_disabled" }); // pragma: allowlist secret
+      if (result.status === "disabled") {
+        reply.code(410).send({ error: "code_disabled" });
         return;
       }
 

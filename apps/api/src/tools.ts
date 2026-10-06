@@ -14,11 +14,13 @@ import {
   CREATE_DRAFT_ORDER_SCHEMA,
   GET_DRAFT_ORDER_DESCRIPTION,
   GET_DRAFT_ORDER_SCHEMA,
+  KITCHEN_STATUS_LABEL_ZH,
   UPDATE_DRAFT_ORDER_DESCRIPTION,
   UPDATE_DRAFT_ORDER_SCHEMA,
   cancelDraftOrder,
   createDraftOrder,
   getDraftOrderForTool,
+  loadSubmittedOrders,
   updateDraftOrder,
   type DraftOrderArgs,
   type UpdateDraftOrderArgs,
@@ -30,6 +32,7 @@ import {
   loadPricedItems,
   type RecommendArgs,
 } from "./recommend";
+import { createStaffRequest } from "./staff";
 
 /**
  * 本店的菜单、推荐和草稿订单工具。
@@ -134,6 +137,60 @@ export function createMenuToolRegistry(db: Db): ToolRegistry {
       description: CANCEL_DRAFT_ORDER_DESCRIPTION,
       inputSchema: CANCEL_DRAFT_ORDER_SCHEMA,
       execute: async (_args, context) => cancelDraftOrder(db, context),
+    },
+    {
+      name: "call_staff",
+      description:
+        "替顾客呼叫服务员。与界面「呼叫服务员」按钮同一套逻辑：本会话已有未处理呼叫时不会重复新建。不要传 tableId / restaurantId（桌号只从会话解析）。可选 note（最多 50 字）。成功时告诉顾客已帮你叫服务员；already_open 时说已叫过、服务员正在来。",
+      inputSchema: {
+        type: "object",
+        properties: {
+          note: {
+            type: "string",
+            maxLength: 50,
+            description: "可选备注，最多 50 字",
+          },
+        },
+        additionalProperties: false,
+      },
+      execute: async (args, context) => {
+        // tableId / restaurantId 因 additionalProperties:false 会被拒；即便绕过也只信 session
+        const note = typeof args.note === "string" ? args.note : undefined;
+        const result = await createStaffRequest(db, context.sessionId, { note });
+
+        if (result.status === "session_not_found" || result.status === "code_disabled") {
+          return { kind: "not_found", errorCode: "session_not_found" };
+        }
+
+        return {
+          kind: "ok",
+          data: {
+            already_open: result.request.already_open,
+            message: result.request.message,
+            status: result.request.status,
+          },
+        };
+      },
+    },
+    {
+      name: "get_order_status",
+      description:
+        "查询本会话已提交给厨房的订单进度（只读）。返回每张单的订单号末 6 位、status、progress_label（已提交/制作中/可取餐/已完成）。不需要任何参数。不要传 sessionId / tableId。没有已交厨房的单时 orders 为空数组。",
+      inputSchema: { type: "object", properties: {}, additionalProperties: false },
+      execute: async (_args, context) => {
+        const submitted = await loadSubmittedOrders(db, context.sessionId);
+        return {
+          kind: "ok",
+          data: {
+            orders: submitted.map((order) => ({
+              order_id_tail: order.id.slice(-6),
+              status: order.status,
+              progress_label:
+                order.progress_label ?? KITCHEN_STATUS_LABEL_ZH[order.status] ?? order.status,
+            })),
+          },
+        };
+      },
     },
   ]);
 }

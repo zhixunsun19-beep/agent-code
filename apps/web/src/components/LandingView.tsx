@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 
 // 组件之间用相对路径：vitest 没有配 `@/` 别名解析，用别名测试会直接解析失败
+import { getOrCreateSessionId } from "../lib/session";
 import { ChatPanel } from "./ChatPanel";
 
 /** 字段和 C04 返回的 ResolvedCode 一致；web 这边自己定义一份，不跨包引后端类型 */
@@ -23,6 +24,7 @@ const QUICK_ACTIONS = ["看菜单", "帮我推荐", "我有忌口", "我的订�
 
 export function LandingView({ code }: { code: ResolvedCode }) {
   const [notice, setNotice] = useState<string | null>(null);
+  const [calling, setCalling] = useState(false);
 
   const tableLabel = code.table?.label ?? null;
 
@@ -41,6 +43,53 @@ export function LandingView({ code }: { code: ResolvedCode }) {
     return () => window.clearTimeout(timer);
   }, [notice]);
 
+  async function handleCallStaff() {
+    if (calling) {
+      return;
+    }
+
+    setCalling(true);
+
+    try {
+      const sessionId = await getOrCreateSessionId(code.code);
+
+      if (!sessionId) {
+        setNotice("呼叫失败，请稍后再试");
+        return;
+      }
+
+      const response = await fetch(`/api/sessions/${sessionId}/staff-requests`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        // 故意塞假桌号：服务端必须忽略，只信 session
+        body: JSON.stringify({ tableId: "forged-table-id" }),
+      });
+
+      if (!response.ok) {
+        setNotice("呼叫失败，请稍后再试");
+        return;
+      }
+
+      const payload = (await response.json()) as {
+        request?: { message?: string; already_open?: boolean };
+      };
+      const message = payload.request?.message;
+
+      if (typeof message === "string" && message.length > 0) {
+        setNotice(message);
+        return;
+      }
+
+      setNotice(
+        payload.request?.already_open ? "已叫过，服务员正在来" : "已呼叫服务员，请稍候",
+      );
+    } catch {
+      setNotice("呼叫失败，请稍后再试");
+    } finally {
+      setCalling(false);
+    }
+  }
+
   return (
     <div className="flex h-dvh flex-col bg-neutral-50">
       {/* 顶部：餐厅名 · 桌号 · 营业状态 */}
@@ -58,13 +107,24 @@ export function LandingView({ code }: { code: ResolvedCode }) {
       {/* 中间：对话区（欢迎语 + 问答），占满中间并自己滚动 */}
       <ChatPanel codeId={code.code} greeting={greeting} />
 
-      {/* 底部：四个快捷按钮，照旧只提示「即将上线」，不发任何请求 */}
+      {/* 底部：呼叫服务员 + 四个快捷按钮（快捷仍「即将上线」） */}
       <footer className="space-y-3 border-t border-neutral-200 bg-white px-4 py-3">
         {notice ? (
           <p role="status" className="text-center text-sm text-neutral-500">
             {notice}
           </p>
         ) : null}
+
+        <button
+          type="button"
+          onClick={() => {
+            void handleCallStaff();
+          }}
+          disabled={calling}
+          className="w-full rounded-xl border border-neutral-800 bg-neutral-900 px-3 py-2.5 text-sm font-medium text-white disabled:opacity-60"
+        >
+          {calling ? "呼叫中…" : "呼叫服务员"}
+        </button>
 
         <div className="grid grid-cols-2 gap-2">
           {QUICK_ACTIONS.map((action) => (

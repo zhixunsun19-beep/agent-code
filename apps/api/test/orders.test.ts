@@ -1316,21 +1316,21 @@ describe("C11c：码停用后确认", () => {
     const orderId: string = drafted.json().draft_order.id;
     const before = await snapshot(orderId);
 
-    await db.update(agentCodes).set({ status: "disabled" }).where(eq(agentCodes.id, TEMP.codeRowId)); // pragma: allowlist secret
+    await db.update(agentCodes).set({ status: "disabled" }).where(eq(agentCodes.id, TEMP.codeRowId));
     try {
       const response = await confirmOrder(sessionId, orderId);
       expect(response.statusCode).toBe(410);
-      expect(response.json()).toEqual({ error: "code_disabled" }); // pragma: allowlist secret
+      expect(response.json()).toEqual({ error: "code_disabled" });
       expect(await snapshot(orderId)).toEqual(before);
     } finally {
       await db.update(agentCodes).set({ status: "active" }).where(eq(agentCodes.id, TEMP.codeRowId));
     }
 
-    await db.update(agents).set({ status: "disabled" }).where(eq(agents.id, TEMP.agentId)); // pragma: allowlist secret
+    await db.update(agents).set({ status: "disabled" }).where(eq(agents.id, TEMP.agentId));
     try {
       const response = await confirmOrder(sessionId, orderId);
       expect(response.statusCode).toBe(410);
-      expect(response.json()).toEqual({ error: "code_disabled" }); // pragma: allowlist secret
+      expect(response.json()).toEqual({ error: "code_disabled" });
       expect(await snapshot(orderId)).toEqual(before);
     } finally {
       await db.update(agents).set({ status: "active" }).where(eq(agents.id, TEMP.agentId));
@@ -2063,6 +2063,8 @@ describe("C12：改草稿、备注、取消", () => {
       "get_draft_order",
       "update_draft_order",
       "cancel_draft_order",
+      "call_staff",
+      "get_order_status",
     ]);
     expect(names.some((name) => name.includes("confirm"))).toBe(false);
 
