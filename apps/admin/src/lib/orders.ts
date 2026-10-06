@@ -12,9 +12,12 @@ export type KitchenOrderItem = {
   note?: string | null;
 };
 
+/** C15b：厨房进度扩展同一 status 字段 */
+export type KitchenOrderStatus = "submitted" | "preparing" | "ready" | "served";
+
 export type KitchenOrder = {
   id: string;
-  status: "submitted";
+  status: KitchenOrderStatus;
   submitted_at: string | null;
   total_cents: number;
   party_size: number;
@@ -23,6 +26,14 @@ export type KitchenOrder = {
   order_id_tail: string;
   table_label: string | null;
   items: KitchenOrderItem[];
+};
+
+export type StaffRequestRow = {
+  id: string;
+  table_label: string | null;
+  created_at: string;
+  type: "call_staff";
+  status: "open";
 };
 
 /** 和顾客端一致：整元不带小数，有角分保留两位 */

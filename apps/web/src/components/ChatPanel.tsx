@@ -7,7 +7,7 @@ import { clearSessionId, getOrCreateSessionId } from "../lib/session";
 
 /** 和后端的 MODEL_UNAVAILABLE_REPLY 保持一致（前端不跨包引后端代码） */
 const MODEL_UNAVAILABLE_REPLY = "助手暂时开小差了，请稍后再试";
-const CODE_DISABLED_REPLY = "这个二维码已停用，请联系服务员"; // pragma: allowlist secret // pragma: allowlist secret
+const CODE_DISABLED_REPLY = "这个二维码已停用，请联系服务员";
 const CONFIRM_FAILED_REPLY = "下单没成功，请稍后再试";
 const SUBMIT_FAILED_REPLY = "提交没成功，请稍后再试";
 const ITEM_UNAVAILABLE_REPLY = "有的菜现在点不了，请再跟助手说一遍";
@@ -25,8 +25,9 @@ type ChatBubble = {
 
 export type DraftOrderCard = {
   id: string;
-  status: "draft" | "confirmed" | "cancelled" | "submitted";
+  status: "draft" | "confirmed" | "cancelled" | "submitted" | "preparing" | "ready" | "served";
   remaining_seconds?: number;
+  progress_label?: string;
   party_size: number;
   items: Array<{
     item_id: string;
@@ -77,25 +78,39 @@ function SubmittedOrdersList({ orders }: { orders: DraftOrderCard[] }) {
   return (
     <div className="space-y-2">
       <p className="text-xs text-neutral-500">已提交订单</p>
-      {orders.map((order) => (
-        <div
-          key={order.id}
-          className="max-w-[85%] rounded-2xl border border-neutral-200 bg-neutral-50 px-3 py-3 text-sm text-neutral-800"
-        >
-          <p>已提交给厨房（订单号末 6 位：{order.id.slice(-6)}）</p>
-          <ul className="mt-2 space-y-1">
-            {order.items.map((item) => (
-              <li key={`${order.id}-${item.item_id}`}>
-                {item.name} × {item.quantity}
-                {item.note ? (
-                  <span className="block text-xs text-neutral-500">备注：{item.note}</span>
-                ) : null}
-              </li>
-            ))}
-          </ul>
-          <p className="mt-2">合计：{formatYuan(order.total_cents)} 元</p>
-        </div>
-      ))}
+      {orders.map((order) => {
+        const progress =
+          order.progress_label ??
+          (order.status === "preparing"
+            ? "制作中"
+            : order.status === "ready"
+              ? "可取餐"
+              : order.status === "served"
+                ? "已完成"
+                : "已提交");
+
+        return (
+          <div
+            key={order.id}
+            className="max-w-[85%] rounded-2xl border border-neutral-200 bg-neutral-50 px-3 py-3 text-sm text-neutral-800"
+          >
+            <p>
+              {progress}（订单号末 6 位：{order.id.slice(-6)}）
+            </p>
+            <ul className="mt-2 space-y-1">
+              {order.items.map((item) => (
+                <li key={`${order.id}-${item.item_id}`}>
+                  {item.name} × {item.quantity}
+                  {item.note ? (
+                    <span className="block text-xs text-neutral-500">备注：{item.note}</span>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+            <p className="mt-2">合计：{formatYuan(order.total_cents)} 元</p>
+          </div>
+        );
+      })}
     </div>
   );
 }
@@ -158,8 +173,8 @@ function DraftOrderCardView({
         <button
           type="button"
           onClick={onConfirm}
-          disabled={busy || confirmBlocked} // pragma: allowlist secret
-          className="mt-3 w-full rounded-xl bg-neutral-900 px-4 py-2 text-sm text-white disabled:bg-neutral-300" // pragma: allowlist secret
+          disabled={busy || confirmBlocked}
+          className="mt-3 w-full rounded-xl bg-neutral-900 px-4 py-2 text-sm text-white disabled:bg-neutral-300"
         >
           确认下单
         </button>
@@ -168,8 +183,8 @@ function DraftOrderCardView({
         <button
           type="button"
           onClick={onSubmit}
-          disabled={busy} // pragma: allowlist secret
-          className="mt-3 w-full rounded-xl bg-neutral-900 px-4 py-2 text-sm text-white disabled:bg-neutral-300" // pragma: allowlist secret
+          disabled={busy}
+          className="mt-3 w-full rounded-xl bg-neutral-900 px-4 py-2 text-sm text-white disabled:bg-neutral-300"
         >
           提交给厨房
         </button>
@@ -328,7 +343,7 @@ export function ChatPanel({ codeId, greeting }: { codeId: string; greeting: stri
       }
 
       if (response.status === 410) {
-        addBubble("assistant", CODE_DISABLED_REPLY); // pragma: allowlist secret
+        addBubble("assistant", CODE_DISABLED_REPLY);
         return;
       }
 
@@ -376,7 +391,7 @@ export function ChatPanel({ codeId, greeting }: { codeId: string; greeting: stri
 
       if (response.status === 410) {
         setConfirmBlocked(true);
-        addBubble("assistant", CODE_DISABLED_REPLY); // pragma: allowlist secret
+        addBubble("assistant", CODE_DISABLED_REPLY);
         return;
       }
 
@@ -465,7 +480,7 @@ export function ChatPanel({ codeId, greeting }: { codeId: string; greeting: stri
       });
 
       if (response.status === 410) {
-        addBubble("assistant", CODE_DISABLED_REPLY); // pragma: allowlist secret
+        addBubble("assistant", CODE_DISABLED_REPLY);
         return;
       }
 
@@ -590,8 +605,8 @@ export function ChatPanel({ codeId, greeting }: { codeId: string; greeting: stri
         />
         <button
           type="submit"
-          disabled={!canSend} // pragma: allowlist secret
-          className="shrink-0 rounded-xl bg-neutral-900 px-4 py-2 text-sm text-white disabled:bg-neutral-300" // pragma: allowlist secret
+          disabled={!canSend}
+          className="shrink-0 rounded-xl bg-neutral-900 px-4 py-2 text-sm text-white disabled:bg-neutral-300"
         >
           发送
         </button>

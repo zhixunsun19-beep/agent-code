@@ -10,6 +10,15 @@ function jsonResponse(status: number, payload: unknown): FakeResponse {
   return { ok: status >= 200 && status < 300, status, json: async () => payload };
 }
 
+function boardFetch(ordersPayload: unknown, staffPayload: unknown = { requests: [] }) {
+  return vi.fn().mockImplementation((url: string) => {
+    if (typeof url === "string" && url.includes("/staff-requests")) {
+      return Promise.resolve(jsonResponse(200, staffPayload));
+    }
+    return Promise.resolve(jsonResponse(200, ordersPayload));
+  });
+}
+
 const SAMPLE_ORDER = {
   id: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeee123456",
   status: "submitted" as const,
@@ -66,8 +75,8 @@ describe("OrdersBoard", () => {
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
-  it("保存 token 后立刻请求 /api/admin/orders，header 含 Bearer", async () => {
-    const fetchSpy = vi.fn().mockResolvedValue(jsonResponse(200, { orders: [] }));
+  it("保存 token 后立刻请求 orders 与 staff-requests，header 含 Bearer", async () => {
+    const fetchSpy = boardFetch({ orders: [] });
     vi.stubGlobal("fetch", fetchSpy);
 
     render(<OrdersBoard />);
@@ -78,18 +87,22 @@ describe("OrdersBoard", () => {
     fireEvent.click(screen.getByText("保存并查看"));
 
     await waitFor(() => {
-      expect(fetchSpy).toHaveBeenCalled();
+      expect(fetchSpy.mock.calls.length).toBeGreaterThanOrEqual(2);
     });
 
-    const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
-    expect(url).toBe("/api/admin/orders");
-    expect(init.headers).toEqual({ Authorization: "Bearer test-token-c13" });
+    const urls = fetchSpy.mock.calls.map((call) => call[0] as string);
+    expect(urls).toContain("/api/admin/orders");
+    expect(urls).toContain("/api/admin/staff-requests");
+    const ordersCall = fetchSpy.mock.calls.find((call) => call[0] === "/api/admin/orders");
+    expect(ordersCall?.[1]).toMatchObject({
+      headers: { Authorization: "Bearer test-token-c13" },
+    });
     expect(window.sessionStorage.getItem(ADMIN_TOKEN_KEY)).toBe("test-token-c13");
   });
 
   it("挂载后假定时器快进 5s 再请求；卸载后不再请求", async () => {
     vi.useFakeTimers();
-    const fetchSpy = vi.fn().mockResolvedValue(jsonResponse(200, { orders: [] }));
+    const fetchSpy = boardFetch({ orders: [] });
     vi.stubGlobal("fetch", fetchSpy);
 
     window.sessionStorage.setItem(ADMIN_TOKEN_KEY, "poll-token");
@@ -98,25 +111,40 @@ describe("OrdersBoard", () => {
     await act(async () => {
       await Promise.resolve();
     });
-    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    // 每次轮询并行拉 orders + staff-requests
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(ORDERS_POLL_MS);
     });
-    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    expect(fetchSpy).toHaveBeenCalledTimes(4);
 
     unmount();
     await act(async () => {
       await vi.advanceTimersByTimeAsync(ORDERS_POLL_MS * 2);
     });
-    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    expect(fetchSpy).toHaveBeenCalledTimes(4);
   });
 
-  it("mock 返回一单：出现末 6 位与合计；空数组显示暂无", async () => {
-    const fetchSpy = vi
-      .fn()
-      .mockResolvedValueOnce(jsonResponse(200, { orders: [SAMPLE_ORDER] }))
-      .mockResolvedValueOnce(jsonResponse(200, { orders: [] }));
+  it("mock 返回一单：出现末 6 位与合计；空数组显示暂无；呼叫区可见", async () => {
+    const fetchSpy = vi.fn().mockImplementation((url: string) => {
+      if (typeof url === "string" && url.includes("/staff-requests")) {
+        return Promise.resolve(
+          jsonResponse(200, {
+            requests: [
+              {
+                id: "staff-1",
+                table_label: "3",
+                created_at: "2026-10-05T10:00:00.000Z",
+                type: "call_staff",
+                status: "open",
+              },
+            ],
+          }),
+        );
+      }
+      return Promise.resolve(jsonResponse(200, { orders: [SAMPLE_ORDER] }));
+    });
     vi.stubGlobal("fetch", fetchSpy);
     window.sessionStorage.setItem(ADMIN_TOKEN_KEY, "list-token");
 
@@ -127,14 +155,20 @@ describe("OrdersBoard", () => {
     });
     expect(screen.getByText(/合计 19 元/)).toBeDefined();
     expect(screen.getByText("拍黄瓜")).toBeDefined();
+    expect(screen.getByText("呼叫")).toBeDefined();
+    expect(screen.getByText(/呼叫服务员/)).toBeDefined();
+    expect(screen.getByText("已处理")).toBeDefined();
 
     unmount();
+    const emptyFetch = boardFetch({ orders: [] }, { requests: [] });
+    vi.stubGlobal("fetch", emptyFetch);
     window.sessionStorage.setItem(ADMIN_TOKEN_KEY, "empty-token");
     render(<OrdersBoard />);
 
     await waitFor(() => {
       expect(screen.getByText("暂无已提交订单")).toBeDefined();
     });
+    expect(screen.getByText("暂无待处理呼叫")).toBeDefined();
   });
 
   it("mock 401：提示重新输入", async () => {

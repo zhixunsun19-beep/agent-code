@@ -140,7 +140,7 @@ export type OrderLineView = {
 
 export type OrderView = {
   id: string;
-  status: "draft" | "confirmed" | "cancelled" | "submitted";
+  status: "draft" | "confirmed" | "cancelled" | KitchenOrderStatus;
   party_size: number;
   items: OrderLineView[];
   total_cents: number;
@@ -149,6 +149,31 @@ export type OrderView = {
   submitted_at?: string;
   remaining_seconds?: number;
 };
+
+/** C15b：已交厨房后的进度（扩展同一 status，不用 kitchen_status 字段） */
+export const KITCHEN_STATUSES = ["submitted", "preparing", "ready", "served"] as const;
+export type KitchenOrderStatus = (typeof KITCHEN_STATUSES)[number];
+
+export const KITCHEN_STATUS_LABEL_ZH: Record<KitchenOrderStatus, string> = {
+  submitted: "已提交",
+  preparing: "制作中",
+  ready: "可取餐",
+  served: "已完成",
+};
+
+export function isKitchenStatus(status: string): status is KitchenOrderStatus {
+  return (KITCHEN_STATUSES as readonly string[]).includes(status);
+}
+
+/** 合法顺推：submitted→preparing→ready→served；其它为非法 */
+export function nextKitchenStatus(
+  current: KitchenOrderStatus,
+): Exclude<KitchenOrderStatus, "submitted"> | null {
+  if (current === "submitted") return "preparing";
+  if (current === "preparing") return "ready";
+  if (current === "ready") return "served";
+  return null;
+}
 
 type PricedLine = { row: PricedItem; quantity: number; subtotalCents: number; note?: string | null };
 
@@ -252,7 +277,7 @@ export function evaluateLineItems(items: RecommendItemArg[], rows: PricedItem[])
 function toOrderView(
   order: {
     id: string;
-    status: "draft" | "confirmed" | "cancelled" | "submitted";
+    status: "draft" | "confirmed" | "cancelled" | KitchenOrderStatus;
     partySize: number;
     totalCents: number;
     confirmedAt?: Date | null;
@@ -460,7 +485,8 @@ export async function loadSubmittedOrder(
 /** 已提交订单摘要（顾客页列表 / 系统提示） */
 export type SubmittedOrderSummary = {
   id: string;
-  status: "submitted";
+  status: KitchenOrderStatus;
+  progress_label: string;
   party_size: number;
   items: OrderLineView[];
   total_cents: number;
@@ -468,7 +494,7 @@ export type SubmittedOrderSummary = {
   submitted_at?: string;
 };
 
-/** 本会话全部已提交给厨房的单，按 submitted_at 降序 */
+/** 本会话全部已提交给厨房的单（含进度态），按 submitted_at 降序 */
 export async function loadSubmittedOrders(
   db: Db,
   sessionId: string,
@@ -486,7 +512,7 @@ export async function loadSubmittedOrders(
       submittedAt: orders.submittedAt,
     })
     .from(orders)
-    .where(and(eq(orders.sessionId, sessionId), eq(orders.status, "submitted")))
+    .where(and(eq(orders.sessionId, sessionId), inArray(orders.status, [...KITCHEN_STATUSES])))
     .orderBy(desc(orders.submittedAt), desc(orders.createdAt));
 
   const result: SubmittedOrderSummary[] = [];
@@ -494,9 +520,11 @@ export async function loadSubmittedOrders(
   for (const row of rows) {
     const lines = await loadOrderLines(db, row.id);
     const view = toOrderView(row, lines, now);
+    const kitchenStatus = isKitchenStatus(view.status) ? view.status : "submitted";
     result.push({
       id: view.id,
-      status: "submitted",
+      status: kitchenStatus,
+      progress_label: KITCHEN_STATUS_LABEL_ZH[kitchenStatus],
       party_size: view.party_size,
       items: view.items,
       total_cents: view.total_cents,
@@ -849,7 +877,7 @@ export async function updateDraftOrder(
       const [submitted] = await tx
         .select({ id: orders.id })
         .from(orders)
-        .where(and(eq(orders.sessionId, context.sessionId), eq(orders.status, "submitted")))
+        .where(and(eq(orders.sessionId, context.sessionId), inArray(orders.status, [...KITCHEN_STATUSES])))
         .limit(1);
 
       if (submitted) {
@@ -962,7 +990,7 @@ export async function cancelDraftOrder(
       const [submitted] = await tx
         .select({ id: orders.id })
         .from(orders)
-        .where(and(eq(orders.sessionId, context.sessionId), eq(orders.status, "submitted")))
+        .where(and(eq(orders.sessionId, context.sessionId), inArray(orders.status, [...KITCHEN_STATUSES])))
         .limit(1);
 
       if (submitted) {
@@ -1062,7 +1090,7 @@ export async function confirmDraftOrder(
       return { status: "already_confirmed" };
     }
 
-    if (row.status === "submitted") {
+    if (isKitchenStatus(row.status)) {
       return { status: "already_confirmed" };
     }
 
@@ -1218,6 +1246,10 @@ export async function submitOrder(
       return { status: "already_submitted" };
     }
 
+    if (isKitchenStatus(row.status)) {
+      return { status: "already_submitted" };
+    }
+
     if (row.status !== "confirmed") {
       return { status: "order_not_found" };
     }
@@ -1255,7 +1287,7 @@ export type KitchenOrderItem = {
 
 export type KitchenOrderRow = {
   id: string;
-  status: "submitted";
+  status: KitchenOrderStatus;
   submitted_at: string | null;
   total_cents: number;
   party_size: number;
@@ -1266,7 +1298,7 @@ export type KitchenOrderRow = {
   items: KitchenOrderItem[];
 };
 
-/** 厨房列表：先懒提升再只返回 submitted（含桌号与行项目） */
+/** 厨房列表：先懒提升再返回已交厨房各进度态（含桌号与行项目） */
 export async function listKitchenOrders(
   db: Db,
   options: { restaurantId?: string } = {},
@@ -1278,7 +1310,7 @@ export async function listKitchenOrders(
     now,
   );
 
-  const filters = [eq(orders.status, "submitted")];
+  const filters = [inArray(orders.status, [...KITCHEN_STATUSES])];
 
   if (options.restaurantId) {
     filters.push(eq(orders.restaurantId, options.restaurantId));
@@ -1334,16 +1366,123 @@ export async function listKitchenOrders(
     itemsByOrder.set(line.orderId, list);
   }
 
-  return rows.map((row) => ({
-    id: row.id,
-    status: "submitted" as const,
-    submitted_at: row.submittedAt ? row.submittedAt.toISOString() : null,
-    total_cents: row.totalCents,
-    party_size: row.partySize,
-    session_id: row.sessionId,
-    restaurant_id: row.restaurantId,
-    order_id_tail: row.id.slice(-6),
-    table_label: row.tableLabel ?? null,
-    items: itemsByOrder.get(row.id) ?? [],
-  }));
+  return rows.map((row) => {
+    const status = isKitchenStatus(row.status) ? row.status : "submitted";
+    return {
+      id: row.id,
+      status,
+      submitted_at: row.submittedAt ? row.submittedAt.toISOString() : null,
+      total_cents: row.totalCents,
+      party_size: row.partySize,
+      session_id: row.sessionId,
+      restaurant_id: row.restaurantId,
+      order_id_tail: row.id.slice(-6),
+      table_label: row.tableLabel ?? null,
+      items: itemsByOrder.get(row.id) ?? [],
+    };
+  });
+}
+
+export type AdvanceOrderProgressResult =
+  | { status: "ok"; order: KitchenOrderRow }
+  | { status: "order_not_found" }
+  | { status: "invalid_transition" };
+
+/**
+ * Admin 推进厨房进度：只允许顺推一级。
+ * body 目标 status 必须等于 current 的 next，否则 409。
+ */
+export async function advanceOrderProgress(
+  db: Db,
+  orderId: string,
+  targetStatus: "preparing" | "ready" | "served",
+): Promise<AdvanceOrderProgressResult> {
+  if (!UUID_PATTERN.test(orderId)) {
+    return { status: "order_not_found" };
+  }
+
+  return db.transaction(async (tx) => {
+    const [row] = await tx
+      .select({
+        id: orders.id,
+        status: orders.status,
+        submittedAt: orders.submittedAt,
+        totalCents: orders.totalCents,
+        partySize: orders.partySize,
+        sessionId: orders.sessionId,
+        restaurantId: orders.restaurantId,
+        tableId: orders.tableId,
+      })
+      .from(orders)
+      .where(eq(orders.id, orderId))
+      .for("update")
+      .limit(1);
+
+    if (!row || !isKitchenStatus(row.status)) {
+      return { status: "order_not_found" };
+    }
+
+    const expected = nextKitchenStatus(row.status);
+
+    if (expected !== targetStatus) {
+      return { status: "invalid_transition" };
+    }
+
+    const [updated] = await tx
+      .update(orders)
+      .set({ status: targetStatus })
+      .where(and(eq(orders.id, orderId), eq(orders.status, row.status)))
+      .returning({
+        id: orders.id,
+        status: orders.status,
+        submittedAt: orders.submittedAt,
+        totalCents: orders.totalCents,
+        partySize: orders.partySize,
+        sessionId: orders.sessionId,
+        restaurantId: orders.restaurantId,
+        tableId: orders.tableId,
+      });
+
+    if (!updated || !isKitchenStatus(updated.status)) {
+      return { status: "invalid_transition" };
+    }
+
+    const [tableRow] = updated.tableId
+      ? await tx
+          .select({ label: tables.label })
+          .from(tables)
+          .where(eq(tables.id, updated.tableId))
+          .limit(1)
+      : [undefined];
+
+    const lines = await loadOrderLines(tx as unknown as Db, updated.id);
+    const items: KitchenOrderItem[] = lines.map((line) => {
+      const item: KitchenOrderItem = {
+        name: line.name,
+        quantity: line.quantity,
+        unit_price_cents: line.unitPriceCents,
+        subtotal_cents: line.subtotalCents,
+      };
+      if (line.note) {
+        item.note = line.note;
+      }
+      return item;
+    });
+
+    return {
+      status: "ok" as const,
+      order: {
+        id: updated.id,
+        status: updated.status,
+        submitted_at: updated.submittedAt ? updated.submittedAt.toISOString() : null,
+        total_cents: updated.totalCents,
+        party_size: updated.partySize,
+        session_id: updated.sessionId,
+        restaurant_id: updated.restaurantId,
+        order_id_tail: updated.id.slice(-6),
+        table_label: tableRow?.label ?? null,
+        items,
+      },
+    };
+  });
 }

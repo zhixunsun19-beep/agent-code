@@ -111,6 +111,47 @@ describe("LandingView", () => {
 
     expect(fetchSpy).not.toHaveBeenCalled();
   });
+
+  it("点呼叫服务员：成功提示；已有 open 时提示已叫过", async () => {
+    window.localStorage.setItem(SESSION_KEY, "sess-staff");
+    let callCount = 0;
+    const fetchSpy = stubFetch((url, init) => {
+      if (typeof url === "string" && url.includes("/staff-requests") && init?.method === "POST") {
+        callCount += 1;
+        if (callCount === 1) {
+          return jsonResponse(201, {
+            request: {
+              id: "sr-1",
+              already_open: false,
+              message: "已呼叫服务员，请稍候",
+            },
+          });
+        }
+        return jsonResponse(200, {
+          request: {
+            id: "sr-1",
+            already_open: true,
+            message: "已叫过，服务员正在来",
+          },
+        });
+      }
+      return jsonResponse(200, { reply: "ok" });
+    });
+
+    render(<LandingView code={baseCode} />);
+
+    fireEvent.click(screen.getByText("呼叫服务员"));
+    expect(await screen.findByText("已呼叫服务员，请稍候")).toBeDefined();
+
+    const staffCall = fetchSpy.mock.calls.find(
+      (call) => typeof call[0] === "string" && call[0].includes("/staff-requests"),
+    );
+    expect(staffCall?.[0]).toBe("/api/sessions/sess-staff/staff-requests");
+    expect(staffCall?.[1]).toMatchObject({ method: "POST" });
+
+    fireEvent.click(screen.getByText("呼叫服务员"));
+    expect(await screen.findByText("已叫过，服务员正在来")).toBeDefined();
+  });
 });
 
 describe("ChatPanel", () => {
@@ -150,7 +191,7 @@ describe("ChatPanel", () => {
     typeAndSend("你好");
 
     expect(await screen.findByText("正在输入…")).toBeDefined();
-    expect(screen.getByText("发送")).toHaveProperty("disabled", true); // pragma: allowlist secret
+    expect(screen.getByText("发送")).toHaveProperty("disabled", true);
 
     release?.(jsonResponse(200, { reply: "好的" }));
 
@@ -188,7 +229,7 @@ describe("ChatPanel", () => {
   it("后端 410 → 显示二维码已停用", async () => {
     window.localStorage.setItem(SESSION_KEY, "sess-1");
 
-    stubFetch(() => jsonResponse(410, { error: "code_disabled" })); // pragma: allowlist secret
+    stubFetch(() => jsonResponse(410, { error: "code_disabled" }));
 
     render(<LandingView code={baseCode} />);
     typeAndSend("你好");
@@ -202,11 +243,11 @@ describe("ChatPanel", () => {
 
     render(<LandingView code={baseCode} />);
 
-    expect(screen.getByText("发送")).toHaveProperty("disabled", true); // pragma: allowlist secret
+    expect(screen.getByText("发送")).toHaveProperty("disabled", true);
 
     fireEvent.change(screen.getByLabelText("聊天输入"), { target: { value: "   " } });
 
-    expect(screen.getByText("发送")).toHaveProperty("disabled", true); // pragma: allowlist secret
+    expect(screen.getByText("发送")).toHaveProperty("disabled", true);
 
     fireEvent.click(screen.getByText("发送"));
 
@@ -440,7 +481,7 @@ describe("ChatPanel", () => {
 
     expect(await screen.findByText("菜品有变动，请让助手帮你更新一下订单再确认")).toBeDefined();
     const button = screen.getByText("确认下单");
-    expect((button as HTMLButtonElement).disabled).toBe(true); // pragma: allowlist secret
+    expect((button as HTMLButtonElement).disabled).toBe(true);
 
     fireEvent.click(button);
     const confirmCalls = fetchSpy.mock.calls.filter(
@@ -454,7 +495,7 @@ describe("ChatPanel", () => {
 
     const fetchSpy = stubFetch((url: string) => {
       if (typeof url === "string" && url.endsWith("/confirm")) {
-        return jsonResponse(410, { error: "code_disabled" }); // pragma: allowlist secret
+        return jsonResponse(410, { error: "code_disabled" });
       }
 
       return jsonResponse(200, { reply: "请点确认下单", draft_order: SAMPLE_DRAFT });
@@ -467,7 +508,7 @@ describe("ChatPanel", () => {
     fireEvent.click(screen.getByText("确认下单"));
 
     expect(await screen.findByText("这个二维码已停用，请联系服务员")).toBeDefined();
-    expect((screen.getByText("确认下单") as HTMLButtonElement).disabled).toBe(true); // pragma: allowlist secret
+    expect((screen.getByText("确认下单") as HTMLButtonElement).disabled).toBe(true);
 
     const confirmCalls = fetchSpy.mock.calls.filter(
       (call) => typeof call[0] === "string" && call[0].endsWith("/confirm"),
@@ -494,7 +535,7 @@ describe("ChatPanel", () => {
 
     expect(await screen.findByText("请先点『提交给厨房』或取消当前确认单，再另开新单")).toBeDefined();
     expect(screen.getByText("确认下单")).toBeDefined();
-    expect((screen.getByText("确认下单") as HTMLButtonElement).disabled).toBe(true); // pragma: allowlist secret
+    expect((screen.getByText("确认下单") as HTMLButtonElement).disabled).toBe(true);
   });
 
 
@@ -600,12 +641,12 @@ describe("ChatPanel", () => {
     fireEvent.click(screen.getByText("确认下单"));
 
     expect(await screen.findByText("菜品有变动，请让助手帮你更新一下订单再确认")).toBeDefined();
-    expect((screen.getByText("确认下单") as HTMLButtonElement).disabled).toBe(true); // pragma: allowlist secret
+    expect((screen.getByText("确认下单") as HTMLButtonElement).disabled).toBe(true);
 
     typeAndSend("改一下");
     expect(await screen.findByText("已改好")).toBeDefined();
     await waitFor(() => {
-      expect((screen.getByText("确认下单") as HTMLButtonElement).disabled).toBe(false); // pragma: allowlist secret
+      expect((screen.getByText("确认下单") as HTMLButtonElement).disabled).toBe(false);
     });
 
     fireEvent.click(screen.getByText("确认下单"));
@@ -751,8 +792,8 @@ describe("CodeErrorView", () => {
     expect(screen.getByText("这个二维码无效，请联系服务员")).toBeDefined();
   });
 
-  it("disabled 显示「这个二维码已停用，请联系服务员」", () => { // pragma: allowlist secret
-    render(<CodeErrorView kind="disabled" />); // pragma: allowlist secret
+  it("disabled 显示「这个二维码已停用，请联系服务员」", () => {
+    render(<CodeErrorView kind="disabled" />);
 
     expect(screen.getByText("这个二维码已停用，请联系服务员")).toBeDefined();
   });
@@ -869,7 +910,7 @@ describe("C12e：提交给厨房按钮", () => {
 
     fireEvent.click(screen.getByText("提交给厨房"));
     expect(
-      (await screen.findAllByText(/已提交给厨房（订单号末 6 位：rder-1）/)).length,
+      (await screen.findAllByText(/已提交（订单号末 6 位：rder-1）/)).length,
     ).toBeGreaterThanOrEqual(1);
     expect(screen.queryByText("提交给厨房")).toBeNull();
     expect(screen.queryByText("确认下单")).toBeNull();
@@ -898,7 +939,7 @@ describe("C12e：提交给厨房按钮", () => {
     render(<LandingView code={baseCode} />);
     expect(await screen.findByText("已提交订单")).toBeDefined();
     expect(
-      await screen.findByText((content) => content.includes("已提交给厨房（订单号末 6 位：abcdef）")),
+      await screen.findByText((content) => content.includes("已提交（订单号末 6 位：abcdef）")),
     ).toBeDefined();
     expect(screen.getByText((content) => content.includes("米饭") && content.includes("×"))).toBeDefined();
     expect(screen.queryByText("确认下单")).toBeNull();
@@ -937,7 +978,7 @@ describe("C12f：已提交列表与多单", () => {
     render(<LandingView code={baseCode} />);
     expect(await screen.findByText("已提交订单")).toBeDefined();
     expect(
-      screen.getByText((content) => content.includes("已提交给厨房（订单号末 6 位：aaaaaa）")),
+      screen.getByText((content) => content.includes("已提交（订单号末 6 位：aaaaaa）")),
     ).toBeDefined();
     expect(screen.getByText((content) => content.includes("拍黄瓜") && content.includes("×"))).toBeDefined();
     expect(screen.getByText("确认下单")).toBeDefined();
@@ -977,7 +1018,7 @@ describe("C12f：已提交列表与多单", () => {
 
     expect(await screen.findByText("已提交订单")).toBeDefined();
     expect(
-      (await screen.findAllByText(/已提交给厨房（订单号末 6 位：xyz789）/)).length,
+      (await screen.findAllByText(/已提交（订单号末 6 位：xyz789）/)).length,
     ).toBeGreaterThanOrEqual(1);
     expect(screen.queryByText("提交给厨房")).toBeNull();
     expect(screen.queryByText("确认下单")).toBeNull();

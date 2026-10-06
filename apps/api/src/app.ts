@@ -10,6 +10,7 @@ import { registerConversationRoutes } from "./conversation";
 import { registerMenuRoutes } from "./menu";
 import { registerOrderRoutes } from "./orders";
 import { registerSessionRoutes } from "./sessions";
+import { registerStaffRoutes } from "./staff";
 
 /** 二维码里那条链接的前缀。生成链接的地方一律用传进来的值，不在别处写死地址。 */
 const DEFAULT_WEB_BASE_URL = "http://localhost:3000";
@@ -84,6 +85,7 @@ export function buildApp(options: BuildAppOptions = {}) {
     registerSessionRoutes(app, { db: options.db });
     registerMenuRoutes(app, { db: options.db });
     registerOrderRoutes(app, { db: options.db });
+    registerStaffRoutes(app, { db: options.db });
     registerConversationRoutes(app, {
       db: options.db,
       chatModel: options.chatModel ?? createFakeChatModel(),

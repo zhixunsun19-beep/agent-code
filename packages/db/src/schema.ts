@@ -46,7 +46,17 @@ export const orderStatusEnum = pgEnum('order_status', [
   'cancelled',
   // C12e 加：已提交给厨房。新值只能加在数组最后
   'submitted',
+  // C15b 加：厨房进度。新值只能加在数组最后
+  'preparing',
+  'ready',
+  'served',
 ]);
+
+/** 呼叫服务员请求类型（C15a）；本卡只有 call_staff */
+export const staffRequestTypeEnum = pgEnum('staff_request_type', ['call_staff']);
+
+/** 呼叫请求状态：open 待处理 / closed 已处理 */
+export const staffRequestStatusEnum = pgEnum('staff_request_status', ['open', 'closed']);
 
 /** 组织（商家主体） */
 export const organizations = pgTable('organizations', {
@@ -333,7 +343,36 @@ export type NewMessage = typeof messages.$inferInsert;
 // 叫 Row 后缀，避免和 agent-core 的 ToolCall 重名
 export type ToolCallRow = typeof toolCalls.$inferSelect;
 export type NewToolCallRow = typeof toolCalls.$inferInsert;
+/**
+ * 呼叫服务员请求（C15a）。
+ *
+ * 桌号 / 餐厅只记会话当时的值；列表展示桌号标签时再 join tables。
+ * 一会话同时最多一条 open（由服务端逻辑保证，不做部分唯一索引以免改类型时难迁）。
+ */
+export const staffRequests = pgTable(
+  'staff_requests',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    sessionId: uuid('session_id')
+      .notNull()
+      .references(() => sessions.id, { onDelete: 'restrict' }),
+    restaurantId: uuid('restaurant_id')
+      .notNull()
+      .references(() => restaurants.id, { onDelete: 'restrict' }),
+    tableId: uuid('table_id').references(() => tables.id, { onDelete: 'restrict' }),
+    type: staffRequestTypeEnum('type').notNull().default('call_staff'),
+    status: staffRequestStatusEnum('status').notNull().default('open'),
+    /** 可选备注（工具可带 ≤50 字）；按钮入口通常为空 */
+    note: text('note'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    resolvedAt: timestamp('resolved_at', { withTimezone: true }),
+  },
+  (table) => [index('staff_requests_status_created_at_idx').on(table.status, table.createdAt)],
+);
+
 export type Order = typeof orders.$inferSelect;
 export type NewOrder = typeof orders.$inferInsert;
 export type OrderItem = typeof orderItems.$inferSelect;
 export type NewOrderItem = typeof orderItems.$inferInsert;
+export type StaffRequest = typeof staffRequests.$inferSelect;
+export type NewStaffRequest = typeof staffRequests.$inferInsert;
