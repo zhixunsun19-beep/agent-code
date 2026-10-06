@@ -1,10 +1,10 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 // 组件之间用相对路径：vitest 没有配 `@/` 别名解析，用别名测试会直接解析失败
 import { getOrCreateSessionId } from "../lib/session";
-import { ChatPanel } from "./ChatPanel";
+import { ChatPanel, type ChatPanelHandle } from "./ChatPanel";
 
 /** 字段和 C04 返回的 ResolvedCode 一致；web 这边自己定义一份，不跨包引后端类型 */
 export type ResolvedCode = {
@@ -20,11 +20,47 @@ export type ResolvedCode = {
   table: { id: string; label: string } | null;
 };
 
-const QUICK_ACTIONS = ["看菜单", "帮我推荐", "我有忌口", "我的订单"];
+type MenuItem = {
+  id: string;
+  name: string;
+  description: string;
+  priceCents: number;
+  spicyLevel: number;
+  tags: string[];
+};
+
+type MenuCategory = {
+  id: string;
+  name: string;
+  items: MenuItem[];
+};
+
+type MenuPayload = {
+  restaurant: { id: string; name: string };
+  currency: string;
+  categories: MenuCategory[];
+};
+
+function formatYuan(cents: number): string {
+  const yuan = cents / 100;
+  return Number.isInteger(yuan) ? String(yuan) : yuan.toFixed(2);
+}
+
+function spicyLabel(level: number): string {
+  if (level <= 0) return "不辣";
+  if (level === 1) return "微辣";
+  if (level === 2) return "中辣";
+  return "特辣";
+}
 
 export function LandingView({ code }: { code: ResolvedCode }) {
   const [notice, setNotice] = useState<string | null>(null);
   const [calling, setCalling] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [menuLoading, setMenuLoading] = useState(false);
+  const [menuError, setMenuError] = useState<string | null>(null);
+  const [menu, setMenu] = useState<MenuPayload | null>(null);
+  const chatRef = useRef<ChatPanelHandle>(null);
 
   const tableLabel = code.table?.label ?? null;
 
@@ -90,6 +126,55 @@ export function LandingView({ code }: { code: ResolvedCode }) {
     }
   }
 
+  async function openMenuPanel() {
+    setMenuOpen(true);
+    setMenuError(null);
+
+    if (menu) {
+      return;
+    }
+
+    setMenuLoading(true);
+
+    try {
+      const response = await fetch(`/api/codes/${code.code}/menu`);
+      if (!response.ok) {
+        setMenuError("菜单暂时打不开，请稍后再试");
+        return;
+      }
+      const payload = (await response.json()) as MenuPayload;
+      setMenu(payload);
+    } catch {
+      setMenuError("菜单暂时打不开，请稍后再试");
+    } finally {
+      setMenuLoading(false);
+    }
+  }
+
+  function handleQuickAction(action: string) {
+    if (action === "看菜单") {
+      void openMenuPanel();
+      return;
+    }
+
+    if (action === "帮我推荐") {
+      chatRef.current?.sendPreset("帮我推荐几道菜");
+      return;
+    }
+
+    if (action === "我有忌口") {
+      chatRef.current?.fillAndFocus("我不吃");
+      return;
+    }
+
+    if (action === "我的订单") {
+      const hasOrders = chatRef.current?.scrollToOrders() ?? false;
+      if (!hasOrders) {
+        setNotice("你还没有下单");
+      }
+    }
+  }
+
   return (
     <div className="flex h-dvh flex-col bg-neutral-50">
       {/* 顶部：餐厅名 · 桌号 · 营业状态 */}
@@ -105,9 +190,9 @@ export function LandingView({ code }: { code: ResolvedCode }) {
       </header>
 
       {/* 中间：对话区（欢迎语 + 问答），占满中间并自己滚动 */}
-      <ChatPanel codeId={code.code} greeting={greeting} />
+      <ChatPanel ref={chatRef} codeId={code.code} greeting={greeting} />
 
-      {/* 底部：呼叫服务员 + 四个快捷按钮（快捷仍「即将上线」） */}
+      {/* 底部：呼叫服务员 + 四个快捷按钮 */}
       <footer className="space-y-3 border-t border-neutral-200 bg-white px-4 py-3">
         {notice ? (
           <p role="status" className="text-center text-sm text-neutral-500">
@@ -127,11 +212,11 @@ export function LandingView({ code }: { code: ResolvedCode }) {
         </button>
 
         <div className="grid grid-cols-2 gap-2">
-          {QUICK_ACTIONS.map((action) => (
+          {["看菜单", "帮我推荐", "我有忌口", "我的订单"].map((action) => (
             <button
               key={action}
               type="button"
-              onClick={() => setNotice("即将上线")}
+              onClick={() => handleQuickAction(action)}
               className="rounded-xl border border-neutral-300 px-3 py-2 text-sm text-neutral-700"
             >
               {action}
@@ -139,6 +224,56 @@ export function LandingView({ code }: { code: ResolvedCode }) {
           ))}
         </div>
       </footer>
+
+      {menuOpen ? (
+        <div
+          className="fixed inset-0 z-40 flex items-end justify-center bg-black/40 sm:items-center"
+          role="dialog"
+          aria-modal="true"
+          aria-label="菜单"
+        >
+          <div className="flex max-h-[85dvh] w-full max-w-lg flex-col rounded-t-2xl bg-white shadow-xl sm:rounded-2xl">
+            <div className="flex items-center justify-between border-b border-neutral-200 px-4 py-3">
+              <h2 className="text-base font-semibold text-neutral-900">菜单</h2>
+              <button
+                type="button"
+                onClick={() => setMenuOpen(false)}
+                className="rounded-lg px-2 py-1 text-sm text-neutral-600 hover:bg-neutral-100"
+              >
+                关闭
+              </button>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
+              {menuLoading ? <p className="text-sm text-neutral-500">加载中…</p> : null}
+              {menuError ? <p className="text-sm text-rose-600">{menuError}</p> : null}
+              {menu
+                ? menu.categories.map((category) => (
+                    <section key={category.id} className="mb-4">
+                      <h3 className="mb-2 text-sm font-medium text-neutral-800">{category.name}</h3>
+                      <ul className="space-y-3">
+                        {category.items.map((item) => (
+                          <li key={item.id} className="border-b border-neutral-100 pb-3 last:border-0">
+                            <div className="flex items-baseline justify-between gap-2">
+                              <p className="text-sm font-medium text-neutral-900">{item.name}</p>
+                              <p className="shrink-0 text-sm text-neutral-800">{formatYuan(item.priceCents)} 元</p>
+                            </div>
+                            <p className="mt-0.5 text-xs text-neutral-500">
+                              {spicyLabel(item.spicyLevel)}
+                              {item.description ? ` · ${item.description}` : ""}
+                            </p>
+                          </li>
+                        ))}
+                      </ul>
+                    </section>
+                  ))
+                : null}
+            </div>
+            <p className="border-t border-neutral-200 px-4 py-3 text-center text-xs text-neutral-500">
+              想点哪个直接跟助手说
+            </p>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

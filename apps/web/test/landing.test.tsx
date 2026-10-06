@@ -98,18 +98,84 @@ describe("LandingView", () => {
     expect(screen.getByText("你好，我是川味小馆的点餐助手")).toBeDefined();
   });
 
-  it("点快捷按钮只提示「即将上线」，不发任何请求", () => {
-    const fetchSpy = vi.fn();
-    vi.stubGlobal("fetch", fetchSpy);
+  it("看菜单：打开面板且只显示接口返回的在售菜", async () => {
+    const fetchSpy = stubFetch((url) => {
+      if (typeof url === "string" && url.includes("/menu")) {
+        return jsonResponse(200, {
+          restaurant: { id: "restaurant-1", name: "川味小馆" },
+          currency: "CNY",
+          categories: [
+            {
+              id: "cat-1",
+              name: "凉菜",
+              items: [
+                {
+                  id: "item-1",
+                  name: "拍黄瓜",
+                  description: "清爽",
+                  priceCents: 1600,
+                  spicyLevel: 0,
+                  tags: [],
+                },
+              ],
+            },
+          ],
+        });
+      }
+      return jsonResponse(200, { reply: "ok" });
+    });
 
     render(<LandingView code={baseCode} />);
+    fireEvent.click(screen.getByText("看菜单"));
 
-    for (const label of ["看菜单", "帮我推荐", "我有忌口", "我的订单"]) {
-      fireEvent.click(screen.getByText(label));
-      expect(screen.getByText("即将上线")).toBeDefined();
-    }
+    expect(await screen.findByText("想点哪个直接跟助手说")).toBeDefined();
+    expect(screen.getByText("拍黄瓜")).toBeDefined();
+    expect(screen.getByText(/16 元/)).toBeDefined();
+    expect(screen.getByText(/不辣/)).toBeDefined();
+    expect(screen.queryByText("即将上线")).toBeNull();
 
-    expect(fetchSpy).not.toHaveBeenCalled();
+    const menuCall = fetchSpy.mock.calls.find(
+      (call) => typeof call[0] === "string" && call[0].includes("/menu"),
+    );
+    expect(menuCall?.[0]).toBe("/api/codes/AC-T00003/menu");
+
+    fireEvent.click(screen.getByText("关闭"));
+    expect(screen.queryByText("想点哪个直接跟助手说")).toBeNull();
+  });
+
+  it("帮我推荐：往对话发送预设话", async () => {
+    window.localStorage.setItem(SESSION_KEY, "sess-1");
+    const fetchSpy = stubFetch(() => jsonResponse(200, { reply: "推荐拍黄瓜" }));
+
+    render(<LandingView code={baseCode} />);
+    fireEvent.click(screen.getByText("帮我推荐"));
+
+    expect(await screen.findByText("帮我推荐几道菜")).toBeDefined();
+    expect(await screen.findByText("推荐拍黄瓜")).toBeDefined();
+
+    const messageCall = fetchSpy.mock.calls.find((call) => call[0] === "/api/sessions/sess-1/messages");
+    expect(messageCall?.[1]).toMatchObject({
+      method: "POST",
+      body: JSON.stringify({ content: "帮我推荐几道菜" }),
+    });
+  });
+
+  it("我有忌口：填入「我不吃」且不自动发送", () => {
+    const fetchSpy = stubFetch(() => jsonResponse(200, { reply: "ok" }));
+
+    render(<LandingView code={baseCode} />);
+    fireEvent.click(screen.getByText("我有忌口"));
+
+    const input = screen.getByLabelText("聊天输入") as HTMLInputElement;
+    expect(input.value).toBe("我不吃");
+    expect(fetchSpy.mock.calls.some((call) => call[0] === "/api/sessions/sess-1/messages")).toBe(false);
+    expect(screen.queryByText("我不吃")).toBeNull(); // 未作为气泡发出
+  });
+
+  it("我的订单：无订单时提示你还没有下单", async () => {
+    render(<LandingView code={baseCode} />);
+    fireEvent.click(screen.getByText("我的订单"));
+    expect(await screen.findByText("你还没有下单")).toBeDefined();
   });
 
   it("点呼叫服务员：成功提示；已有 open 时提示已叫过", async () => {

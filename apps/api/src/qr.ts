@@ -2,6 +2,8 @@ import { resolveCode } from "@agent-code/agent-resolver";
 import { agentCodes, agents, tables, type Db } from "@agent-code/db";
 import { buildCodeUrl, buildQrZip, generateQrPng, qrFileName } from "@agent-code/qr";
 import { and, asc, eq } from "drizzle-orm";
+
+import { DEFAULT_SEED_RESTAURANT_ID } from "./admin-menu";
 import type { FastifyInstance } from "fastify";
 
 type QrRouteOptions = {
@@ -33,6 +35,11 @@ export function registerQrRoutes(scope: FastifyInstance, options: QrRouteOptions
 
       if (result.status === "disabled") {
         reply.code(410).send({ error: "code_disabled" });
+        return;
+      }
+
+      if (result.data.restaurant.id !== DEFAULT_SEED_RESTAURANT_ID) {
+        reply.code(404).send({ error: "code_not_found" });
         return;
       }
 

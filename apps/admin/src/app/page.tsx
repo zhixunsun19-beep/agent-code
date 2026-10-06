@@ -2,37 +2,49 @@
 
 import { useState } from "react";
 
+import { HistoryBoard } from "../components/HistoryBoard";
 import { MenuBoard } from "../components/MenuBoard";
 import { OrdersBoard } from "../components/OrdersBoard";
+import { StatsBoard } from "../components/StatsBoard";
+import { StoreBoard } from "../components/StoreBoard";
+import { TablesBoard } from "../components/TablesBoard";
 
-type Tab = "orders" | "menu";
+type Tab = "orders" | "menu" | "tables" | "store" | "stats" | "history";
+
+const TABS: Array<{ id: Tab; label: string }> = [
+  { id: "orders", label: "订单" },
+  { id: "menu", label: "菜单" },
+  { id: "tables", label: "桌位与二维码" },
+  { id: "store", label: "店铺" },
+  { id: "stats", label: "数据" },
+  { id: "history", label: "历史订单" },
+];
 
 export default function Home() {
   const [tab, setTab] = useState<Tab>("orders");
 
   return (
     <div className="min-h-screen bg-zinc-950 text-zinc-50">
-      <nav className="flex gap-2 border-b border-zinc-800 px-6 py-3">
-        <button
-          type="button"
-          onClick={() => setTab("orders")}
-          className={`rounded px-3 py-1.5 text-sm ${
-            tab === "orders" ? "bg-zinc-100 text-zinc-900" : "text-zinc-300 hover:text-zinc-50"
-          }`}
-        >
-          订单
-        </button>
-        <button
-          type="button"
-          onClick={() => setTab("menu")}
-          className={`rounded px-3 py-1.5 text-sm ${
-            tab === "menu" ? "bg-zinc-100 text-zinc-900" : "text-zinc-300 hover:text-zinc-50"
-          }`}
-        >
-          菜单
-        </button>
+      <nav className="flex flex-wrap gap-2 border-b border-zinc-800 px-6 py-3">
+        {TABS.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            onClick={() => setTab(item.id)}
+            className={`rounded px-3 py-1.5 text-sm ${
+              tab === item.id ? "bg-zinc-100 text-zinc-900" : "text-zinc-300 hover:text-zinc-50"
+            }`}
+          >
+            {item.label}
+          </button>
+        ))}
       </nav>
-      {tab === "orders" ? <OrdersBoard /> : <MenuBoard />}
+      {tab === "orders" ? <OrdersBoard /> : null}
+      {tab === "menu" ? <MenuBoard /> : null}
+      {tab === "tables" ? <TablesBoard /> : null}
+      {tab === "store" ? <StoreBoard /> : null}
+      {tab === "stats" ? <StatsBoard /> : null}
+      {tab === "history" ? <HistoryBoard /> : null}
     </div>
   );
 }

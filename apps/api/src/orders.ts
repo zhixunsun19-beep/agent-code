@@ -143,6 +143,8 @@ export function registerOrderRoutes(app: FastifyInstance, options: { db: Db }): 
         db,
         result.context.sessionId,
         request.params.orderId,
+        new Date(),
+        { restaurantOpen: result.context.isOpen },
       );
 
       if (submitted.status === "order_not_found") {
@@ -162,6 +164,11 @@ export function registerOrderRoutes(app: FastifyInstance, options: { db: Db }): 
 
       if (submitted.status === "order_draft") {
         reply.code(409).send({ error: "order_draft" });
+        return;
+      }
+
+      if (submitted.status === "restaurant_closed") {
+        reply.code(409).send({ error: "restaurant_closed" });
         return;
       }
 
