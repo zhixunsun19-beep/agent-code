@@ -5,7 +5,11 @@ import { and, asc, eq } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 
 import { extractBearerToken, isAdminTokenValid } from "./auth";
-import { registerAdminMenuRoutes } from "./admin-menu";
+import { registerAdminHistoryRoutes } from "./admin-history";
+import { DEFAULT_SEED_RESTAURANT_ID, registerAdminMenuRoutes } from "./admin-menu";
+import { registerAdminRestaurantRoutes } from "./admin-restaurant";
+import { registerAdminStatsRoutes } from "./admin-stats";
+import { registerAdminTableRoutes } from "./admin-tables";
 import { advanceOrderProgress, listKitchenOrders } from "./order";
 import { registerQrRoutes } from "./qr";
 import { registerAdminStaffRoutes } from "./staff";
@@ -388,6 +392,12 @@ export function registerAdminRoutes(app: FastifyInstance, options: AdminOptions)
             return;
           }
 
+          const ownerForCode = await findAgent(db, code.agentId);
+          if (!ownerForCode || ownerForCode.restaurantId !== DEFAULT_SEED_RESTAURANT_ID) {
+            reply.code(404).send({ error: "code_not_found" });
+            return;
+          }
+
           // 助手停用中，它名下的码不能改回 active
           if (request.body.status === "active") {
             const owner = await findAgent(db, code.agentId);
@@ -416,6 +426,18 @@ export function registerAdminRoutes(app: FastifyInstance, options: AdminOptions)
 
       // C15c：菜单管理
       registerAdminMenuRoutes(scope, { db });
+
+      // C16b：桌位与二维码
+      registerAdminTableRoutes(scope, { db, webBaseUrl });
+
+      // C16c：店铺信息
+      registerAdminRestaurantRoutes(scope, { db });
+
+      // C16d：数据看板
+      registerAdminStatsRoutes(scope, { db });
+
+      // C16e：历史订单
+      registerAdminHistoryRoutes(scope, { db });
 
       scope.get<{ Querystring: { restaurantId?: string } }>(
         "/orders",

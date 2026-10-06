@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 
 // 组件之间用相对路径：vitest 没有配 `@/` 别名解析，用别名测试会直接解析失败
 import { clearSessionId, getOrCreateSessionId } from "../lib/session";
@@ -193,7 +193,15 @@ function DraftOrderCardView({
   );
 }
 
-export function ChatPanel({ codeId, greeting }: { codeId: string; greeting: string }) {
+
+export type ChatPanelHandle = {
+  sendPreset: (text: string) => void;
+  fillAndFocus: (text: string) => void;
+  /** 滚动到订单区；有草稿/确认卡或已提交订单返回 true */
+  scrollToOrders: () => boolean;
+};
+
+export const ChatPanel = forwardRef<ChatPanelHandle, { codeId: string; greeting: string }>(function ChatPanel({ codeId, greeting }, ref) {
   const [draft, setDraft] = useState("");
   const [bubbles, setBubbles] = useState<ChatBubble[]>([]);
   const [sending, setSending] = useState(false);
@@ -206,6 +214,8 @@ export function ChatPanel({ codeId, greeting }: { codeId: string; greeting: stri
   const [confirmBlocked, setConfirmBlocked] = useState(false);
 
   const scrollAreaRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const ordersRef = useRef<HTMLDivElement>(null);
   const nextKey = useRef(0);
 
   function addBubble(role: "user" | "assistant", content: string): number {
@@ -524,6 +534,40 @@ export function ChatPanel({ codeId, greeting }: { codeId: string; greeting: stri
       draftOrder.status === "cancelled" ||
       draftOrder.status === "confirmed");
 
+  useImperativeHandle(ref, () => ({
+    sendPreset(text: string) {
+      const content = text.trim();
+      if (!content || sending || confirming || submitting) {
+        return;
+      }
+      void send(content);
+    },
+    fillAndFocus(text: string) {
+      setDraft(text);
+      window.requestAnimationFrame(() => {
+        inputRef.current?.focus();
+        const el = inputRef.current;
+        if (el) {
+          const len = el.value.length;
+          el.setSelectionRange(len, len);
+        }
+      });
+    },
+    scrollToOrders() {
+      const hasDraft =
+        draftOrder !== null &&
+        (draftOrder.status === "draft" || draftOrder.status === "confirmed");
+      const hasOrders = hasDraft || submittedOrders.length > 0;
+      const el = ordersRef.current;
+      if (el && typeof el.scrollIntoView === "function") {
+        el.scrollIntoView({ behavior: "smooth", block: "start" });
+      } else if (el && scrollAreaRef.current) {
+        scrollAreaRef.current.scrollTop = el.offsetTop;
+      }
+      return hasOrders;
+    },
+  }));
+
   const submittedList = <SubmittedOrdersList orders={submittedOrders} />;
 
   const draftCard =
@@ -552,12 +596,14 @@ export function ChatPanel({ codeId, greeting }: { codeId: string; greeting: stri
         </div>
 
         {draftAnchorKey === 0 ? (
-          <>
+          <div ref={ordersRef} data-testid="orders-anchor">
             {submittedList}
             {draftCard}
-          </>
+          </div>
         ) : (
-          submittedList
+          <div ref={ordersRef} data-testid="orders-anchor">
+            {submittedList}
+          </div>
         )}
 
         {bubbles.map((bubble) => (
@@ -595,6 +641,7 @@ export function ChatPanel({ codeId, greeting }: { codeId: string; greeting: stri
         className="flex items-center gap-2 bg-white px-4 py-3"
       >
         <input
+          ref={inputRef}
           type="text"
           value={draft}
           onChange={(event) => setDraft(event.target.value)}
@@ -613,4 +660,4 @@ export function ChatPanel({ codeId, greeting }: { codeId: string; greeting: stri
       </form>
     </div>
   );
-}
+});

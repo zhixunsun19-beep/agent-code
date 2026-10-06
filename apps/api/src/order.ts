@@ -1180,7 +1180,8 @@ export type SubmitOrderResult =
   | { status: "order_not_found" }
   | { status: "already_submitted" }
   | { status: "order_cancelled" }
-  | { status: "order_draft" };
+  | { status: "order_draft" }
+  | { status: "restaurant_closed" };
 
 /**
  * 顾客点「提交给厨房」：confirmed → submitted。
@@ -1192,9 +1193,14 @@ export async function submitOrder(
   sessionId: string,
   orderId: string,
   now: Date = new Date(),
+  options: { restaurantOpen?: boolean } = {},
 ): Promise<SubmitOrderResult> {
   if (!UUID_PATTERN.test(orderId)) {
     return { status: "order_not_found" };
+  }
+
+  if (options.restaurantOpen === false) {
+    return { status: "restaurant_closed" };
   }
 
   return db.transaction(async (tx) => {
