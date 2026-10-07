@@ -86,11 +86,40 @@ async function pickFutureShowtime(): Promise<string> {
 }
 
 async function pickAvailableSeat(showtimeId: string): Promise<string> {
+  // 旧测试改输入：挑不拆情侣、不留孤座的单座
+  const { validateCoupleSeats, wouldLeaveOrphanSeats } = await import("../src/cinema-seat-rules");
   const map = await buildSeatMap(db, showtimeId, frozenNow);
   expect(map.status).toBe(200);
-  const seat = (map.body.seats as Array<{ label: string; status: string }>).find(
-    (s) => s.status === "available",
+  const cells = map.body.seats as Array<{ label: string; status: string; kind?: string }>;
+  const [hallRow] = await db
+    .select({
+      rowCount: halls.rowCount,
+      seatsPerRow: halls.seatsPerRow,
+      blockedSeats: halls.blockedSeats,
+      couplePairs: halls.couplePairs,
+      accessibleSeats: halls.accessibleSeats,
+    })
+    .from(showtimes)
+    .innerJoin(halls, eq(halls.id, showtimes.hallId))
+    .where(eq(showtimes.id, showtimeId))
+    .limit(1);
+  const meta = {
+    rowCount: hallRow!.rowCount,
+    seatsPerRow: hallRow!.seatsPerRow,
+    blockedSeats: hallRow!.blockedSeats ?? [],
+    couplePairs: (hallRow!.couplePairs as string[][]) ?? [],
+    accessibleSeats: hallRow!.accessibleSeats ?? [],
+  };
+  const occupied = new Set(
+    cells.filter((s) => s.status === "sold" || s.status === "held").map((s) => s.label),
   );
+  const seat = cells.find((s) => {
+    if (s.status !== "available") return false;
+    if (s.kind === "couple") return false;
+    if (!validateCoupleSeats([s.label], meta.couplePairs).ok) return false;
+    if (wouldLeaveOrphanSeats(meta, occupied, [s.label]).orphan) return false;
+    return true;
+  });
   expect(seat).toBeTruthy();
   return seat!.label;
 }
