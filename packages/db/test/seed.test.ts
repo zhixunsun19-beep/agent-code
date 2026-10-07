@@ -9,10 +9,14 @@ import { afterAll, describe, expect, it } from "vitest";
 import {
   agentCodes,
   agents,
+  cinemas,
   createDb,
+  films,
+  halls,
   menuCategories,
   menuItems,
   restaurants,
+  showtimes,
   tables,
   type MenuTag,
 } from "../src/index";
@@ -35,8 +39,12 @@ const db = createDb(databaseUrl);
 
 const expectedCounts = {
   restaurants: 1,
+  cinemas: 1,
+  films: 3,
+  halls: 2,
+  showtimes: 24,
   tables: 10,
-  agents: 11,
+  agents: 12,
   agentCodes: 11,
   activeCodes: 10,
   disabledCodes: 1,
@@ -87,6 +95,10 @@ async function countAvailableTagged(tag: MenuTag): Promise<number> {
 async function readCounts() {
   return {
     restaurants: await countRows(restaurants),
+    cinemas: await countRows(cinemas),
+    films: await countRows(films),
+    halls: await countRows(halls),
+    showtimes: await countRows(showtimes),
     tables: await countRows(tables),
     agents: await countRows(agents),
     agentCodes: await countRows(agentCodes),

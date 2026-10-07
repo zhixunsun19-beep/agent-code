@@ -1,10 +1,13 @@
 /**
- * 对外能力白名单 —— Agent Card 与 POST /skills/:skill 共用这一份。
- * 新增能力只改这里（定义）和对应 handler 注册处。
+ * 对外能力白名单 —— 按商家类型分表。
+ * Agent Card、POST /skills/:skill 网关白名单、后台凭证勾选三处都从这份注册表生成。
  */
 
 import type { ChatModel } from "@agent-code/agent-core";
 import type { Db } from "@agent-code/db";
+
+/** 门店 Agent 的商家类型（与 agents.kind 正交） */
+export type BusinessType = "restaurant" | "cinema";
 
 export type ExternalSkillDefinition = {
   /** 能力名，也是 URL 里的 :skill */
@@ -20,11 +23,15 @@ export type ExternalSkillDefinition = {
 export type ExternalSkillContext = {
   db: Db;
   agentId: string;
-  restaurantId: string;
+  businessType: BusinessType;
+  /** 餐厅门店 Agent 有值；影院 Agent 为 null */
+  restaurantId: string | null;
+  /** 影院门店 Agent 有值；餐厅 Agent 为 null */
+  cinemaId: string | null;
   clientId: string;
   chatModel: ChatModel;
   webBaseUrl: string;
-  /** 可注入「现在」，订位过期懒检查用 */
+  /** 可注入「现在」，订位 / 锁座过期懒检查用 */
   now?: Date;
 };
 
@@ -34,9 +41,9 @@ export type ExternalSkillHandler = (
 ) => Promise<{ status: number; body: Record<string, unknown> }>;
 
 /**
- * 对外能力清单（顺序即 Card 展示顺序）。
+ * 餐厅对外能力清单（顺序即 Card 展示顺序）。
  */
-export const EXTERNAL_SKILL_DEFINITIONS: ExternalSkillDefinition[] = [
+export const RESTAURANT_SKILL_DEFINITIONS: ExternalSkillDefinition[] = [
   {
     name: "get_restaurant_info",
     description: "查询门店基本信息：店名、地址、营业时间、是否营业、桌数。",
@@ -88,7 +95,8 @@ export const EXTERNAL_SKILL_DEFINITIONS: ExternalSkillDefinition[] = [
       },
       additionalProperties: false,
     },
-    returns: "{ items: [{ item_id, name, quantity, unit_price_cents, subtotal_cents, reason }], total_cents, ... }",
+    returns:
+      "{ items: [{ item_id, name, quantity, unit_price_cents, subtotal_cents, reason }], total_cents, ... }",
   },
   {
     name: "ask",
@@ -132,7 +140,8 @@ export const EXTERNAL_SKILL_DEFINITIONS: ExternalSkillDefinition[] = [
       },
       additionalProperties: false,
     },
-    returns: "{ reservation_id, status, confirm_url, reserved_for, party_size, expires_in_seconds }",
+    returns:
+      "{ reservation_id, status, confirm_url, reserved_for, party_size, expires_in_seconds }",
   },
   {
     name: "get_reservation_status",
@@ -149,6 +158,125 @@ export const EXTERNAL_SKILL_DEFINITIONS: ExternalSkillDefinition[] = [
   },
 ];
 
+/**
+ * 影院对外能力清单（C18c 只读 + C18d 锁座/查票）。
+ */
+export const CINEMA_SKILL_DEFINITIONS: ExternalSkillDefinition[] = [
+  {
+    name: "get_cinema_info",
+    description: "查询影院基本信息：店名、地址、营业时间、是否营业、厅数（演示用）。",
+    inputSchema: {
+      type: "object",
+      properties: {},
+      additionalProperties: false,
+    },
+    returns: "{ name, address, opening_hours, is_open, hall_count, demo, note }",
+  },
+  {
+    name: "list_films",
+    description: "列出上映中的影片（虚构片名，演示用）。下架不出现。",
+    inputSchema: {
+      type: "object",
+      properties: {},
+      additionalProperties: false,
+    },
+    returns: "{ films: [{ id, title, duration_minutes, genre_tags, synopsis, rating_note }] }",
+  },
+  {
+    name: "list_showtimes",
+    description: "按日期（YYYY-MM-DD，UTC+8）列可售场次；可选影片 id。已开场不返回。",
+    inputSchema: {
+      type: "object",
+      required: ["date"],
+      properties: {
+        date: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" },
+        film_id: { type: "string", format: "uuid" },
+      },
+      additionalProperties: false,
+    },
+    returns:
+      "{ date, timezone, showtimes: [{ id, film_id, film_title, hall_name, starts_at, ends_at, price_cents, remaining_seats }] }",
+  },
+  {
+    name: "get_seat_map",
+    description: "查询场次座位图：可选 / 已售 / 已被锁 / 不可售。不透露购买人。",
+    inputSchema: {
+      type: "object",
+      required: ["showtime_id"],
+      properties: {
+        showtime_id: { type: "string", format: "uuid" },
+      },
+      additionalProperties: false,
+    },
+    returns: "{ showtime_id, hall_name, seats: [{ row, col, label, status }], available_count }",
+  },
+  {
+    name: "hold_seats",
+    description:
+      "锁座并创建待确认订单（pending_confirm，10 分钟）；需真人打开确认链接后才出票。票价由服务端计算，忽略客户端价格字段。演示用，不收费。",
+    inputSchema: {
+      type: "object",
+      required: ["showtime_id", "seats", "contact_name", "contact_phone"],
+      properties: {
+        showtime_id: { type: "string", format: "uuid" },
+        seats: {
+          type: "array",
+          minItems: 1,
+          maxItems: 6,
+          items: { type: "string", minLength: 2, maxLength: 4 },
+        },
+        contact_name: { type: "string", minLength: 1, maxLength: 40 },
+        contact_phone: { type: "string", minLength: 5, maxLength: 20 },
+        /** 客户端价格字段会被忽略；允许传入以证明无法覆盖服务端计价 */
+        total_cents: { type: "integer" },
+        price_cents: { type: "integer" },
+      },
+      additionalProperties: false,
+    },
+    returns:
+      "{ order_id, status, seats, seat_count, total_cents, confirm_url, expires_in_seconds, note }",
+  },
+  {
+    name: "get_ticket_status",
+    description: "查询本凭证发起的影票订单状态；别人的订单返回 404。出票后含取票码。",
+    inputSchema: {
+      type: "object",
+      required: ["order_id"],
+      properties: {
+        order_id: { type: "string", format: "uuid" },
+      },
+      additionalProperties: false,
+    },
+    returns:
+      "{ order_id, status, showtime_id, seats, seat_count, total_cents, contact_name, contact_phone, pickup_code? }",
+  },
+  {
+    name: "ask",
+    description: "向影院 Agent 提问（只读：查影片/场次/座位）；不会锁座或出票。",
+    inputSchema: {
+      type: "object",
+      required: ["question"],
+      properties: {
+        question: { type: "string", minLength: 1, maxLength: 200 },
+      },
+      additionalProperties: false,
+    },
+    returns: "{ answer, rejected_tools }",
+  },
+];
+
+/** 按商家类型取能力表 */
+export const SKILL_DEFINITIONS_BY_TYPE: Record<BusinessType, ExternalSkillDefinition[]> = {
+  restaurant: RESTAURANT_SKILL_DEFINITIONS,
+  cinema: CINEMA_SKILL_DEFINITIONS,
+};
+
+/**
+ * @deprecated 兼容旧引用：等同于餐厅能力表。
+ * 新代码请用 RESTAURANT_SKILL_DEFINITIONS / SKILL_DEFINITIONS_BY_TYPE。
+ */
+export const EXTERNAL_SKILL_DEFINITIONS = RESTAURANT_SKILL_DEFINITIONS;
+
 const handlers = new Map<string, ExternalSkillHandler>();
 
 /** 注册能力实现（同名覆盖） */
@@ -160,21 +288,22 @@ export function getExternalSkillHandler(name: string): ExternalSkillHandler | un
   return handlers.get(name);
 }
 
-/** 按名字查定义；不存在返回 undefined */
+/** 按商家类型 + 名字查定义；不属于该类型 → undefined（网关记 404） */
 export function getExternalSkillDefinition(
+  businessType: BusinessType,
   name: string,
 ): ExternalSkillDefinition | undefined {
-  return EXTERNAL_SKILL_DEFINITIONS.find((skill) => skill.name === name);
+  return SKILL_DEFINITIONS_BY_TYPE[businessType].find((skill) => skill.name === name);
 }
 
-/** Card 上的能力条目（不含内部 handler） */
-export function listExternalSkillsForCard(): Array<{
+/** 某类型 Card 上的能力条目（不含内部 handler） */
+export function listExternalSkillsForCard(businessType: BusinessType): Array<{
   name: string;
   description: string;
   input_schema: Record<string, unknown>;
   returns: string;
 }> {
-  return EXTERNAL_SKILL_DEFINITIONS.map((skill) => ({
+  return SKILL_DEFINITIONS_BY_TYPE[businessType].map((skill) => ({
     name: skill.name,
     description: skill.description,
     input_schema: skill.inputSchema,
@@ -182,7 +311,33 @@ export function listExternalSkillsForCard(): Array<{
   }));
 }
 
-/** 全部能力名（后台勾选默认全选、鉴权用） */
+/** 某类型全部能力名 */
+export function listExternalSkillNamesForType(businessType: BusinessType): string[] {
+  return SKILL_DEFINITIONS_BY_TYPE[businessType].map((skill) => skill.name);
+}
+
+/**
+ * 全部能力名（后台勾选默认全选、跨类型汇总）。
+ * 同名不会出现两次。
+ */
 export function listExternalSkillNames(): string[] {
-  return EXTERNAL_SKILL_DEFINITIONS.map((skill) => skill.name);
+  const names: string[] = [];
+  const seen = new Set<string>();
+  for (const type of Object.keys(SKILL_DEFINITIONS_BY_TYPE) as BusinessType[]) {
+    for (const skill of SKILL_DEFINITIONS_BY_TYPE[type]) {
+      if (!seen.has(skill.name)) {
+        seen.add(skill.name);
+        names.push(skill.name);
+      }
+    }
+  }
+  return names;
+}
+
+/** 按类型分组的能力名（后台「对外接口」分组勾选） */
+export function listExternalSkillsGrouped(): Record<BusinessType, string[]> {
+  return {
+    restaurant: listExternalSkillNamesForType("restaurant"),
+    cinema: listExternalSkillNamesForType("cinema"),
+  };
 }

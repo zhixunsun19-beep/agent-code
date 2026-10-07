@@ -5,6 +5,14 @@
 import { agents, restaurants, tables, type Db } from "@agent-code/db";
 import { count, eq } from "drizzle-orm";
 
+import {
+  handleCinemaAsk,
+  handleGetCinemaInfo,
+  handleGetSeatMap,
+  handleListFilms,
+  handleListShowtimes,
+} from "./cinema-skills";
+import { getTicketStatusForClient, holdSeats } from "./cinema-tickets";
 import { runExternalAsk } from "./external-ask";
 import { runExternalRecommend, type ExternalRecommendInput } from "./external-recommend";
 import {
@@ -26,10 +34,19 @@ async function countTables(db: Db, restaurantId: string): Promise<number> {
   return Number(row?.value ?? 0);
 }
 
+function requireRestaurantId(context: ExternalSkillContext): string | null {
+  return context.restaurantId;
+}
+
 export async function handleGetRestaurantInfo(
   _args: Record<string, unknown>,
   context: ExternalSkillContext,
 ): Promise<{ status: number; body: Record<string, unknown> }> {
+  const restaurantId = requireRestaurantId(context);
+  if (!restaurantId) {
+    return { status: 404, body: { error: "restaurant_not_found" } };
+  }
+
   const [row] = await context.db
     .select({
       name: restaurants.name,
@@ -38,7 +55,7 @@ export async function handleGetRestaurantInfo(
       isOpen: restaurants.isOpen,
     })
     .from(restaurants)
-    .where(eq(restaurants.id, context.restaurantId))
+    .where(eq(restaurants.id, restaurantId))
     .limit(1);
 
   if (!row) {
@@ -52,7 +69,7 @@ export async function handleGetRestaurantInfo(
       address: row.address,
       opening_hours: row.openingHours,
       is_open: row.isOpen,
-      table_count: await countTables(context.db, context.restaurantId),
+      table_count: await countTables(context.db, restaurantId),
     },
   };
 }
@@ -61,7 +78,12 @@ export async function handleGetMenu(
   _args: Record<string, unknown>,
   context: ExternalSkillContext,
 ): Promise<{ status: number; body: Record<string, unknown> }> {
-  const menu = await getRestaurantMenu(context.db, context.restaurantId);
+  const restaurantId = requireRestaurantId(context);
+  if (!restaurantId) {
+    return { status: 404, body: { error: "restaurant_not_found" } };
+  }
+
+  const menu = await getRestaurantMenu(context.db, restaurantId);
   if (!menu) {
     return { status: 404, body: { error: "restaurant_not_found" } };
   }
@@ -90,6 +112,11 @@ export async function handleRecommendItems(
   args: Record<string, unknown>,
   context: ExternalSkillContext,
 ): Promise<{ status: number; body: Record<string, unknown> }> {
+  const restaurantId = requireRestaurantId(context);
+  if (!restaurantId) {
+    return { status: 404, body: { error: "restaurant_not_found" } };
+  }
+
   const input: ExternalRecommendInput = {
     party_size: typeof args.party_size === "number" ? args.party_size : undefined,
     budget_cents: typeof args.budget_cents === "number" ? args.budget_cents : undefined,
@@ -98,13 +125,22 @@ export async function handleRecommendItems(
         ? (args.constraints as ExternalRecommendInput["constraints"])
         : undefined,
   };
-  return runExternalRecommend(context.db, context.restaurantId, input);
+  return runExternalRecommend(context.db, restaurantId, input);
 }
 
 export async function handleAsk(
   args: Record<string, unknown>,
   context: ExternalSkillContext,
 ): Promise<{ status: number; body: Record<string, unknown> }> {
+  if (context.businessType === "cinema") {
+    return handleCinemaAsk(args, context);
+  }
+
+  const restaurantId = requireRestaurantId(context);
+  if (!restaurantId) {
+    return { status: 404, body: { error: "restaurant_not_found" } };
+  }
+
   const question = String(args.question ?? "");
   if (question.length > 200) {
     return { status: 400, body: { error: "invalid_arguments" } };
@@ -113,7 +149,7 @@ export async function handleAsk(
   const result = await runExternalAsk({
     db: context.db,
     chatModel: context.chatModel,
-    restaurantId: context.restaurantId,
+    restaurantId,
     question,
   });
 
@@ -131,9 +167,14 @@ export async function handleCheckAvailability(
   args: Record<string, unknown>,
   context: ExternalSkillContext,
 ): Promise<{ status: number; body: Record<string, unknown> }> {
+  const restaurantId = requireRestaurantId(context);
+  if (!restaurantId) {
+    return { status: 404, body: { error: "restaurant_not_found" } };
+  }
+
   return listAvailableSlots(
     context.db,
-    context.restaurantId,
+    restaurantId,
     String(args.date),
     Number(args.party_size),
     context.now,
@@ -144,8 +185,13 @@ export async function handleCreateReservationRequest(
   args: Record<string, unknown>,
   context: ExternalSkillContext,
 ): Promise<{ status: number; body: Record<string, unknown> }> {
+  const restaurantId = requireRestaurantId(context);
+  if (!restaurantId) {
+    return { status: 404, body: { error: "restaurant_not_found" } };
+  }
+
   return createReservationRequest(context.db, {
-    restaurantId: context.restaurantId,
+    restaurantId,
     clientId: context.clientId,
     partySize: Number(args.party_size),
     reservedForIso: String(args.reserved_for),
@@ -168,26 +214,88 @@ export async function handleGetReservationStatus(
   });
 }
 
-/** 加载门店 Agent 对应的餐厅 id；非启用 venue → null */
-export async function loadActiveVenueRestaurantId(
+export async function handleHoldSeats(
+  args: Record<string, unknown>,
+  context: ExternalSkillContext,
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  const cinemaId = context.cinemaId;
+  if (!cinemaId) {
+    return { status: 404, body: { error: "cinema_not_found" } };
+  }
+
+  const seatsRaw = args.seats;
+  const seats = Array.isArray(seatsRaw) ? seatsRaw.map((s) => String(s)) : [];
+
+  return holdSeats(context.db, {
+    cinemaId,
+    clientId: context.clientId,
+    showtimeId: String(args.showtime_id),
+    seats,
+    contactName: String(args.contact_name),
+    contactPhone: String(args.contact_phone),
+    webBaseUrl: context.webBaseUrl,
+    now: context.now,
+  });
+}
+
+export async function handleGetTicketStatus(
+  args: Record<string, unknown>,
+  context: ExternalSkillContext,
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  return getTicketStatusForClient(context.db, {
+    orderId: String(args.order_id),
+    clientId: context.clientId,
+    now: context.now,
+  });
+}
+
+export type ActiveVenueAgent = {
+  businessType: "restaurant" | "cinema";
+  restaurantId: string | null;
+  cinemaId: string | null;
+};
+
+/**
+ * 加载启用中的门店 Agent（含商家类型）。
+ * 桌位 / 停用 / 不存在 / 缺 business_type → null。
+ */
+export async function loadActiveVenueAgent(
   db: Db,
   agentId: string,
-): Promise<{ restaurantId: string } | null> {
+): Promise<ActiveVenueAgent | null> {
   const [row] = await db
     .select({
       restaurantId: agents.restaurantId,
+      cinemaId: agents.cinemaId,
       kind: agents.kind,
       status: agents.status,
+      businessType: agents.businessType,
     })
     .from(agents)
     .where(eq(agents.id, agentId))
     .limit(1);
 
-  if (!row || row.kind !== "venue" || row.status !== "active") {
+  if (!row || row.kind !== "venue" || row.status !== "active" || !row.businessType) {
     return null;
   }
 
-  return { restaurantId: row.restaurantId };
+  return {
+    businessType: row.businessType,
+    restaurantId: row.restaurantId,
+    cinemaId: row.cinemaId,
+  };
+}
+
+/** @deprecated 用 loadActiveVenueAgent；仅餐厅场景兼容 */
+export async function loadActiveVenueRestaurantId(
+  db: Db,
+  agentId: string,
+): Promise<{ restaurantId: string } | null> {
+  const venue = await loadActiveVenueAgent(db, agentId);
+  if (!venue || !venue.restaurantId) {
+    return null;
+  }
+  return { restaurantId: venue.restaurantId };
 }
 
 /** 注册内置 handler（同名覆盖，可重复调用） */
@@ -199,4 +307,11 @@ export function ensureBuiltinExternalSkillsRegistered(): void {
   registerExternalSkillHandler("check_availability", handleCheckAvailability);
   registerExternalSkillHandler("create_reservation_request", handleCreateReservationRequest);
   registerExternalSkillHandler("get_reservation_status", handleGetReservationStatus);
+
+  registerExternalSkillHandler("get_cinema_info", handleGetCinemaInfo);
+  registerExternalSkillHandler("list_films", handleListFilms);
+  registerExternalSkillHandler("list_showtimes", handleListShowtimes);
+  registerExternalSkillHandler("get_seat_map", handleGetSeatMap);
+  registerExternalSkillHandler("hold_seats", handleHoldSeats);
+  registerExternalSkillHandler("get_ticket_status", handleGetTicketStatus);
 }

@@ -1,0 +1,472 @@
+/**
+ * 影票锁座 / 出票（C18d）。
+ * 防超卖：事务内对 showtime 行 FOR UPDATE，再检查座位与 pending_confirm/issued 重叠；
+ * issued 座位永久占用，cancelled/expired 释放。
+ */
+
+import { randomInt } from "node:crypto";
+
+import {
+  cinemas,
+  films,
+  halls,
+  showtimes,
+  ticketOrders,
+  type Db,
+} from "@agent-code/db";
+import { and, eq, inArray, lt, sql } from "drizzle-orm";
+
+import {
+  isSeatInHall,
+  setOccupiedSeatsLoader,
+  type OccupiedSeats,
+} from "./cinema-seats";
+import {
+  applyIdempotentCancel,
+  applyIdempotentConfirm,
+  buildConfirmUrl,
+  expiresInSeconds,
+  generateConfirmToken,
+  hashConfirmToken,
+  pendingCutoff,
+  TICKET_PENDING_TTL_MS,
+  tokenLookupErrorResponse,
+} from "./human-confirm";
+
+export { TICKET_PENDING_TTL_MS } from "./human-confirm";
+
+const TICKET_CONFIRM_ERRORS = {
+  notFound: "ticket_order_not_found",
+  expired: "ticket_order_expired",
+} as const;
+
+function normalizeSeats(seats: string[]): string[] {
+  return seats.map((s) => s.trim().toUpperCase());
+}
+
+function generatePickupCode(): string {
+  return String(randomInt(0, 1_000_000)).padStart(6, "0");
+}
+
+function maskPhone(phone: string): string {
+  return phone.replace(/(1\d{2})\d{4}(\d{4})/, "$1****$2");
+}
+
+/** 懒过期：超时的 pending_confirm → expired（读写时调用） */
+export async function expirePendingTicketOrders(
+  db: Db,
+  scope?: { cinemaId?: string; showtimeId?: string; orderId?: string },
+  now: Date = new Date(),
+): Promise<string[]> {
+  const cutoff = pendingCutoff(now, TICKET_PENDING_TTL_MS);
+  const conditions = [
+    eq(ticketOrders.status, "pending_confirm"),
+    lt(ticketOrders.createdAt, cutoff),
+  ];
+  if (scope?.cinemaId) {
+    conditions.push(eq(ticketOrders.cinemaId, scope.cinemaId));
+  }
+  if (scope?.showtimeId) {
+    conditions.push(eq(ticketOrders.showtimeId, scope.showtimeId));
+  }
+  if (scope?.orderId) {
+    conditions.push(eq(ticketOrders.id, scope.orderId));
+  }
+
+  const expired = await db
+    .update(ticketOrders)
+    .set({
+      status: "expired",
+      expiredAt: sql`(${ticketOrders.createdAt} + interval '10 minutes')`,
+      updatedAt: now,
+    })
+    .where(and(...conditions))
+    .returning({ id: ticketOrders.id });
+
+  return expired.map((row) => row.id);
+}
+
+/** 某场次当前占用座位（held = pending_confirm，sold = issued） */
+export async function loadOccupiedSeatsFromOrders(
+  db: Db,
+  showtimeId: string,
+  now: Date = new Date(),
+): Promise<OccupiedSeats> {
+  await expirePendingTicketOrders(db, { showtimeId }, now);
+
+  const rows = await db
+    .select({
+      seats: ticketOrders.seats,
+      status: ticketOrders.status,
+    })
+    .from(ticketOrders)
+    .where(
+      and(
+        eq(ticketOrders.showtimeId, showtimeId),
+        inArray(ticketOrders.status, ["pending_confirm", "issued"]),
+      ),
+    );
+
+  const held = new Set<string>();
+  const sold = new Set<string>();
+  for (const row of rows) {
+    const target = row.status === "issued" ? sold : held;
+    for (const seat of row.seats) {
+      target.add(seat.toUpperCase());
+    }
+  }
+  return { held, sold };
+}
+
+/** 注册座位图占用加载器（启动时调用一次） */
+export function wireTicketOccupiedSeatsLoader(): void {
+  setOccupiedSeatsLoader(loadOccupiedSeatsFromOrders);
+}
+
+function seatsOverlap(a: string[], b: Set<string>): boolean {
+  return a.some((seat) => b.has(seat));
+}
+
+async function collectOccupyingSeats(
+  db: Db,
+  showtimeId: string,
+): Promise<Set<string>> {
+  const rows = await db
+    .select({ seats: ticketOrders.seats })
+    .from(ticketOrders)
+    .where(
+      and(
+        eq(ticketOrders.showtimeId, showtimeId),
+        inArray(ticketOrders.status, ["pending_confirm", "issued"]),
+      ),
+    );
+  const occupied = new Set<string>();
+  for (const row of rows) {
+    for (const seat of row.seats) {
+      occupied.add(seat.toUpperCase());
+    }
+  }
+  return occupied;
+}
+
+export async function holdSeats(
+  db: Db,
+  input: {
+    cinemaId: string;
+    clientId: string;
+    showtimeId: string;
+    seats: string[];
+    contactName: string;
+    contactPhone: string;
+    webBaseUrl: string;
+    now?: Date;
+  },
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  const now = input.now ?? new Date();
+  const seats = normalizeSeats(input.seats);
+
+  if (seats.length < 1 || seats.length > 6) {
+    return { status: 400, body: { error: "invalid_seat_count" } };
+  }
+  if (new Set(seats).size !== seats.length) {
+    return { status: 400, body: { error: "duplicate_seats" } };
+  }
+  if (!input.contactName.trim() || !input.contactPhone.trim()) {
+    return { status: 400, body: { error: "invalid_arguments" } };
+  }
+
+  const token = generateConfirmToken();
+  const tokenHash = hashConfirmToken(token);
+
+  try {
+    const created = await db.transaction(async (tx) => {
+      // 锁场次行，避免同场次座位并发超卖
+      await tx.execute(sql`select id from showtimes where id = ${input.showtimeId} for update`);
+
+      await expirePendingTicketOrders(tx as unknown as Db, { showtimeId: input.showtimeId }, now);
+
+      const [show] = await tx
+        .select({
+          id: showtimes.id,
+          cinemaId: halls.cinemaId,
+          startsAt: showtimes.startsAt,
+          priceCents: showtimes.priceCents,
+          isOnSale: showtimes.isOnSale,
+          rowCount: halls.rowCount,
+          seatsPerRow: halls.seatsPerRow,
+          blockedSeats: halls.blockedSeats,
+        })
+        .from(showtimes)
+        .innerJoin(halls, eq(halls.id, showtimes.hallId))
+        .where(eq(showtimes.id, input.showtimeId))
+        .limit(1);
+
+      if (!show || show.cinemaId !== input.cinemaId) {
+        return { ok: false as const, error: "showtime_not_found", status: 404 };
+      }
+      if (!show.isOnSale) {
+        return { ok: false as const, error: "showtime_not_on_sale", status: 409 };
+      }
+      if (show.startsAt.getTime() <= now.getTime()) {
+        return { ok: false as const, error: "showtime_started", status: 409 };
+      }
+
+      for (const seat of seats) {
+        if (!isSeatInHall(seat, show.rowCount, show.seatsPerRow, show.blockedSeats ?? [])) {
+          return { ok: false as const, error: "seat_unavailable", status: 409 };
+        }
+      }
+
+      const occupied = await collectOccupyingSeats(tx as unknown as Db, input.showtimeId);
+      if (seatsOverlap(seats, occupied)) {
+        return { ok: false as const, error: "seat_held_or_sold", status: 409 };
+      }
+
+      // 服务端计价；忽略客户端任何价格字段
+      const totalCents = seats.length * show.priceCents;
+
+      const [row] = await tx
+        .insert(ticketOrders)
+        .values({
+          cinemaId: input.cinemaId,
+          showtimeId: input.showtimeId,
+          seats,
+          seatCount: seats.length,
+          totalCents,
+          contactName: input.contactName.trim(),
+          contactPhone: input.contactPhone.trim(),
+          status: "pending_confirm",
+          confirmTokenHash: tokenHash,
+          sourceClientId: input.clientId,
+          createdAt: now,
+          updatedAt: now,
+        })
+        .returning();
+
+      return { ok: true as const, row: row! };
+    });
+
+    if (!created.ok) {
+      return { status: created.status, body: { error: created.error } };
+    }
+
+    return {
+      status: 201,
+      body: {
+        order_id: created.row.id,
+        status: "pending_confirm",
+        seats: created.row.seats,
+        seat_count: created.row.seatCount,
+        total_cents: created.row.totalCents,
+        confirm_url: buildConfirmUrl(input.webBaseUrl, "t", token),
+        expires_in_seconds: expiresInSeconds(TICKET_PENDING_TTL_MS),
+        note: "演示用，不收费",
+      },
+    };
+  } catch (error) {
+    throw error;
+  }
+}
+
+export async function getTicketStatusForClient(
+  db: Db,
+  input: { orderId: string; clientId: string; now?: Date },
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  const now = input.now ?? new Date();
+  await expirePendingTicketOrders(db, { orderId: input.orderId }, now);
+
+  const [row] = await db
+    .select()
+    .from(ticketOrders)
+    .where(eq(ticketOrders.id, input.orderId))
+    .limit(1);
+
+  if (!row || row.sourceClientId !== input.clientId) {
+    return { status: 404, body: { error: "ticket_order_not_found" } };
+  }
+
+  const body: Record<string, unknown> = {
+    order_id: row.id,
+    status: row.status,
+    showtime_id: row.showtimeId,
+    seats: row.seats,
+    seat_count: row.seatCount,
+    total_cents: row.totalCents,
+    contact_name: row.contactName,
+    contact_phone: maskPhone(row.contactPhone),
+    confirmed_at: row.confirmedAt?.toISOString() ?? null,
+    cancelled_at: row.cancelledAt?.toISOString() ?? null,
+    expired_at: row.expiredAt?.toISOString() ?? null,
+  };
+
+  if (row.status === "issued" && row.pickupCode) {
+    body.pickup_code = row.pickupCode;
+  }
+
+  return { status: 200, body };
+}
+
+export type TicketOrderConfirmView = {
+  order: typeof ticketOrders.$inferSelect;
+  cinemaName: string;
+  filmTitle: string;
+  hallName: string;
+  startsAt: Date;
+};
+
+export async function loadTicketOrderByConfirmToken(
+  db: Db,
+  token: string,
+  now: Date = new Date(),
+): Promise<
+  | { ok: true; view: TicketOrderConfirmView }
+  | { ok: false; reason: "not_found" | "expired" }
+> {
+  const tokenHash = hashConfirmToken(token);
+  const [matched] = await db
+    .select({
+      order: ticketOrders,
+      cinemaName: cinemas.name,
+      filmTitle: films.title,
+      hallName: halls.name,
+      startsAt: showtimes.startsAt,
+    })
+    .from(ticketOrders)
+    .innerJoin(cinemas, eq(cinemas.id, ticketOrders.cinemaId))
+    .innerJoin(showtimes, eq(showtimes.id, ticketOrders.showtimeId))
+    .innerJoin(films, eq(films.id, showtimes.filmId))
+    .innerJoin(halls, eq(halls.id, showtimes.hallId))
+    .where(eq(ticketOrders.confirmTokenHash, tokenHash))
+    .limit(1);
+
+  if (!matched) {
+    return { ok: false, reason: "not_found" };
+  }
+
+  await expirePendingTicketOrders(db, { orderId: matched.order.id }, now);
+  const [fresh] = await db
+    .select()
+    .from(ticketOrders)
+    .where(eq(ticketOrders.id, matched.order.id))
+    .limit(1);
+
+  if (!fresh) {
+    return { ok: false, reason: "not_found" };
+  }
+  if (fresh.status === "expired") {
+    return { ok: false, reason: "expired" };
+  }
+
+  return {
+    ok: true,
+    view: {
+      order: fresh,
+      cinemaName: matched.cinemaName,
+      filmTitle: matched.filmTitle,
+      hallName: matched.hallName,
+      startsAt: matched.startsAt,
+    },
+  };
+}
+
+export async function confirmTicketOrderByToken(
+  db: Db,
+  token: string,
+  now: Date = new Date(),
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  const loaded = await loadTicketOrderByConfirmToken(db, token, now);
+
+  return applyIdempotentConfirm({
+    loaded: loaded.ok ? { ok: true, entity: loaded.view.order } : loaded,
+    targetStatus: "issued",
+    idField: "order_id",
+    errors: TICKET_CONFIRM_ERRORS,
+    apply: async (row) => {
+      const pickupCode = generatePickupCode();
+      const [updated] = await db
+        .update(ticketOrders)
+        .set({
+          status: "issued",
+          pickupCode,
+          confirmedAt: now,
+          updatedAt: now,
+        })
+        .where(and(eq(ticketOrders.id, row.id), eq(ticketOrders.status, "pending_confirm")))
+        .returning();
+      return updated ?? null;
+    },
+    recheck: async (id) => {
+      const [again] = await db.select().from(ticketOrders).where(eq(ticketOrders.id, id)).limit(1);
+      return again ?? null;
+    },
+    buildSuccessBody: (row) => ({
+      order_id: row.id,
+      status: "issued",
+      pickup_code: row.pickupCode,
+    }),
+  });
+}
+
+export async function cancelTicketOrderByToken(
+  db: Db,
+  token: string,
+  now: Date = new Date(),
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  const loaded = await loadTicketOrderByConfirmToken(db, token, now);
+
+  return applyIdempotentCancel({
+    loaded: loaded.ok ? { ok: true, entity: loaded.view.order } : loaded,
+    idField: "order_id",
+    errors: TICKET_CONFIRM_ERRORS,
+    // 仅待确认可取消（已出票不通过确认页退票）
+    cancellableStatuses: ["pending_confirm"],
+    apply: async (row) => {
+      const [updated] = await db
+        .update(ticketOrders)
+        .set({ status: "cancelled", cancelledAt: now, updatedAt: now })
+        .where(and(eq(ticketOrders.id, row.id), eq(ticketOrders.status, "pending_confirm")))
+        .returning();
+      return updated ?? null;
+    },
+    buildSuccessBody: (row) => ({ order_id: row.id, status: "cancelled" }),
+  });
+}
+
+export function ticketConfirmGetError(
+  reason: "not_found" | "expired",
+): { status: number; body: { error: string } } {
+  return tokenLookupErrorResponse(reason, TICKET_CONFIRM_ERRORS);
+}
+
+/**
+ * 商家后台取消已出票订单，释放座位（pending_confirm 请走确认页取消）。
+ */
+export async function adminCancelIssuedTicket(
+  db: Db,
+  orderId: string,
+  now: Date = new Date(),
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  const [row] = await db.select().from(ticketOrders).where(eq(ticketOrders.id, orderId)).limit(1);
+  if (!row) {
+    return { status: 404, body: { error: "ticket_order_not_found" } };
+  }
+  if (row.status !== "issued") {
+    return { status: 409, body: { error: "invalid_status" } };
+  }
+
+  const [updated] = await db
+    .update(ticketOrders)
+    .set({
+      status: "cancelled",
+      cancelledAt: now,
+      updatedAt: now,
+      pickupCode: null,
+    })
+    .where(and(eq(ticketOrders.id, orderId), eq(ticketOrders.status, "issued")))
+    .returning();
+
+  return {
+    status: 200,
+    body: { id: updated?.id ?? orderId, status: "cancelled" },
+  };
+}

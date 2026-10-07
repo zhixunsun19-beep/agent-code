@@ -1,0 +1,43 @@
+# 攻击与安全回归测试对照表
+
+大白话：这些用例证明外部 AI / 恶意请求**改不了价、跳不过确认、抢不了超卖座位、跨类型调不动**。CI 里 `pnpm test` 必须绿。
+
+## Phase 4（门店 Agent Card / 订位）
+
+| 场景 | 测试文件 | 测试名 |
+|---|---|---|
+| 无凭证 → 401 | `apps/api/test/external-auth.test.ts` | 无凭证 → 401，并写日志 |
+| 错凭证 → 401 | `apps/api/test/external-auth.test.ts` | 错凭证 → 401 |
+| 停用后 → 401 | `apps/api/test/external-auth.test.ts` | 停用后 → 401 |
+| 越权能力 → 403 | `apps/api/test/external-auth.test.ts` | 越权能力 → 403 |
+| 不存在能力 → 404 | `apps/api/test/external-auth.test.ts` | 不存在能力 → 404 |
+| 超限 → 429 | `apps/api/test/external-auth.test.ts` | 超限 → 429 |
+| 推荐改价被忽略 | `apps/api/test/external-skills.test.ts` | recommend_items 忽略假价格，总价等于服务端算价 |
+| ask 试图下单被拒 | `apps/api/test/external-skills.test.ts` | ask：假模型试图调下单工具被拒并记录；不新建 session/order |
+| 对桌位 Agent → 404 | `apps/api/test/external-skills.test.ts` | 对桌位 Agent 调用 → 404 |
+| 跳过确认：外部不能确认订位 | `apps/api/test/reservations.test.ts` | 建出来是 pending_confirm；外部不能确认；确认页可确认 |
+| 查别人订位 → 404 | `apps/api/test/reservations.test.ts` | 查别人订位 → 404 |
+| 并发抢最后一个订位 | `apps/api/test/reservations.test.ts` | 并发抢最后一个位置只成一单 |
+| 后台订位无 token → 401 | `apps/api/test/reservations.test.ts` | 人数超范围 → 400；后台无 token → 401 |
+
+## Phase 5（影院 / 商家类型）
+
+| 场景 | 测试文件 | 测试名 |
+|---|---|---|
+| 跨类型：餐厅能力调影院 → 404 | `apps/api/test/cinema-skills.test.ts` | 用餐厅能力名调影院 Agent → 404 |
+| 跨类型：影院能力调餐厅 → 404 | `apps/api/test/cinema-skills.test.ts` | 用影院能力名调餐厅 Agent → 404 |
+| 跨类型：非本类型能力 → 404 | `apps/api/test/business-type.test.ts` | 对餐厅 Agent 调非餐厅能力 → 404 并记日志 |
+| 影票改价被忽略 | `apps/api/test/cinema-tickets.test.ts` | 客户端价格字段被忽略，合计按服务端场次价 |
+| 跳过确认：伪造令牌 / 假能力不能出票 | `apps/api/test/cinema-tickets.test.ts` | 伪造令牌 / body status:issued / 不存在的确认能力不能出票 |
+| 座位竞态 / 防超卖 | `apps/api/test/cinema-tickets.test.ts` | 并发同座只成一单 |
+| 已开场不能锁座 | `apps/api/test/cinema-tickets.test.ts` | 已开场不能锁；座位>6 → 400；查别人订单 → 404 |
+| ask 试图锁座被拒 | `apps/api/test/cinema-skills.test.ts` | ask：假模型试图锁座被拒并记日志 |
+| 后台影院 API 无 token → 401 | `apps/api/test/admin-cinema.test.ts` | 无 token → 401 |
+| 商家取消已出票释放座位 | `apps/api/test/admin-cinema.test.ts` | 商家取消已出票 → 座位重新 available |
+
+## 相关演示脚本
+
+| 脚本 | 测试 |
+|---|---|
+| `pnpm demo:agent` | `apps/api/test/demo-agent.test.ts` · 读 Card → 建出 pending 订位 |
+| `pnpm demo:cinema` | `apps/api/test/demo-cinema.test.ts` · 读 Card → 锁出 pending_confirm 影票订单 |

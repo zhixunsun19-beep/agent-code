@@ -1,9 +1,8 @@
 /**
  * 订位：可订时段、发起待确认、懒过期、真人确认/取消。
  * 业务日与时段一律按 UTC+8。
+ * 确认令牌 / 懒过期 / 幂等确认取消走共享 human-confirm 框架。
  */
-
-import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 
 import {
   reservations,
@@ -14,27 +13,30 @@ import {
 import { and, count, eq, gt, inArray, lt, sql } from "drizzle-orm";
 
 import { beijingYmd, parseYmd } from "./beijing-time";
+import {
+  applyIdempotentCancel,
+  applyIdempotentConfirm,
+  buildConfirmUrl,
+  expiresInSeconds,
+  generateConfirmToken,
+  hashConfirmToken,
+  pendingCutoff,
+  RESERVATION_PENDING_TTL_MS,
+} from "./human-confirm";
 
-export const RESERVATION_PENDING_TTL_MS = 15 * 60 * 1000;
+export {
+  generateConfirmToken,
+  hashConfirmToken,
+  RESERVATION_PENDING_TTL_MS,
+} from "./human-confirm";
+
 const BEIJING_OFFSET_MS = 8 * 60 * 60 * 1000;
 const SLOT_MS = 30 * 60 * 1000;
 
-export function hashConfirmToken(token: string): string {
-  return createHash("sha256").update(token).digest("hex");
-}
-
-export function generateConfirmToken(): string {
-  return randomBytes(32).toString("base64url");
-}
-
-function hashesEqual(a: string, b: string): boolean {
-  const left = Buffer.from(a);
-  const right = Buffer.from(b);
-  if (left.length !== right.length) {
-    return false;
-  }
-  return timingSafeEqual(left, right);
-}
+const RESERVATION_CONFIRM_ERRORS = {
+  notFound: "reservation_not_found",
+  expired: "reservation_expired",
+} as const;
 
 /** 北京日历日 + HH:mm → UTC Date */
 export function beijingWallTimeToUtc(ymd: string, hm: string): Date | null {
@@ -128,7 +130,7 @@ export async function expirePendingReservations(
   scope?: { restaurantId?: string; reservationId?: string },
   now: Date = new Date(),
 ): Promise<string[]> {
-  const cutoff = new Date(now.getTime() - RESERVATION_PENDING_TTL_MS);
+  const cutoff = pendingCutoff(now, RESERVATION_PENDING_TTL_MS);
   const conditions = [
     eq(reservations.status, "pending_confirm"),
     lt(reservations.createdAt, cutoff),
@@ -336,16 +338,15 @@ export async function createReservationRequest(
       return { status: 409, body: { error: created.error } };
     }
 
-    const base = webBaseUrl.replace(/\/$/, "");
     return {
       status: 201,
       body: {
         reservation_id: created.row!.id,
         status: "pending_confirm",
-        confirm_url: `${base}/r/${token}`,
+        confirm_url: buildConfirmUrl(webBaseUrl, "r", token),
         reserved_for: created.row!.reservedFor.toISOString(),
         party_size: created.row!.partySize,
-        expires_in_seconds: Math.floor(RESERVATION_PENDING_TTL_MS / 1000),
+        expires_in_seconds: expiresInSeconds(RESERVATION_PENDING_TTL_MS),
       },
     };
   } catch (error) {
@@ -434,45 +435,26 @@ export async function confirmReservationByToken(
   now: Date = new Date(),
 ): Promise<{ status: number; body: Record<string, unknown> }> {
   const loaded = await loadReservationByConfirmToken(db, token, now);
-  if (!loaded.ok) {
-    return {
-      status: loaded.reason === "expired" ? 410 : 404,
-      body: { error: loaded.reason === "expired" ? "reservation_expired" : "reservation_not_found" },
-    };
-  }
 
-  if (loaded.reservation.status === "confirmed") {
-    return {
-      status: 200,
-      body: { reservation_id: loaded.reservation.id, status: "confirmed" },
-    };
-  }
-  if (loaded.reservation.status !== "pending_confirm") {
-    return { status: 409, body: { error: "invalid_status" } };
-  }
-
-  const [updated] = await db
-    .update(reservations)
-    .set({ status: "confirmed", confirmedAt: now, updatedAt: now })
-    .where(
-      and(eq(reservations.id, loaded.reservation.id), eq(reservations.status, "pending_confirm")),
-    )
-    .returning();
-
-  if (!updated) {
-    // 并发下可能已被确认
-    const [again] = await db
-      .select()
-      .from(reservations)
-      .where(eq(reservations.id, loaded.reservation.id))
-      .limit(1);
-    if (again?.status === "confirmed") {
-      return { status: 200, body: { reservation_id: again.id, status: "confirmed" } };
-    }
-    return { status: 409, body: { error: "invalid_status" } };
-  }
-
-  return { status: 200, body: { reservation_id: updated.id, status: "confirmed" } };
+  return applyIdempotentConfirm({
+    loaded: loaded.ok ? { ok: true, entity: loaded.reservation } : loaded,
+    targetStatus: "confirmed",
+    idField: "reservation_id",
+    errors: RESERVATION_CONFIRM_ERRORS,
+    apply: async (row) => {
+      const [updated] = await db
+        .update(reservations)
+        .set({ status: "confirmed", confirmedAt: now, updatedAt: now })
+        .where(and(eq(reservations.id, row.id), eq(reservations.status, "pending_confirm")))
+        .returning();
+      return updated ?? null;
+    },
+    recheck: async (id) => {
+      const [again] = await db.select().from(reservations).where(eq(reservations.id, id)).limit(1);
+      return again ?? null;
+    },
+    buildSuccessBody: (row) => ({ reservation_id: row.id, status: "confirmed" }),
+  });
 }
 
 export async function cancelReservationByToken(
@@ -481,41 +463,27 @@ export async function cancelReservationByToken(
   now: Date = new Date(),
 ): Promise<{ status: number; body: Record<string, unknown> }> {
   const loaded = await loadReservationByConfirmToken(db, token, now);
-  if (!loaded.ok) {
-    return {
-      status: loaded.reason === "expired" ? 410 : 404,
-      body: { error: loaded.reason === "expired" ? "reservation_expired" : "reservation_not_found" },
-    };
-  }
 
-  if (loaded.reservation.status === "cancelled") {
-    return {
-      status: 200,
-      body: { reservation_id: loaded.reservation.id, status: "cancelled" },
-    };
-  }
-  if (
-    loaded.reservation.status !== "pending_confirm" &&
-    loaded.reservation.status !== "confirmed"
-  ) {
-    return { status: 409, body: { error: "invalid_status" } };
-  }
-
-  const [updated] = await db
-    .update(reservations)
-    .set({ status: "cancelled", cancelledAt: now, updatedAt: now })
-    .where(
-      and(
-        eq(reservations.id, loaded.reservation.id),
-        inArray(reservations.status, ["pending_confirm", "confirmed"]),
-      ),
-    )
-    .returning();
-
-  return {
-    status: 200,
-    body: { reservation_id: updated?.id ?? loaded.reservation.id, status: "cancelled" },
-  };
+  return applyIdempotentCancel({
+    loaded: loaded.ok ? { ok: true, entity: loaded.reservation } : loaded,
+    idField: "reservation_id",
+    errors: RESERVATION_CONFIRM_ERRORS,
+    cancellableStatuses: ["pending_confirm", "confirmed"],
+    apply: async (row) => {
+      const [updated] = await db
+        .update(reservations)
+        .set({ status: "cancelled", cancelledAt: now, updatedAt: now })
+        .where(
+          and(
+            eq(reservations.id, row.id),
+            inArray(reservations.status, ["pending_confirm", "confirmed"]),
+          ),
+        )
+        .returning();
+      return updated ?? null;
+    },
+    buildSuccessBody: (row) => ({ reservation_id: row.id, status: "cancelled" }),
+  });
 }
 
 export async function listReservationsForAdmin(

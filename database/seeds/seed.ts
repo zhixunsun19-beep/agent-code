@@ -16,11 +16,15 @@ import type { PgTable } from 'drizzle-orm/pg-core';
 import {
   agentCodes,
   agents,
+  cinemas,
   createDb,
+  films,
+  halls,
   menuCategories,
   menuItems,
   organizations,
   restaurants,
+  showtimes,
   tables,
   type Db,
   type MenuTag,
@@ -91,6 +95,52 @@ const DISABLED_CODE_OWNER_AGENT_ID = 'c0000000-0000-4000-8000-000000000001';
 
 /** 门店级 Agent：不绑桌，对外暴露 Agent Card */
 const VENUE_AGENT_ID = 'c0000000-0000-4000-8000-000000000099';
+
+// ---------------------------------------------------------------- 影院（C18b · 演示用）
+
+const CINEMA_ID = 'a1000000-0000-4000-8000-000000000001';
+const CINEMA_AGENT_ID = 'c1000000-0000-4000-8000-000000000099';
+const HALL_IDS = {
+  one: 'b1000000-0000-4000-8000-000000000001',
+  two: 'b1000000-0000-4000-8000-000000000002',
+} as const;
+const FILM_IDS = {
+  nebula: 'f1000000-0000-4000-8000-000000000001',
+  dumpling: 'f1000000-0000-4000-8000-000000000002',
+  lantern: 'f1000000-0000-4000-8000-000000000003',
+} as const;
+
+const BEIJING_OFFSET_MS = 8 * 60 * 60 * 1000;
+
+function beijingYmd(now = new Date()): string {
+  const shifted = new Date(now.getTime() + BEIJING_OFFSET_MS);
+  const y = shifted.getUTCFullYear();
+  const m = String(shifted.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(shifted.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+/** 北京日历日 + HH:mm → UTC Date */
+function beijingWallToUtc(ymd: string, hm: string): Date {
+  const [y, m, d] = ymd.split('-').map(Number) as [number, number, number];
+  const [hh, mm] = hm.split(':').map(Number) as [number, number];
+  return new Date(Date.UTC(y, m - 1, d, hh, mm) - BEIJING_OFFSET_MS);
+}
+
+function addBeijingDays(ymd: string, days: number): string {
+  const [y, m, d] = ymd.split('-').map(Number) as [number, number, number];
+  const utc = new Date(Date.UTC(y, m - 1, d + days));
+  const yy = utc.getUTCFullYear();
+  const mm = String(utc.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(utc.getUTCDate()).padStart(2, '0');
+  return `${yy}-${mm}-${dd}`;
+}
+
+/** 固定 uuid：dayOffset(0-2) · hall(1-2) · slot(0-3)；只用十六进制字符 */
+function showtimeId(dayOffset: number, hallIndex: number, slotIndex: number): string {
+  const n = dayOffset * 100 + hallIndex * 10 + slotIndex;
+  return `51000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+}
 
 // --------------------------------------------------------------------- 菜单
 
@@ -412,6 +462,7 @@ function buildRows() {
       ...SEATS.map((seat, index) => ({
         id: seat.agentId,
         restaurantId: RESTAURANT_ID,
+        cinemaId: null,
         tableId: seat.tableId,
         name: `${RESTAURANT_NAME} · ${index + 1} 号桌助手`,
         kind: 'table' as const,
@@ -420,9 +471,11 @@ function buildRows() {
       {
         id: VENUE_AGENT_ID,
         restaurantId: RESTAURANT_ID,
+        cinemaId: null,
         tableId: null,
         name: `${RESTAURANT_NAME} Agent`,
         kind: 'venue' as const,
+        businessType: 'restaurant' as const,
         status: 'active' as const,
       },
     ],
@@ -464,20 +517,140 @@ async function countAvailableMenuItems(db: Db): Promise<number> {
   return row?.value ?? 0;
 }
 
+function buildCinemaRows(now = new Date()) {
+  const cinemaName = '示例影城（演示用）';
+  const today = beijingYmd(now);
+  const filmList = [
+    {
+      id: FILM_IDS.nebula,
+      title: '星云饼干奇遇记',
+      durationMinutes: 108,
+      genreTags: ['科幻', '冒险'],
+      synopsis: '一盒会说话的饼干带领小队穿越星云——纯属虚构演示片。',
+      ratingNote: '演示分级：适合全家（虚构）',
+      isShowing: true,
+    },
+    {
+      id: FILM_IDS.dumpling,
+      title: '午夜饺子列车',
+      durationMinutes: 96,
+      genreTags: ['喜剧', '奇幻'],
+      synopsis: '一辆只在午夜开的饺子列车，站点全是虚构地名。',
+      ratingNote: '演示分级：建议陪伴观看（虚构）',
+      isShowing: true,
+    },
+    {
+      id: FILM_IDS.lantern,
+      title: '灯笼程序员与无声键盘',
+      durationMinutes: 120,
+      genreTags: ['悬疑', '剧情'],
+      synopsis: '程序员在灯笼巷追查无声键盘的来源——片名与情节均为虚构。',
+      ratingNote: '演示分级：12+（虚构）',
+      isShowing: true,
+    },
+  ];
+
+  const hallList = [
+    {
+      id: HALL_IDS.one,
+      cinemaId: CINEMA_ID,
+      name: '1 号厅',
+      rowCount: 8,
+      seatsPerRow: 10,
+      blockedSeats: ['A5', 'A6'],
+    },
+    {
+      id: HALL_IDS.two,
+      cinemaId: CINEMA_ID,
+      name: '2 号厅',
+      rowCount: 6,
+      seatsPerRow: 8,
+      blockedSeats: ['C4'],
+    },
+  ];
+
+  // 每天每厅若干场（含晚上），三部影片轮换；从种子运行当天（UTC+8）起 3 天
+  const slotTimes = ['10:30', '14:00', '19:00', '21:30'];
+  const showtimeRows: Array<{
+    id: string;
+    filmId: string;
+    hallId: string;
+    startsAt: Date;
+    priceCents: number;
+    isOnSale: boolean;
+  }> = [];
+
+  for (let dayOffset = 0; dayOffset < 3; dayOffset++) {
+    const ymd = addBeijingDays(today, dayOffset);
+    for (let hallIndex = 0; hallIndex < hallList.length; hallIndex++) {
+      const hall = hallList[hallIndex]!;
+      for (let slotIndex = 0; slotIndex < slotTimes.length; slotIndex++) {
+        const film = filmList[(dayOffset + hallIndex + slotIndex) % filmList.length]!;
+        showtimeRows.push({
+          id: showtimeId(dayOffset, hallIndex + 1, slotIndex),
+          filmId: film.id,
+          hallId: hall.id,
+          startsAt: beijingWallToUtc(ymd, slotTimes[slotIndex]!),
+          priceCents: hallIndex === 0 ? 4500 : 3800,
+          isOnSale: true,
+        });
+      }
+    }
+  }
+
+  return {
+    cinemaRows: [
+      {
+        id: CINEMA_ID,
+        organizationId: ORGANIZATION_ID,
+        name: cinemaName,
+        address: '上海市徐汇区演示大道 18 号（演示用，非真实影院）',
+        openingHours: { 'mon-sun': '10:00-23:00' },
+        isOpen: true,
+      },
+    ],
+    filmRows: filmList,
+    hallRows: hallList,
+    showtimeRows,
+    cinemaAgentRows: [
+      {
+        id: CINEMA_AGENT_ID,
+        restaurantId: null,
+        cinemaId: CINEMA_ID,
+        tableId: null,
+        name: `${cinemaName} Agent`,
+        kind: 'venue' as const,
+        businessType: 'cinema' as const,
+        status: 'active' as const,
+      },
+    ],
+  };
+}
+
 async function seed(db: Db): Promise<void> {
   const rows = buildRows();
+  const cinema = buildCinemaRows();
 
   await db.insert(organizations).values(rows.organizationRows).onConflictDoNothing();
   await db.insert(restaurants).values(rows.restaurantRows).onConflictDoNothing();
+  await db.insert(cinemas).values(cinema.cinemaRows).onConflictDoNothing();
+  await db.insert(films).values(cinema.filmRows).onConflictDoNothing();
+  await db.insert(halls).values(cinema.hallRows).onConflictDoNothing();
+  await db.insert(showtimes).values(cinema.showtimeRows).onConflictDoNothing();
   await db.insert(menuCategories).values(rows.menuCategoryRows).onConflictDoNothing();
   await db.insert(menuItems).values(rows.menuItemRows).onConflictDoNothing();
   await db.insert(tables).values(rows.tableRows).onConflictDoNothing();
   await db.insert(agents).values(rows.agentRows).onConflictDoNothing();
+  await db.insert(agents).values(cinema.cinemaAgentRows).onConflictDoNothing();
   await db.insert(agentCodes).values(rows.codeRows).onConflictDoNothing();
 
   const counts = {
     organizations: await countRows(db, organizations),
     restaurants: await countRows(db, restaurants),
+    cinemas: await countRows(db, cinemas),
+    films: await countRows(db, films),
+    halls: await countRows(db, halls),
+    showtimes: await countRows(db, showtimes),
     tables: await countRows(db, tables),
     agents: await countRows(db, agents),
     agent_codes: await countRows(db, agentCodes),
@@ -490,6 +663,10 @@ async function seed(db: Db): Promise<void> {
   console.log('--- 种子数据写入完成 ---');
   console.log(`organizations : ${counts.organizations}`);
   console.log(`restaurants   : ${counts.restaurants}`);
+  console.log(`cinemas       : ${counts.cinemas}`);
+  console.log(`films         : ${counts.films}`);
+  console.log(`halls         : ${counts.halls}`);
+  console.log(`showtimes     : ${counts.showtimes}`);
   console.log(`tables        : ${counts.tables}`);
   console.log(`agents        : ${counts.agents}`);
   console.log(`agent_codes   : ${counts.agent_codes}（active ${activeCodes}）`);

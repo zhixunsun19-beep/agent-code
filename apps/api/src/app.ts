@@ -12,9 +12,11 @@ import type { RateLimiter } from "./external-rate-limit";
 import { registerExternalSkillsRoutes } from "./external-skills-router";
 import { registerMenuRoutes } from "./menu";
 import { registerOrderRoutes } from "./orders";
+import { wireTicketOccupiedSeatsLoader } from "./cinema-tickets";
 import { registerReservationConfirmRoutes } from "./reservation-confirm";
 import { registerSessionRoutes } from "./sessions";
 import { registerStaffRoutes } from "./staff";
+import { registerTicketConfirmRoutes } from "./ticket-confirm";
 
 /** 二维码里那条链接的前缀。生成链接的地方一律用传进来的值，不在别处写死地址。 */
 const DEFAULT_WEB_BASE_URL = "http://localhost:3000";
@@ -86,6 +88,8 @@ export function buildApp(options: BuildAppOptions = {}) {
   });
 
   if (options.db) {
+    wireTicketOccupiedSeatsLoader();
+
     registerAdminRoutes(app, {
       db: options.db,
       adminToken: options.adminToken ?? "",
@@ -114,6 +118,10 @@ export function buildApp(options: BuildAppOptions = {}) {
       now: options.externalNow,
     });
     registerReservationConfirmRoutes(app, {
+      db: options.db,
+      now: options.externalNow,
+    });
+    registerTicketConfirmRoutes(app, {
       db: options.db,
       now: options.externalNow,
     });

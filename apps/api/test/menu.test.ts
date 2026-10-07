@@ -344,6 +344,7 @@ describe("GET /api/codes/:codeId/menu", () => {
       restaurantId,
       name: "C07b 临时助手",
       kind: "venue",
+      businessType: "restaurant",
       status: "active",
     });
 

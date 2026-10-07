@@ -6,6 +6,7 @@
 import type { Db } from "@agent-code/db";
 import type { FastifyInstance } from "fastify";
 
+import { tokenLookupErrorResponse } from "./human-confirm";
 import {
   cancelReservationByToken,
   confirmReservationByToken,
@@ -43,11 +44,11 @@ export function registerReservationConfirmRoutes(
     async (request, reply) => {
       const loaded = await loadReservationByConfirmToken(db, request.params.token, now());
       if (!loaded.ok) {
-        reply
-          .code(loaded.reason === "expired" ? 410 : 404)
-          .send({
-            error: loaded.reason === "expired" ? "reservation_expired" : "reservation_not_found",
-          });
+        const error = tokenLookupErrorResponse(loaded.reason, {
+          notFound: "reservation_not_found",
+          expired: "reservation_expired",
+        });
+        reply.code(error.status).send(error.body);
         return;
       }
 

@@ -5,6 +5,7 @@ import { and, asc, eq } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 
 import { extractBearerToken, isAdminTokenValid } from "./auth";
+import { registerAdminCinemaOnScope } from "./admin-cinema";
 import { registerAdminExternalOnScope } from "./admin-external";
 import { registerAdminHistoryRoutes } from "./admin-history";
 import { DEFAULT_SEED_RESTAURANT_ID, registerAdminMenuRoutes } from "./admin-menu";
@@ -268,13 +269,16 @@ export function registerAdminRoutes(app: FastifyInstance, options: AdminOptions)
           }
 
           const resolvedTableId = tableId ?? null;
+          const isVenue = resolvedTableId === null;
           const [created] = await db
             .insert(agents)
             .values({
               restaurantId,
               name,
               tableId: resolvedTableId,
-              kind: resolvedTableId ? "table" : "venue",
+              kind: isVenue ? "venue" : "table",
+              // 后台建的无桌助手默认是餐厅门店 Agent（影院走种子 / 后续后台）
+              businessType: isVenue ? "restaurant" : null,
             })
             .returning();
 
@@ -300,14 +304,16 @@ export function registerAdminRoutes(app: FastifyInstance, options: AdminOptions)
 
           const { name, tableId, status } = request.body;
 
-          // 按助手现有的 restaurantId 判断桌子归属
-          if (
-            tableId !== undefined &&
-            tableId !== null &&
-            !(await tableBelongsToRestaurant(db, tableId, existing.restaurantId))
-          ) {
-            reply.code(400).send({ error: "table_not_in_restaurant" });
-            return;
+          // 按助手现有的 restaurantId 判断桌子归属（影院 Agent 无餐厅，不能绑桌）
+          if (tableId !== undefined && tableId !== null) {
+            if (!existing.restaurantId) {
+              reply.code(400).send({ error: "table_not_in_restaurant" });
+              return;
+            }
+            if (!(await tableBelongsToRestaurant(db, tableId, existing.restaurantId))) {
+              reply.code(400).send({ error: "table_not_in_restaurant" });
+              return;
+            }
           }
 
           const patch: UpdateAgentBody = {};
@@ -452,6 +458,9 @@ export function registerAdminRoutes(app: FastifyInstance, options: AdminOptions)
 
       // C17d：订位列表
       registerAdminReservationOnScope(scope, db);
+
+      // C18e：影院场次 / 影票订单
+      registerAdminCinemaOnScope(scope, db);
 
       scope.get<{ Querystring: { restaurantId?: string } }>(
         "/orders",
