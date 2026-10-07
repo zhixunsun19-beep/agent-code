@@ -28,6 +28,8 @@ const timestamps = {
 
 export const agentStatusEnum = pgEnum('agent_status', ['active', 'disabled']);
 export const codeStatusEnum = pgEnum('code_status', ['active', 'disabled']);
+/** 桌位 Agent（扫码）或门店 Agent（对外 Card / 能力接口） */
+export const agentKindEnum = pgEnum('agent_kind', ['table', 'venue']);
 export const messageRoleEnum = pgEnum('message_role', ['user', 'assistant']);
 export const toolCallStatusEnum = pgEnum('tool_call_status', [
   'ok',
@@ -92,17 +94,28 @@ export const tables = pgTable(
   (table) => [unique('tables_restaurant_id_label_key').on(table.restaurantId, table.label)],
 );
 
-/** Agent 身份，可挂在某张桌上（table_id 可空，用于非桌位场景） */
-export const agents = pgTable('agents', {
-  id: uuid('id').primaryKey().defaultRandom(),
-  restaurantId: uuid('restaurant_id')
-    .notNull()
-    .references(() => restaurants.id, { onDelete: 'restrict' }),
-  tableId: uuid('table_id').references(() => tables.id, { onDelete: 'restrict' }),
-  name: text('name').notNull(),
-  status: agentStatusEnum('status').notNull().default('active'),
-  ...timestamps,
-});
+/** Agent 身份，可挂在某张桌上（table_id 可空；门店 Agent 不绑桌） */
+export const agents = pgTable(
+  'agents',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    restaurantId: uuid('restaurant_id')
+      .notNull()
+      .references(() => restaurants.id, { onDelete: 'restrict' }),
+    tableId: uuid('table_id').references(() => tables.id, { onDelete: 'restrict' }),
+    name: text('name').notNull(),
+    status: agentStatusEnum('status').notNull().default('active'),
+    /** table = 桌位扫码；venue = 门店对外（Agent Card） */
+    kind: agentKindEnum('kind').notNull().default('table'),
+    ...timestamps,
+  },
+  (table) => [
+    check(
+      'agents_kind_table_id_check',
+      sql`(${table.kind} = 'table' AND ${table.tableId} IS NOT NULL) OR (${table.kind} = 'venue' AND ${table.tableId} IS NULL)`,
+    ),
+  ],
+);
 
 /** Agent Code：现实世界入口码，code_id 全局唯一 */
 export const agentCodes = pgTable('agent_codes', {

@@ -71,6 +71,13 @@
       "when": 1791273905715,
       "tag": "0009_smiling_loki",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1791377781890,
+      "tag": "0010_fuzzy_abomination",
+      "breakpoints": true
     }
   ]
 }

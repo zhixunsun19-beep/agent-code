@@ -343,6 +343,7 @@ describe("GET /api/codes/:codeId/menu", () => {
       id: TEMP.agentId,
       restaurantId,
       name: "C07b 临时助手",
+      kind: "venue",
       status: "active",
     });
 

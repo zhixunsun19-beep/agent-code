@@ -265,9 +265,15 @@ export function registerAdminRoutes(app: FastifyInstance, options: AdminOptions)
             return;
           }
 
+          const resolvedTableId = tableId ?? null;
           const [created] = await db
             .insert(agents)
-            .values({ restaurantId, name, tableId: tableId ?? null })
+            .values({
+              restaurantId,
+              name,
+              tableId: resolvedTableId,
+              kind: resolvedTableId ? "table" : "venue",
+            })
             .returning();
 
           if (!created) {
