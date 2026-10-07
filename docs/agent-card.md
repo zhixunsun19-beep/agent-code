@@ -1,0 +1,113 @@
+# Agent Card 与对外能力接口
+
+大白话：门店 Agent 有一张「身份证」（Agent Card）。别的 AI（比如某人的私人助理）先读这张卡，知道这家店能干什么、怎么调用；再用商家发的凭证去查菜单、要推荐、提问、发起订位。
+
+> 本包实现的是 **HTTP 能力接口 + Agent Card 发现**，**不实现** A2A 的 JSON-RPC 消息流程（留给后续 Phase）。
+
+## Card 是什么
+
+- 平台入口（无需凭证）：`GET http://localhost:4000/.well-known/agent.json`  
+  列出所有**启用中**的门店 Agent 及其 Card 地址。
+- 单个 Card（无需凭证）：`GET http://localhost:4000/api/agents/:agentId/card`  
+  含店名、描述、地址、营业时间、是否营业、能力清单、调用地址、Bearer 凭证说明、版本号。  
+  **桌位 Agent / 停用门店 Agent → 404**（桌位只靠扫码）。
+
+Card **实时**从数据库生成：后台改店名或营业开关，刷新 Card 立刻变。
+
+## 能力清单（白名单）
+
+| 能力 | 说明 |
+|---|---|
+| `get_restaurant_info` | 店名、地址、营业时间、是否营业、桌数 |
+| `get_menu` | 在售菜（下架不出现） |
+| `recommend_items` | 人数 / 预算 / 忌口 → 服务端挑菜并算价 |
+| `ask` | 提问；模型只能用只读工具 |
+| `check_availability` | 某日可订时段（UTC+8，30 分钟一档） |
+| `create_reservation_request` | 发起订位（`pending_confirm`），返回确认链接 |
+| `get_reservation_status` | 查**本凭证**发起的订位 |
+
+统一入口：
+
+```http
+POST /api/agents/:agentId/skills/:skill
+Authorization: Bearer <凭证>
+Content-Type: application/json
+```
+
+## 怎么在后台申请凭证
+
+1. 打开商家后台 `http://localhost:3001/` →「对外接口」
+2. 输入管理员口令（`ADMIN_TOKEN`）
+3. 新建凭证：填名称、勾选允许的能力（默认全选）
+4. **明文只显示一次**，请立即复制；关闭后无法再看
+5. 可随时停用 / 启用；最近 50 条调用日志在同页
+
+## 怎么调用（curl 示例）
+
+把 `AGENT_ID` 和 `TOKEN` 换成你的值（不要把真凭证贴群里）：
+
+```bash
+# 读 Card
+curl -s http://localhost:4000/api/agents/AGENT_ID/card | jq .
+
+# 查菜单
+curl -s -X POST http://localhost:4000/api/agents/AGENT_ID/skills/get_menu \
+  -H "Authorization: Bearer TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{}' | jq .
+
+# 推荐：3 人、预算 300 元、不吃辣
+curl -s -X POST http://localhost:4000/api/agents/AGENT_ID/skills/recommend_items \
+  -H "Authorization: Bearer TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"party_size":3,"budget_cents":30000,"constraints":{"no_spicy":true}}' | jq .
+```
+
+一键演示（需先在后台建好凭证）：
+
+```bash
+AGENTCODE_CLIENT_TOKEN=你的凭证 pnpm demo:agent
+```
+
+可选：`AGENTCODE_API_BASE`（默认 `http://localhost:4000`）。
+
+## 外部 AI 做不了的事
+
+- 下单 / 改单 / 确认订单 / 提交厨房 / 呼叫服务员 / 改进度
+- 任何后台写操作
+- **确认订位**（能力接口里没有确认动作；只能真人打开确认链接点按钮）
+- 调桌位 Agent（一律 404）
+- 改价：外部传入的价格字段一律忽略，总价服务端算
+
+## 订位为什么要真人确认
+
+订位涉及到店时间与联系方式，属于高风险动作。外部 AI 只能发起 `pending_confirm`；15 分钟内真人打开 `${WEB_BASE_URL}/r/<令牌>` 点「确认预订」才变成 `confirmed`，否则懒过期为 `expired` 并释放名额。
+
+## 与官方 A2A 规范的对齐情况
+
+参考：
+
+- [A2A Protocol 文档站](https://a2a-protocol.org/)（教程：[Agent Skills & Agent Card](https://a2a-protocol.org/latest/tutorials/python/3-agent-skills-and-card)）
+- 官方仓库：[a2aproject/A2A](https://github.com/a2aproject/A2A)
+- 项目内最低要求：`docs/PROJECT.md` §40
+
+**对齐了的：**
+
+| 概念 | 本包做法 |
+|---|---|
+| 发现入口 | `GET /.well-known/agent.json`（平台列表）；单 Agent 另有 `/api/agents/:id/card` |
+| `name` / `description` / `version` | Card 含这些字段 |
+| `skills` | 能力清单（name、description、入参 schema、返回说明） |
+| 鉴权提示 | `authentication.schemes: ["Bearer"]` |
+
+**未对齐 / 刻意不做的：**
+
+| A2A 字段/能力 | 原因 |
+|---|---|
+| `/.well-known/agent-card.json` 单卡路径 | 本包用平台列表 + `/api/agents/:id/card`；列表仍走 `agent.json`（与 PROJECT §40 一致） |
+| `supported_interfaces` / JSON-RPC `url` | 本包不实现 A2A JSON-RPC，调用走 REST `POST .../skills/:skill` |
+| `capabilities.streaming` / pushNotifications | 未做流式与推送 |
+| `default_input_modes` / `default_output_modes` | 未声明 MIME；实际为 JSON |
+| `provider` / `icon_url` / 签名 Agent Card | 未实现 |
+
+规范细节以官方站点当前版本为准；本包产品语义以 PROJECT §40 与 Phase 4 任务卡为准。
