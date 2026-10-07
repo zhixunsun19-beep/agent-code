@@ -72,12 +72,21 @@ export async function runDemoAgent(options: DemoAgentOptions): Promise<DemoAgent
   if (discovery.status !== 200) {
     throw new Error(`读取平台入口失败：HTTP ${discovery.status}`);
   }
-  const agents = (discovery.body as { agents?: Array<{ name: string; card: string }> }).agents ?? [];
+  const agents =
+    (
+      discovery.body as {
+        agents?: Array<{ name: string; card: string; business_type?: string }>;
+      }
+    ).agents ?? [];
   if (agents.length === 0) {
     throw new Error("平台入口没有启用中的门店 Agent");
   }
-  const first = agents[0]!;
-  log(`   找到：${first.name}`);
+  // 餐厅演示脚本：优先选 restaurant（影院有独立 demo，见 C18e）
+  const first =
+    agents.find((a) => a.business_type === "restaurant") ??
+    agents.find((a) => !a.business_type || a.business_type === "restaurant") ??
+    agents[0]!;
+  log(`   找到：${first.name}（${first.business_type ?? "restaurant"}）`);
 
   log("2) 读取门店 Agent Card");
   const cardRes = await requestJson(fetchImpl, first.card);

@@ -202,24 +202,24 @@ export async function holdSeats(
         .limit(1);
 
       if (!show || show.cinemaId !== input.cinemaId) {
-        return { error: "showtime_not_found" as const, status: 404 as const };
+        return { ok: false as const, error: "showtime_not_found", status: 404 };
       }
       if (!show.isOnSale) {
-        return { error: "showtime_not_on_sale" as const, status: 409 as const };
+        return { ok: false as const, error: "showtime_not_on_sale", status: 409 };
       }
       if (show.startsAt.getTime() <= now.getTime()) {
-        return { error: "showtime_started" as const, status: 409 as const };
+        return { ok: false as const, error: "showtime_started", status: 409 };
       }
 
       for (const seat of seats) {
         if (!isSeatInHall(seat, show.rowCount, show.seatsPerRow, show.blockedSeats ?? [])) {
-          return { error: "seat_unavailable" as const, status: 409 as const };
+          return { ok: false as const, error: "seat_unavailable", status: 409 };
         }
       }
 
       const occupied = await collectOccupyingSeats(tx as unknown as Db, input.showtimeId);
       if (seatsOverlap(seats, occupied)) {
-        return { error: "seat_held_or_sold" as const, status: 409 as const };
+        return { ok: false as const, error: "seat_held_or_sold", status: 409 };
       }
 
       // 服务端计价；忽略客户端任何价格字段
@@ -243,21 +243,21 @@ export async function holdSeats(
         })
         .returning();
 
-      return { row };
+      return { ok: true as const, row: row! };
     });
 
-    if ("error" in created) {
+    if (!created.ok) {
       return { status: created.status, body: { error: created.error } };
     }
 
     return {
       status: 201,
       body: {
-        order_id: created.row!.id,
+        order_id: created.row.id,
         status: "pending_confirm",
-        seats: created.row!.seats,
-        seat_count: created.row!.seatCount,
-        total_cents: created.row!.totalCents,
+        seats: created.row.seats,
+        seat_count: created.row.seatCount,
+        total_cents: created.row.totalCents,
         confirm_url: buildConfirmUrl(input.webBaseUrl, "t", token),
         expires_in_seconds: expiresInSeconds(TICKET_PENDING_TTL_MS),
         note: "演示用，不收费",
