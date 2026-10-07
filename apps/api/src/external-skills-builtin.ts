@@ -219,6 +219,7 @@ export async function loadActiveVenueAgent(
   const [row] = await db
     .select({
       restaurantId: agents.restaurantId,
+      cinemaId: agents.cinemaId,
       kind: agents.kind,
       status: agents.status,
       businessType: agents.businessType,
@@ -234,7 +235,7 @@ export async function loadActiveVenueAgent(
   return {
     businessType: row.businessType,
     restaurantId: row.restaurantId,
-    cinemaId: null,
+    cinemaId: row.cinemaId,
   };
 }
 

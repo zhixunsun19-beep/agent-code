@@ -1,4 +1,4 @@
-import { agents, restaurants, tables, type Db } from "@agent-code/db";
+import { agents, cinemas, halls, restaurants, tables, type Db } from "@agent-code/db";
 import { and, count, eq, isNotNull } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 
@@ -24,12 +24,13 @@ type VenueAgentRow = {
   agentName: string;
   agentStatus: "active" | "disabled";
   agentKind: "table" | "venue";
-  businessType: BusinessType | null;
-  restaurantId: string;
-  restaurantName: string;
+  businessType: BusinessType;
+  venueName: string;
   address: string;
   openingHours: Record<string, string> | null;
   isOpen: boolean;
+  restaurantId: string | null;
+  cinemaId: string | null;
 };
 
 async function loadVenueAgent(db: Db, agentId: string): Promise<VenueAgentRow | null> {
@@ -40,18 +41,62 @@ async function loadVenueAgent(db: Db, agentId: string): Promise<VenueAgentRow | 
       agentStatus: agents.status,
       agentKind: agents.kind,
       businessType: agents.businessType,
-      restaurantId: restaurants.id,
+      restaurantId: agents.restaurantId,
+      cinemaId: agents.cinemaId,
       restaurantName: restaurants.name,
-      address: restaurants.address,
-      openingHours: restaurants.openingHours,
-      isOpen: restaurants.isOpen,
+      restaurantAddress: restaurants.address,
+      restaurantOpeningHours: restaurants.openingHours,
+      restaurantIsOpen: restaurants.isOpen,
+      cinemaName: cinemas.name,
+      cinemaAddress: cinemas.address,
+      cinemaOpeningHours: cinemas.openingHours,
+      cinemaIsOpen: cinemas.isOpen,
     })
     .from(agents)
-    .innerJoin(restaurants, eq(restaurants.id, agents.restaurantId))
+    .leftJoin(restaurants, eq(restaurants.id, agents.restaurantId))
+    .leftJoin(cinemas, eq(cinemas.id, agents.cinemaId))
     .where(eq(agents.id, agentId))
     .limit(1);
 
-  return row ?? null;
+  if (!row || row.agentKind !== "venue" || !row.businessType) {
+    return null;
+  }
+
+  if (row.businessType === "restaurant") {
+    if (!row.restaurantName) {
+      return null;
+    }
+    return {
+      agentId: row.agentId,
+      agentName: row.agentName,
+      agentStatus: row.agentStatus,
+      agentKind: row.agentKind,
+      businessType: "restaurant",
+      venueName: row.restaurantName,
+      address: row.restaurantAddress ?? "",
+      openingHours: row.restaurantOpeningHours,
+      isOpen: row.restaurantIsOpen ?? false,
+      restaurantId: row.restaurantId,
+      cinemaId: null,
+    };
+  }
+
+  if (!row.cinemaName) {
+    return null;
+  }
+  return {
+    agentId: row.agentId,
+    agentName: row.agentName,
+    agentStatus: row.agentStatus,
+    agentKind: row.agentKind,
+    businessType: "cinema",
+    venueName: row.cinemaName,
+    address: row.cinemaAddress ?? "",
+    openingHours: row.cinemaOpeningHours,
+    isOpen: row.cinemaIsOpen ?? false,
+    restaurantId: null,
+    cinemaId: row.cinemaId,
+  };
 }
 
 async function countTables(db: Db, restaurantId: string): Promise<number> {
@@ -59,6 +104,14 @@ async function countTables(db: Db, restaurantId: string): Promise<number> {
     .select({ value: count() })
     .from(tables)
     .where(eq(tables.restaurantId, restaurantId));
+  return Number(row?.value ?? 0);
+}
+
+async function countHalls(db: Db, cinemaId: string): Promise<number> {
+  const [row] = await db
+    .select({ value: count() })
+    .from(halls)
+    .where(eq(halls.cinemaId, cinemaId));
   return Number(row?.value ?? 0);
 }
 
@@ -77,40 +130,44 @@ export async function buildAgentCard(
     return null;
   }
 
-  // 桌位 Agent、停用门店 Agent、缺商家类型 → 不对外
-  if (row.agentKind !== "venue" || row.agentStatus !== "active" || !row.businessType) {
+  // 桌位 Agent、停用门店 Agent → 不对外
+  if (row.agentKind !== "venue" || row.agentStatus !== "active") {
     return null;
   }
 
   const businessType = row.businessType;
   const base = apiBaseUrl.replace(/\/$/, "");
   const skills = listExternalSkillsForCard(businessType);
-  const tableCount =
-    businessType === "restaurant" ? await countTables(db, row.restaurantId) : undefined;
 
   const description =
     businessType === "cinema"
-      ? `${row.restaurantName} 的影院服务 Agent（演示用）：可查影片、场次、座位图，并可发起锁座出票（需真人确认，不收费）。`
-      : `${row.restaurantName} 的门店服务 Agent：可查菜单、推荐、问答，并可发起订位（需真人确认）。`;
+      ? `${row.venueName} 的影院服务 Agent（演示用）：可查影片、场次、座位图，并可发起锁座出票（需真人确认，不收费）。`
+      : `${row.venueName} 的门店服务 Agent：可查菜单、推荐、问答，并可发起订位（需真人确认）。`;
+
+  const extras: Record<string, unknown> = {};
+  if (businessType === "restaurant" && row.restaurantId) {
+    extras.table_count = await countTables(db, row.restaurantId);
+  }
+  if (businessType === "cinema" && row.cinemaId) {
+    extras.hall_count = await countHalls(db, row.cinemaId);
+  }
 
   return {
-    name: `${row.restaurantName} Agent`,
+    name: `${row.venueName} Agent`,
     description,
     /** 商家类型（产品字段；A2A 无官方对应项，见 capabilities.extensions） */
     business_type: businessType,
     address: row.address,
     opening_hours: row.openingHours,
     is_open: row.isOpen,
-    ...(tableCount !== undefined ? { table_count: tableCount } : {}),
+    ...extras,
     skills,
-    // 调用地址模板；具体能力名见 skills[].name
     url: `${base}/api/agents/${row.agentId}/skills/{skill}`,
     authentication: {
       schemes: ["Bearer"],
       description: "向商家申请外部调用凭证，请求头 Authorization: Bearer <token>",
     },
     version: AGENT_CARD_VERSION,
-    // 对齐 A2A AgentCard 常见字段名（本包不实现 JSON-RPC）
     protocol: "agent-code-external-skills/v1",
     capabilities: {
       extensions: [
@@ -134,11 +191,13 @@ export function registerAgentCardRoutes(app: FastifyInstance, options: AgentCard
     const rows = await db
       .select({
         id: agents.id,
-        restaurantName: restaurants.name,
         businessType: agents.businessType,
+        restaurantName: restaurants.name,
+        cinemaName: cinemas.name,
       })
       .from(agents)
-      .innerJoin(restaurants, eq(restaurants.id, agents.restaurantId))
+      .leftJoin(restaurants, eq(restaurants.id, agents.restaurantId))
+      .leftJoin(cinemas, eq(cinemas.id, agents.cinemaId))
       .where(
         and(eq(agents.kind, "venue"), eq(agents.status, "active"), isNotNull(agents.businessType)),
       );
@@ -148,11 +207,15 @@ export function registerAgentCardRoutes(app: FastifyInstance, options: AgentCard
       description:
         "门店 Agent 发现入口（演示用）。列出启用中的门店 Agent 及其 Agent Card 地址与商家类型。",
       version: AGENT_CARD_VERSION,
-      agents: rows.map((row) => ({
-        name: `${row.restaurantName} Agent`,
-        business_type: row.businessType,
-        card: `${base}/api/agents/${row.id}/card`,
-      })),
+      agents: rows.map((row) => {
+        const venueName =
+          row.businessType === "cinema" ? row.cinemaName : row.restaurantName;
+        return {
+          name: `${venueName ?? "未知"} Agent`,
+          business_type: row.businessType,
+          card: `${base}/api/agents/${row.id}/card`,
+        };
+      }),
     };
   });
 

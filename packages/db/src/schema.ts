@@ -99,14 +99,102 @@ export const tables = pgTable(
   (table) => [unique('tables_restaurant_id_label_key').on(table.restaurantId, table.label)],
 );
 
+/**
+ * 影院门店（演示用），字段与 restaurants 店铺信息同构，方便 Phase 6 统一展示。
+ */
+export const cinemas = pgTable('cinemas', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  organizationId: uuid('organization_id')
+    .notNull()
+    .references(() => organizations.id, { onDelete: 'restrict' }),
+  name: text('name').notNull(),
+  address: text('address').notNull(),
+  openingHours: jsonb('opening_hours').$type<Record<string, string>>(),
+  isOpen: boolean('is_open').notNull().default(true),
+  ...timestamps,
+});
+
+/** 影片（虚构片名，演示用） */
+export const films = pgTable('films', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  title: text('title').notNull(),
+  /** 片长（分钟） */
+  durationMinutes: integer('duration_minutes').notNull(),
+  /** 类型标签，如 ['科幻','喜剧'] */
+  genreTags: text('genre_tags')
+    .array()
+    .notNull()
+    .default(sql`'{}'::text[]`),
+  synopsis: text('synopsis').notNull().default(''),
+  /** 分级说明（文字） */
+  ratingNote: text('rating_note').notNull().default(''),
+  /** 是否上映中 */
+  isShowing: boolean('is_showing').notNull().default(true),
+  ...timestamps,
+},
+(table) => [
+  check('films_duration_minutes_check', sql`${table.durationMinutes} > 0`),
+]);
+
+/** 影厅：矩形座位 + 不可售座位列表（如过道） */
+export const halls = pgTable(
+  'halls',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    cinemaId: uuid('cinema_id')
+      .notNull()
+      .references(() => cinemas.id, { onDelete: 'restrict' }),
+    name: text('name').notNull(),
+    rowCount: integer('row_count').notNull(),
+    seatsPerRow: integer('seats_per_row').notNull(),
+    /** 不可售座位，如 ["A5","A6"]（行字母 + 列号） */
+    blockedSeats: text('blocked_seats')
+      .array()
+      .notNull()
+      .default(sql`'{}'::text[]`),
+    ...timestamps,
+  },
+  (table) => [
+    unique('halls_cinema_id_name_key').on(table.cinemaId, table.name),
+    check('halls_row_count_check', sql`${table.rowCount} > 0`),
+    check('halls_seats_per_row_check', sql`${table.seatsPerRow} > 0`),
+  ],
+);
+
+/** 场次 */
+export const showtimes = pgTable(
+  'showtimes',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    filmId: uuid('film_id')
+      .notNull()
+      .references(() => films.id, { onDelete: 'restrict' }),
+    hallId: uuid('hall_id')
+      .notNull()
+      .references(() => halls.id, { onDelete: 'restrict' }),
+    /** 开场时间（timestamptz；业务按 UTC+8 解释） */
+    startsAt: timestamp('starts_at', { withTimezone: true }).notNull(),
+    /** 票价（整数分） */
+    priceCents: integer('price_cents').notNull(),
+    isOnSale: boolean('is_on_sale').notNull().default(true),
+    ...timestamps,
+  },
+  (table) => [
+    index('showtimes_starts_at_idx').on(table.startsAt),
+    index('showtimes_film_id_idx').on(table.filmId),
+    check('showtimes_price_cents_check', sql`${table.priceCents} >= 0`),
+  ],
+);
+
 /** Agent 身份，可挂在某张桌上（table_id 可空；门店 Agent 不绑桌） */
 export const agents = pgTable(
   'agents',
   {
     id: uuid('id').primaryKey().defaultRandom(),
-    restaurantId: uuid('restaurant_id')
-      .notNull()
-      .references(() => restaurants.id, { onDelete: 'restrict' }),
+    restaurantId: uuid('restaurant_id').references(() => restaurants.id, {
+      onDelete: 'restrict',
+    }),
+    cinemaId: uuid('cinema_id').references(() => cinemas.id, { onDelete: 'restrict' }),
     tableId: uuid('table_id').references(() => tables.id, { onDelete: 'restrict' }),
     name: text('name').notNull(),
     status: agentStatusEnum('status').notNull().default('active'),
@@ -115,7 +203,6 @@ export const agents = pgTable(
     /**
      * 商家类型：仅 venue 有值（restaurant / cinema）。
      * 与 kind 分列，不要混用。桌位 Agent 为 null。
-     * C18b 起影院 venue 会改挂 cinema_id，restaurant_id 可空。
      */
     businessType: businessTypeEnum('business_type'),
     ...timestamps,
@@ -128,8 +215,9 @@ export const agents = pgTable(
     check(
       'agents_business_type_check',
       sql`(
-        (${table.kind} = 'table' AND ${table.businessType} IS NULL)
-        OR (${table.kind} = 'venue' AND ${table.businessType} IS NOT NULL)
+        (${table.kind} = 'table' AND ${table.businessType} IS NULL AND ${table.cinemaId} IS NULL AND ${table.restaurantId} IS NOT NULL)
+        OR (${table.kind} = 'venue' AND ${table.businessType} = 'restaurant' AND ${table.restaurantId} IS NOT NULL AND ${table.cinemaId} IS NULL)
+        OR (${table.kind} = 'venue' AND ${table.businessType} = 'cinema' AND ${table.cinemaId} IS NOT NULL AND ${table.restaurantId} IS NULL)
       )`,
     ),
   ],
@@ -357,6 +445,14 @@ export type Organization = typeof organizations.$inferSelect;
 export type NewOrganization = typeof organizations.$inferInsert;
 export type Restaurant = typeof restaurants.$inferSelect;
 export type NewRestaurant = typeof restaurants.$inferInsert;
+export type Cinema = typeof cinemas.$inferSelect;
+export type NewCinema = typeof cinemas.$inferInsert;
+export type Film = typeof films.$inferSelect;
+export type NewFilm = typeof films.$inferInsert;
+export type Hall = typeof halls.$inferSelect;
+export type NewHall = typeof halls.$inferInsert;
+export type Showtime = typeof showtimes.$inferSelect;
+export type NewShowtime = typeof showtimes.$inferInsert;
 export type Table = typeof tables.$inferSelect;
 export type NewTable = typeof tables.$inferInsert;
 export type Agent = typeof agents.$inferSelect;

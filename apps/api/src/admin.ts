@@ -303,14 +303,16 @@ export function registerAdminRoutes(app: FastifyInstance, options: AdminOptions)
 
           const { name, tableId, status } = request.body;
 
-          // 按助手现有的 restaurantId 判断桌子归属
-          if (
-            tableId !== undefined &&
-            tableId !== null &&
-            !(await tableBelongsToRestaurant(db, tableId, existing.restaurantId))
-          ) {
-            reply.code(400).send({ error: "table_not_in_restaurant" });
-            return;
+          // 按助手现有的 restaurantId 判断桌子归属（影院 Agent 无餐厅，不能绑桌）
+          if (tableId !== undefined && tableId !== null) {
+            if (!existing.restaurantId) {
+              reply.code(400).send({ error: "table_not_in_restaurant" });
+              return;
+            }
+            if (!(await tableBelongsToRestaurant(db, tableId, existing.restaurantId))) {
+              reply.code(400).send({ error: "table_not_in_restaurant" });
+              return;
+            }
           }
 
           const patch: UpdateAgentBody = {};
