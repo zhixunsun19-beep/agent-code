@@ -17,6 +17,10 @@ import {
 import { and, eq, inArray, lt, sql } from "drizzle-orm";
 
 import {
+  computeShowEndsAt,
+  DEFAULT_TRAILER_MINUTES,
+} from "./cinema-schedule";
+import {
   isSeatInHall,
   setOccupiedSeatsLoader,
   type OccupiedSeats,
@@ -312,6 +316,10 @@ export type TicketOrderConfirmView = {
   filmTitle: string;
   hallName: string;
   startsAt: Date;
+  endsAt: Date;
+  language: string;
+  format: string;
+  ratingNote: string;
 };
 
 export async function loadTicketOrderByConfirmToken(
@@ -328,8 +336,13 @@ export async function loadTicketOrderByConfirmToken(
       order: ticketOrders,
       cinemaName: cinemas.name,
       filmTitle: films.title,
+      ratingNote: films.ratingNote,
+      durationMinutes: films.durationMinutes,
       hallName: halls.name,
       startsAt: showtimes.startsAt,
+      language: showtimes.language,
+      format: showtimes.format,
+      trailerMinutes: cinemas.trailerMinutes,
     })
     .from(ticketOrders)
     .innerJoin(cinemas, eq(cinemas.id, ticketOrders.cinemaId))
@@ -357,6 +370,12 @@ export async function loadTicketOrderByConfirmToken(
     return { ok: false, reason: "expired" };
   }
 
+  const endsAt = computeShowEndsAt(
+    matched.startsAt,
+    matched.durationMinutes,
+    matched.trailerMinutes ?? DEFAULT_TRAILER_MINUTES,
+  );
+
   return {
     ok: true,
     view: {
@@ -365,6 +384,10 @@ export async function loadTicketOrderByConfirmToken(
       filmTitle: matched.filmTitle,
       hallName: matched.hallName,
       startsAt: matched.startsAt,
+      endsAt,
+      language: matched.language,
+      format: matched.format,
+      ratingNote: matched.ratingNote,
     },
   };
 }

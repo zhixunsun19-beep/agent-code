@@ -101,18 +101,30 @@ export const tables = pgTable(
 
 /**
  * 影院门店（演示用），字段与 restaurants 店铺信息同构，方便 Phase 6 统一展示。
+ * C19a：映前广告 / 清场时长；后续 C19c/d 的定价与停售也会挂在本表配置上。
  */
-export const cinemas = pgTable('cinemas', {
-  id: uuid('id').primaryKey().defaultRandom(),
-  organizationId: uuid('organization_id')
-    .notNull()
-    .references(() => organizations.id, { onDelete: 'restrict' }),
-  name: text('name').notNull(),
-  address: text('address').notNull(),
-  openingHours: jsonb('opening_hours').$type<Record<string, string>>(),
-  isOpen: boolean('is_open').notNull().default(true),
-  ...timestamps,
-});
+export const cinemas = pgTable(
+  'cinemas',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    organizationId: uuid('organization_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'restrict' }),
+    name: text('name').notNull(),
+    address: text('address').notNull(),
+    openingHours: jsonb('opening_hours').$type<Record<string, string>>(),
+    isOpen: boolean('is_open').notNull().default(true),
+    /** 映前广告时长（分钟）；散场 = 开场 + 广告 + 片长 */
+    trailerMinutes: integer('trailer_minutes').notNull().default(15),
+    /** 清场时长（分钟）；排片冲突判断用「散场 + 清场」 */
+    cleanupMinutes: integer('cleanup_minutes').notNull().default(15),
+    ...timestamps,
+  },
+  (table) => [
+    check('cinemas_trailer_minutes_check', sql`${table.trailerMinutes} >= 0`),
+    check('cinemas_cleanup_minutes_check', sql`${table.cleanupMinutes} >= 0`),
+  ],
+);
 
 /** 影片（虚构片名，演示用） */
 export const films = pgTable('films', {
@@ -136,7 +148,12 @@ export const films = pgTable('films', {
   check('films_duration_minutes_check', sql`${table.durationMinutes} > 0`),
 ]);
 
-/** 影厅：矩形座位 + 不可售座位列表（如过道） */
+/** 影厅规格：2D / 3D / IMAX（C19a） */
+export type HallFormat = '2D' | '3D' | 'IMAX';
+/** 场次语言：国语 / 原声（C19a） */
+export type ShowtimeLanguage = 'mandarin' | 'original';
+
+/** 影厅：矩形座位 + 不可售座位列表（如过道）+ 支持规格 */
 export const halls = pgTable(
   'halls',
   {
@@ -152,6 +169,11 @@ export const halls = pgTable(
       .array()
       .notNull()
       .default(sql`'{}'::text[]`),
+    /** 本厅支持的放映规格，如 ['2D','3D','IMAX'] */
+    supportedFormats: text('supported_formats')
+      .array()
+      .notNull()
+      .default(sql`'{"2D","3D"}'::text[]`),
     ...timestamps,
   },
   (table) => [
@@ -177,12 +199,24 @@ export const showtimes = pgTable(
     /** 票价（整数分） */
     priceCents: integer('price_cents').notNull(),
     isOnSale: boolean('is_on_sale').notNull().default(true),
+    /** 语言：mandarin 国语 / original 原声 */
+    language: text('language').notNull().default('mandarin'),
+    /** 规格：2D / 3D / IMAX */
+    format: text('format').notNull().default('2D'),
     ...timestamps,
   },
   (table) => [
     index('showtimes_starts_at_idx').on(table.startsAt),
     index('showtimes_film_id_idx').on(table.filmId),
     check('showtimes_price_cents_check', sql`${table.priceCents} >= 0`),
+    check(
+      'showtimes_language_check',
+      sql`${table.language} in ('mandarin', 'original')`,
+    ),
+    check(
+      'showtimes_format_check',
+      sql`${table.format} in ('2D', '3D', 'IMAX')`,
+    ),
   ],
 );
 

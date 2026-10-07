@@ -174,7 +174,8 @@ export const CINEMA_SKILL_DEFINITIONS: ExternalSkillDefinition[] = [
   },
   {
     name: "list_films",
-    description: "列出上映中的影片（虚构片名，演示用）。下架不出现。",
+    description:
+      "列出上映中的影片（虚构片名，演示用）。含分级提示 rating_note（如「建议 13 岁以上」）。下架不出现。",
     inputSchema: {
       type: "object",
       properties: {},
@@ -184,18 +185,21 @@ export const CINEMA_SKILL_DEFINITIONS: ExternalSkillDefinition[] = [
   },
   {
     name: "list_showtimes",
-    description: "按日期（YYYY-MM-DD，UTC+8）列可售场次；可选影片 id。已开场不返回。",
+    description:
+      "按日期（YYYY-MM-DD，UTC+8）列可售场次；可选影片 id、语言（mandarin/original）、规格（2D/3D/IMAX）。散场=开场+广告+片长。已开场不返回。返回含分级提示。",
     inputSchema: {
       type: "object",
       required: ["date"],
       properties: {
         date: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" },
         film_id: { type: "string", format: "uuid" },
+        language: { type: "string", enum: ["mandarin", "original"] },
+        format: { type: "string", enum: ["2D", "3D", "IMAX"] },
       },
       additionalProperties: false,
     },
     returns:
-      "{ date, timezone, showtimes: [{ id, film_id, film_title, hall_name, starts_at, ends_at, price_cents, remaining_seats }] }",
+      "{ date, timezone, showtimes: [{ id, film_id, film_title, rating_note, hall_name, language, format, starts_at, ends_at, price_cents, remaining_seats }] }",
   },
   {
     name: "get_seat_map",

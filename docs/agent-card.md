@@ -52,8 +52,8 @@ Card **实时**从数据库生成：后台改店名或营业开关，刷新 Card
 | 能力 | 说明 |
 |---|---|
 | `get_cinema_info` | 店名、地址、营业时间、是否营业、厅数（演示用） |
-| `list_films` | 上映中的虚构影片 |
-| `list_showtimes` | 某日可售场次（UTC+8；已开场不返回） |
+| `list_films` | 上映中的虚构影片（含分级提示 `rating_note`） |
+| `list_showtimes` | 某日可售场次（UTC+8；可选语言/规格；散场=开场+广告+片长；已开场不返回） |
 | `get_seat_map` | 座位图：可选 / 已售 / 锁定 / 不可售 |
 | `hold_seats` | 锁座并建 `pending_confirm` 订单，返回确认链接（演示用，不收费） |
 | `get_ticket_status` | 查**本凭证**发起的影票订单；出票后含取票码 |

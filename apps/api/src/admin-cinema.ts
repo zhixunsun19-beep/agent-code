@@ -16,6 +16,10 @@ import type { FastifyInstance } from "fastify";
 
 import { beijingDayUtcRange, beijingYmd, parseYmd } from "./beijing-time";
 import {
+  computeShowEndsAt,
+  DEFAULT_TRAILER_MINUTES,
+} from "./cinema-schedule";
+import {
   adminCancelIssuedTicket,
   expirePendingTicketOrders,
   loadOccupiedSeatsFromOrders,
@@ -41,17 +45,22 @@ export async function listShowtimesForAdmin(
     .select({
       id: showtimes.id,
       filmTitle: films.title,
+      durationMinutes: films.durationMinutes,
       hallName: halls.name,
       startsAt: showtimes.startsAt,
       priceCents: showtimes.priceCents,
       isOnSale: showtimes.isOnSale,
+      language: showtimes.language,
+      format: showtimes.format,
       rowCount: halls.rowCount,
       seatsPerRow: halls.seatsPerRow,
       blockedSeats: halls.blockedSeats,
+      trailerMinutes: cinemas.trailerMinutes,
     })
     .from(showtimes)
     .innerJoin(films, eq(films.id, showtimes.filmId))
     .innerJoin(halls, eq(halls.id, showtimes.hallId))
+    .innerJoin(cinemas, eq(cinemas.id, halls.cinemaId))
     .where(
       and(
         eq(halls.cinemaId, cinemaId),
@@ -69,11 +78,19 @@ export async function listShowtimesForAdmin(
     const sold = occupied.sold.size;
     const held = occupied.held.size;
     const remaining = Math.max(0, capacity - sold - held);
+    const endsAt = computeShowEndsAt(
+      row.startsAt,
+      row.durationMinutes,
+      row.trailerMinutes ?? DEFAULT_TRAILER_MINUTES,
+    );
     result.push({
       id: row.id,
       film_title: row.filmTitle,
       hall_name: row.hallName,
+      language: row.language,
+      format: row.format,
       starts_at: row.startsAt.toISOString(),
+      ends_at: endsAt.toISOString(),
       price_cents: row.priceCents,
       is_on_sale: row.isOnSale,
       sold,

@@ -12,6 +12,12 @@ import { cinemas, films, halls, showtimes, type Db } from "@agent-code/db";
 import { and, eq, gt, gte, lt, sql } from "drizzle-orm";
 
 import { beijingDayUtcRange, parseYmd } from "./beijing-time";
+import {
+  computeShowEndsAt,
+  DEFAULT_TRAILER_MINUTES,
+  isShowtimeFormat,
+  isShowtimeLanguage,
+} from "./cinema-schedule";
 import { buildSeatMap, countAvailableSeats } from "./cinema-seats";
 import type { ExternalSkillContext } from "./external-skills";
 
@@ -123,6 +129,14 @@ export async function handleListShowtimes(
   }
 
   const filmId = typeof args.film_id === "string" ? args.film_id : undefined;
+  const languageRaw = args.language;
+  const formatRaw = args.format;
+  if (languageRaw !== undefined && !isShowtimeLanguage(languageRaw)) {
+    return { status: 400, body: { error: "invalid_arguments" } };
+  }
+  if (formatRaw !== undefined && !isShowtimeFormat(formatRaw)) {
+    return { status: 400, body: { error: "invalid_arguments" } };
+  }
   const now = context.now ?? new Date();
   const { start, end } = beijingDayUtcRange(date);
 
@@ -137,6 +151,12 @@ export async function handleListShowtimes(
   if (filmId) {
     conditions.push(eq(showtimes.filmId, filmId));
   }
+  if (isShowtimeLanguage(languageRaw)) {
+    conditions.push(eq(showtimes.language, languageRaw));
+  }
+  if (isShowtimeFormat(formatRaw)) {
+    conditions.push(eq(showtimes.format, formatRaw));
+  }
 
   const rows = await context.db
     .select({
@@ -144,27 +164,39 @@ export async function handleListShowtimes(
       filmId: films.id,
       filmTitle: films.title,
       durationMinutes: films.durationMinutes,
+      ratingNote: films.ratingNote,
       hallId: halls.id,
       hallName: halls.name,
       startsAt: showtimes.startsAt,
       priceCents: showtimes.priceCents,
+      language: showtimes.language,
+      format: showtimes.format,
+      trailerMinutes: cinemas.trailerMinutes,
     })
     .from(showtimes)
     .innerJoin(films, eq(films.id, showtimes.filmId))
     .innerJoin(halls, eq(halls.id, showtimes.hallId))
+    .innerJoin(cinemas, eq(cinemas.id, halls.cinemaId))
     .where(and(...conditions))
     .orderBy(showtimes.startsAt);
 
   const list = [];
   for (const row of rows) {
     const remaining = await countAvailableSeats(context.db, row.id, now);
-    const endsAt = new Date(row.startsAt.getTime() + row.durationMinutes * 60 * 1000);
+    const endsAt = computeShowEndsAt(
+      row.startsAt,
+      row.durationMinutes,
+      row.trailerMinutes ?? DEFAULT_TRAILER_MINUTES,
+    );
     list.push({
       id: row.id,
       film_id: row.filmId,
       film_title: row.filmTitle,
+      rating_note: row.ratingNote,
       hall_id: row.hallId,
       hall_name: row.hallName,
+      language: row.language,
+      format: row.format,
       starts_at: row.startsAt.toISOString(),
       ends_at: endsAt.toISOString(),
       price_cents: row.priceCents,

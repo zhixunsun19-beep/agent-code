@@ -558,6 +558,8 @@ function buildCinemaRows(now = new Date()) {
       rowCount: 8,
       seatsPerRow: 10,
       blockedSeats: ['A5', 'A6'],
+      /** 支持 2D / 3D / IMAX */
+      supportedFormats: ['2D', '3D', 'IMAX'],
     },
     {
       id: HALL_IDS.two,
@@ -566,6 +568,8 @@ function buildCinemaRows(now = new Date()) {
       rowCount: 6,
       seatsPerRow: 8,
       blockedSeats: ['C4'],
+      /** 仅 2D / 3D，不支持 IMAX */
+      supportedFormats: ['2D', '3D'],
     },
   ];
 
@@ -578,6 +582,8 @@ function buildCinemaRows(now = new Date()) {
     startsAt: Date;
     priceCents: number;
     isOnSale: boolean;
+    language: 'mandarin' | 'original';
+    format: '2D' | '3D' | 'IMAX';
   }> = [];
 
   for (let dayOffset = 0; dayOffset < 3; dayOffset++) {
@@ -586,6 +592,13 @@ function buildCinemaRows(now = new Date()) {
       const hall = hallList[hallIndex]!;
       for (let slotIndex = 0; slotIndex < slotTimes.length; slotIndex++) {
         const film = filmList[(dayOffset + hallIndex + slotIndex) % filmList.length]!;
+        // 1 号厅偶场 IMAX 国语；2 号厅以 2D/3D 原声/国语轮换
+        const language: 'mandarin' | 'original' =
+          slotIndex % 2 === 0 ? 'mandarin' : 'original';
+        let format: '2D' | '3D' | 'IMAX' = slotIndex === 0 ? '3D' : '2D';
+        if (hallIndex === 0 && slotIndex === 2) {
+          format = 'IMAX';
+        }
         showtimeRows.push({
           id: showtimeId(dayOffset, hallIndex + 1, slotIndex),
           filmId: film.id,
@@ -593,6 +606,8 @@ function buildCinemaRows(now = new Date()) {
           startsAt: beijingWallToUtc(ymd, slotTimes[slotIndex]!),
           priceCents: hallIndex === 0 ? 4500 : 3800,
           isOnSale: true,
+          language,
+          format,
         });
       }
     }
@@ -607,6 +622,8 @@ function buildCinemaRows(now = new Date()) {
         address: '上海市徐汇区演示大道 18 号（演示用，非真实影院）',
         openingHours: { 'mon-sun': '10:00-23:00' },
         isOpen: true,
+        trailerMinutes: 15,
+        cleanupMinutes: 15,
       },
     ],
     filmRows: filmList,
@@ -637,6 +654,28 @@ async function seed(db: Db): Promise<void> {
   await db.insert(films).values(cinema.filmRows).onConflictDoNothing();
   await db.insert(halls).values(cinema.hallRows).onConflictDoNothing();
   await db.insert(showtimes).values(cinema.showtimeRows).onConflictDoNothing();
+  // C19a：已有行补上配置 / 规格 / 版本（onConflictDoNothing 不会改旧行）
+  for (const row of cinema.cinemaRows) {
+    await db
+      .update(cinemas)
+      .set({
+        trailerMinutes: row.trailerMinutes,
+        cleanupMinutes: row.cleanupMinutes,
+      })
+      .where(eq(cinemas.id, row.id));
+  }
+  for (const row of cinema.hallRows) {
+    await db
+      .update(halls)
+      .set({ supportedFormats: row.supportedFormats })
+      .where(eq(halls.id, row.id));
+  }
+  for (const row of cinema.showtimeRows) {
+    await db
+      .update(showtimes)
+      .set({ language: row.language, format: row.format })
+      .where(eq(showtimes.id, row.id));
+  }
   await db.insert(menuCategories).values(rows.menuCategoryRows).onConflictDoNothing();
   await db.insert(menuItems).values(rows.menuItemRows).onConflictDoNothing();
   await db.insert(tables).values(rows.tableRows).onConflictDoNothing();
