@@ -5,6 +5,13 @@
 import { agents, restaurants, tables, type Db } from "@agent-code/db";
 import { count, eq } from "drizzle-orm";
 
+import {
+  handleCinemaAsk,
+  handleGetCinemaInfo,
+  handleGetSeatMap,
+  handleListFilms,
+  handleListShowtimes,
+} from "./cinema-skills";
 import { runExternalAsk } from "./external-ask";
 import { runExternalRecommend, type ExternalRecommendInput } from "./external-recommend";
 import {
@@ -124,6 +131,10 @@ export async function handleAsk(
   args: Record<string, unknown>,
   context: ExternalSkillContext,
 ): Promise<{ status: number; body: Record<string, unknown> }> {
+  if (context.businessType === "cinema") {
+    return handleCinemaAsk(args, context);
+  }
+
   const restaurantId = requireRestaurantId(context);
   if (!restaurantId) {
     return { status: 404, body: { error: "restaurant_not_found" } };
@@ -260,4 +271,9 @@ export function ensureBuiltinExternalSkillsRegistered(): void {
   registerExternalSkillHandler("check_availability", handleCheckAvailability);
   registerExternalSkillHandler("create_reservation_request", handleCreateReservationRequest);
   registerExternalSkillHandler("get_reservation_status", handleGetReservationStatus);
+
+  registerExternalSkillHandler("get_cinema_info", handleGetCinemaInfo);
+  registerExternalSkillHandler("list_films", handleListFilms);
+  registerExternalSkillHandler("list_showtimes", handleListShowtimes);
+  registerExternalSkillHandler("get_seat_map", handleGetSeatMap);
 }

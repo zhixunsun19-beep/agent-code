@@ -159,10 +159,71 @@ export const RESTAURANT_SKILL_DEFINITIONS: ExternalSkillDefinition[] = [
 ];
 
 /**
- * 影院对外能力清单。
- * C18a 先挂空表，结构与餐厅同构；C18c/d 往这里加能力。
+ * 影院对外能力清单（C18c 只读；C18d 再加锁座/查票）。
  */
-export const CINEMA_SKILL_DEFINITIONS: ExternalSkillDefinition[] = [];
+export const CINEMA_SKILL_DEFINITIONS: ExternalSkillDefinition[] = [
+  {
+    name: "get_cinema_info",
+    description: "查询影院基本信息：店名、地址、营业时间、是否营业、厅数（演示用）。",
+    inputSchema: {
+      type: "object",
+      properties: {},
+      additionalProperties: false,
+    },
+    returns: "{ name, address, opening_hours, is_open, hall_count, demo, note }",
+  },
+  {
+    name: "list_films",
+    description: "列出上映中的影片（虚构片名，演示用）。下架不出现。",
+    inputSchema: {
+      type: "object",
+      properties: {},
+      additionalProperties: false,
+    },
+    returns: "{ films: [{ id, title, duration_minutes, genre_tags, synopsis, rating_note }] }",
+  },
+  {
+    name: "list_showtimes",
+    description: "按日期（YYYY-MM-DD，UTC+8）列可售场次；可选影片 id。已开场不返回。",
+    inputSchema: {
+      type: "object",
+      required: ["date"],
+      properties: {
+        date: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" },
+        film_id: { type: "string", format: "uuid" },
+      },
+      additionalProperties: false,
+    },
+    returns:
+      "{ date, timezone, showtimes: [{ id, film_id, film_title, hall_name, starts_at, ends_at, price_cents, remaining_seats }] }",
+  },
+  {
+    name: "get_seat_map",
+    description: "查询场次座位图：可选 / 已售 / 已被锁 / 不可售。不透露购买人。",
+    inputSchema: {
+      type: "object",
+      required: ["showtime_id"],
+      properties: {
+        showtime_id: { type: "string", format: "uuid" },
+      },
+      additionalProperties: false,
+    },
+    returns: "{ showtime_id, hall_name, seats: [{ row, col, label, status }], available_count }",
+  },
+  {
+    name: "ask",
+    description: "向影院 Agent 提问（只读：查影片/场次/座位）；不会锁座或出票。",
+    inputSchema: {
+      type: "object",
+      required: ["question"],
+      properties: {
+        question: { type: "string", minLength: 1, maxLength: 200 },
+      },
+      additionalProperties: false,
+    },
+    returns: "{ answer, rejected_tools }",
+  },
+];
 
 /** 按商家类型取能力表 */
 export const SKILL_DEFINITIONS_BY_TYPE: Record<BusinessType, ExternalSkillDefinition[]> = {
