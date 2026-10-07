@@ -89,7 +89,7 @@ describe("resolveCode 认码", () => {
 
     const [tempAgent] = await db
       .insert(agents)
-      .values({ restaurantId, name: "临时助手-待停用", status: "active" })
+      .values({ restaurantId, name: "临时助手-待停用", kind: "venue", status: "active" })
       .returning();
     if (!tempAgent) throw new Error("建立临时助手失败");
     createdAgentIds.push(tempAgent.id);

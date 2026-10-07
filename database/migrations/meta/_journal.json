@@ -71,6 +71,27 @@
       "when": 1791273905715,
       "tag": "0009_smiling_loki",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1791377781890,
+      "tag": "0010_fuzzy_abomination",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1791378059027,
+      "tag": "0011_thankful_pete_wisdom",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1791378465887,
+      "tag": "0012_many_toad",
+      "breakpoints": true
     }
   ]
 }

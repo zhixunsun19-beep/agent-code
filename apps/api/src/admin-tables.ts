@@ -118,6 +118,7 @@ export function registerAdminTableRoutes(
               restaurantId: restaurant.id,
               tableId: table.id,
               name: `${restaurant.name} · ${label} 号桌助手`,
+              kind: "table",
               status: "active",
             })
             .returning();

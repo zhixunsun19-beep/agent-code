@@ -13,7 +13,8 @@
     "test": "pnpm -r --workspace-concurrency=1 --if-present test",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
-    "db:seed": "tsx database/seeds/seed.ts"
+    "db:seed": "tsx database/seeds/seed.ts",
+    "demo:agent": "tsx scripts/demo-agent.ts"
   },
   "devDependencies": {
     "@agent-code/db": "workspace:*",

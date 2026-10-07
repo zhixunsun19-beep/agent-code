@@ -89,6 +89,9 @@ const SEATS = [
 const DISABLED_CODE_ROW_ID = 'd0000000-0000-4000-8000-000000000011';
 const DISABLED_CODE_OWNER_AGENT_ID = 'c0000000-0000-4000-8000-000000000001';
 
+/** 门店级 Agent：不绑桌，对外暴露 Agent Card */
+const VENUE_AGENT_ID = 'c0000000-0000-4000-8000-000000000099';
+
 // --------------------------------------------------------------------- 菜单
 
 /** 5 个分类的 id。sort_order 用 10、20、30…，中间留空方便以后插新分类 */
@@ -405,13 +408,24 @@ function buildRows() {
       restaurantId: RESTAURANT_ID,
       label: String(index + 1),
     })),
-    agentRows: SEATS.map((seat, index) => ({
-      id: seat.agentId,
-      restaurantId: RESTAURANT_ID,
-      tableId: seat.tableId,
-      name: `${RESTAURANT_NAME} · ${index + 1} 号桌助手`,
-      status: 'active' as const,
-    })),
+    agentRows: [
+      ...SEATS.map((seat, index) => ({
+        id: seat.agentId,
+        restaurantId: RESTAURANT_ID,
+        tableId: seat.tableId,
+        name: `${RESTAURANT_NAME} · ${index + 1} 号桌助手`,
+        kind: 'table' as const,
+        status: 'active' as const,
+      })),
+      {
+        id: VENUE_AGENT_ID,
+        restaurantId: RESTAURANT_ID,
+        tableId: null,
+        name: `${RESTAURANT_NAME} Agent`,
+        kind: 'venue' as const,
+        status: 'active' as const,
+      },
+    ],
     codeRows: [
       ...SEATS.map((seat, index) => ({
         id: seat.codeRowId,

@@ -36,7 +36,7 @@ const db = createDb(databaseUrl);
 const expectedCounts = {
   restaurants: 1,
   tables: 10,
-  agents: 10,
+  agents: 11,
   agentCodes: 11,
   activeCodes: 10,
   disabledCodes: 1,

@@ -5,15 +5,21 @@ import addFormats from "ajv-formats";
 import Fastify from "fastify";
 
 import { registerAdminRoutes } from "./admin";
+import { registerAgentCardRoutes } from "./agent-card";
 import { registerCodeRoutes } from "./codes";
 import { registerConversationRoutes } from "./conversation";
+import type { RateLimiter } from "./external-rate-limit";
+import { registerExternalSkillsRoutes } from "./external-skills-router";
 import { registerMenuRoutes } from "./menu";
 import { registerOrderRoutes } from "./orders";
+import { registerReservationConfirmRoutes } from "./reservation-confirm";
 import { registerSessionRoutes } from "./sessions";
 import { registerStaffRoutes } from "./staff";
 
 /** 二维码里那条链接的前缀。生成链接的地方一律用传进来的值，不在别处写死地址。 */
 const DEFAULT_WEB_BASE_URL = "http://localhost:3000";
+/** Agent Card / 发现入口里写的 API 根地址 */
+const DEFAULT_API_BASE_URL = "http://localhost:4000";
 
 export type BuildAppOptions = {
   logger?: boolean;
@@ -21,8 +27,14 @@ export type BuildAppOptions = {
   db?: Db;
   adminToken?: string;
   webBaseUrl?: string;
+  /** Agent Card 里写的 API 根；默认 http://localhost:4000 */
+  apiBaseUrl?: string;
   /** 不传就用假模型 —— 测试和默认启动都不会联网、不需要 key */
   chatModel?: ChatModel;
+  /** 外部能力限流器（测试可注入更小限额） */
+  externalRateLimiter?: RateLimiter;
+  /** 外部能力可注入时钟 */
+  externalNow?: () => Date;
 };
 
 /**
@@ -89,6 +101,21 @@ export function buildApp(options: BuildAppOptions = {}) {
     registerConversationRoutes(app, {
       db: options.db,
       chatModel: options.chatModel ?? createFakeChatModel(),
+    });
+    registerAgentCardRoutes(app, {
+      db: options.db,
+      apiBaseUrl: options.apiBaseUrl ?? DEFAULT_API_BASE_URL,
+    });
+    registerExternalSkillsRoutes(app, {
+      db: options.db,
+      chatModel: options.chatModel ?? createFakeChatModel(),
+      webBaseUrl: options.webBaseUrl ?? DEFAULT_WEB_BASE_URL,
+      rateLimiter: options.externalRateLimiter,
+      now: options.externalNow,
+    });
+    registerReservationConfirmRoutes(app, {
+      db: options.db,
+      now: options.externalNow,
     });
   }
 

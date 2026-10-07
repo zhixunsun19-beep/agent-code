@@ -5,8 +5,10 @@ import { and, asc, eq } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 
 import { extractBearerToken, isAdminTokenValid } from "./auth";
+import { registerAdminExternalOnScope } from "./admin-external";
 import { registerAdminHistoryRoutes } from "./admin-history";
 import { DEFAULT_SEED_RESTAURANT_ID, registerAdminMenuRoutes } from "./admin-menu";
+import { registerAdminReservationOnScope } from "./admin-reservations";
 import { registerAdminRestaurantRoutes } from "./admin-restaurant";
 import { registerAdminStatsRoutes } from "./admin-stats";
 import { registerAdminTableRoutes } from "./admin-tables";
@@ -265,9 +267,15 @@ export function registerAdminRoutes(app: FastifyInstance, options: AdminOptions)
             return;
           }
 
+          const resolvedTableId = tableId ?? null;
           const [created] = await db
             .insert(agents)
-            .values({ restaurantId, name, tableId: tableId ?? null })
+            .values({
+              restaurantId,
+              name,
+              tableId: resolvedTableId,
+              kind: resolvedTableId ? "table" : "venue",
+            })
             .returning();
 
           if (!created) {
@@ -438,6 +446,12 @@ export function registerAdminRoutes(app: FastifyInstance, options: AdminOptions)
 
       // C16e：历史订单
       registerAdminHistoryRoutes(scope, { db });
+
+      // C17b：对外凭证与调用日志
+      registerAdminExternalOnScope(scope, db);
+
+      // C17d：订位列表
+      registerAdminReservationOnScope(scope, db);
 
       scope.get<{ Querystring: { restaurantId?: string } }>(
         "/orders",

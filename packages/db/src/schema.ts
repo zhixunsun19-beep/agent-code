@@ -28,6 +28,8 @@ const timestamps = {
 
 export const agentStatusEnum = pgEnum('agent_status', ['active', 'disabled']);
 export const codeStatusEnum = pgEnum('code_status', ['active', 'disabled']);
+/** 桌位 Agent（扫码）或门店 Agent（对外 Card / 能力接口） */
+export const agentKindEnum = pgEnum('agent_kind', ['table', 'venue']);
 export const messageRoleEnum = pgEnum('message_role', ['user', 'assistant']);
 export const toolCallStatusEnum = pgEnum('tool_call_status', [
   'ok',
@@ -92,17 +94,28 @@ export const tables = pgTable(
   (table) => [unique('tables_restaurant_id_label_key').on(table.restaurantId, table.label)],
 );
 
-/** Agent 身份，可挂在某张桌上（table_id 可空，用于非桌位场景） */
-export const agents = pgTable('agents', {
-  id: uuid('id').primaryKey().defaultRandom(),
-  restaurantId: uuid('restaurant_id')
-    .notNull()
-    .references(() => restaurants.id, { onDelete: 'restrict' }),
-  tableId: uuid('table_id').references(() => tables.id, { onDelete: 'restrict' }),
-  name: text('name').notNull(),
-  status: agentStatusEnum('status').notNull().default('active'),
-  ...timestamps,
-});
+/** Agent 身份，可挂在某张桌上（table_id 可空；门店 Agent 不绑桌） */
+export const agents = pgTable(
+  'agents',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    restaurantId: uuid('restaurant_id')
+      .notNull()
+      .references(() => restaurants.id, { onDelete: 'restrict' }),
+    tableId: uuid('table_id').references(() => tables.id, { onDelete: 'restrict' }),
+    name: text('name').notNull(),
+    status: agentStatusEnum('status').notNull().default('active'),
+    /** table = 桌位扫码；venue = 门店对外（Agent Card） */
+    kind: agentKindEnum('kind').notNull().default('table'),
+    ...timestamps,
+  },
+  (table) => [
+    check(
+      'agents_kind_table_id_check',
+      sql`(${table.kind} = 'table' AND ${table.tableId} IS NOT NULL) OR (${table.kind} = 'venue' AND ${table.tableId} IS NULL)`,
+    ),
+  ],
+);
 
 /** Agent Code：现实世界入口码，code_id 全局唯一 */
 export const agentCodes = pgTable('agent_codes', {
@@ -376,3 +389,112 @@ export type OrderItem = typeof orderItems.$inferSelect;
 export type NewOrderItem = typeof orderItems.$inferInsert;
 export type StaffRequest = typeof staffRequests.$inferSelect;
 export type NewStaffRequest = typeof staffRequests.$inferInsert;
+
+/** 外部调用方凭证状态 */
+export const externalClientStatusEnum = pgEnum('external_client_status', ['active', 'disabled']);
+
+/** 外部能力调用结果 */
+export const externalCallResultEnum = pgEnum('external_call_result', [
+  'success',
+  'rejected',
+  'error',
+]);
+
+/**
+ * 外部调用凭证（C17b）。
+ * 只存哈希和前缀，明文只在创建时返回一次。
+ */
+export const externalClients = pgTable('external_clients', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  name: text('name').notNull(),
+  /** SHA-256 hex of the bearer token */
+  tokenHash: text('token_hash').notNull().unique(),
+  /** 前几位，方便后台辨认 */
+  tokenPrefix: text('token_prefix').notNull(),
+  /** 允许的能力名列表（对应 EXTERNAL_SKILL_DEFINITIONS.name） */
+  allowedSkills: text('allowed_skills')
+    .array()
+    .notNull()
+    .default(sql`'{}'::text[]`),
+  status: externalClientStatusEnum('status').notNull().default('active'),
+  lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
+  ...timestamps,
+});
+
+/**
+ * 外部能力调用日志（成功 / 拒绝 / 出错都记）。
+ * 入参里的电话会在写入前打码。
+ */
+export const externalCalls = pgTable(
+  'external_calls',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    clientId: uuid('client_id').references(() => externalClients.id, { onDelete: 'set null' }),
+    agentId: uuid('agent_id').references(() => agents.id, { onDelete: 'set null' }),
+    skill: text('skill').notNull(),
+    arguments: jsonb('arguments').$type<unknown>().notNull(),
+    result: externalCallResultEnum('result').notNull(),
+    rejectReason: text('reject_reason'),
+    durationMs: integer('duration_ms'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index('external_calls_created_at_idx').on(table.createdAt)],
+);
+
+export type ExternalClient = typeof externalClients.$inferSelect;
+export type NewExternalClient = typeof externalClients.$inferInsert;
+export type ExternalCall = typeof externalCalls.$inferSelect;
+export type NewExternalCall = typeof externalCalls.$inferInsert;
+
+/** 订位状态（C17d） */
+export const reservationStatusEnum = pgEnum('reservation_status', [
+  'pending_confirm',
+  'confirmed',
+  'cancelled',
+  'expired',
+]);
+
+/**
+ * 订位。确认令牌只存哈希；待确认 15 分钟懒过期。
+ */
+export const reservations = pgTable(
+  'reservations',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    restaurantId: uuid('restaurant_id')
+      .notNull()
+      .references(() => restaurants.id, { onDelete: 'restrict' }),
+    partySize: integer('party_size').notNull(),
+    /** 到店时间（timestamptz，业务按 UTC+8 解释） */
+    reservedFor: timestamp('reserved_for', { withTimezone: true }).notNull(),
+    contactName: text('contact_name').notNull(),
+    contactPhone: text('contact_phone').notNull(),
+    note: text('note'),
+    status: reservationStatusEnum('status').notNull().default('pending_confirm'),
+    /** 确认令牌 SHA-256 hex；明文只出现在确认链接里 */
+    confirmTokenHash: text('confirm_token_hash').notNull().unique(),
+    sourceClientId: uuid('source_client_id').references(() => externalClients.id, {
+      onDelete: 'set null',
+    }),
+    confirmedAt: timestamp('confirmed_at', { withTimezone: true }),
+    cancelledAt: timestamp('cancelled_at', { withTimezone: true }),
+    expiredAt: timestamp('expired_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow()
+      .$onUpdate(() => new Date()),
+  },
+  (table) => [
+    index('reservations_restaurant_reserved_for_idx').on(table.restaurantId, table.reservedFor),
+    check('reservations_party_size_check', sql`${table.partySize} between 1 and 20`),
+    check(
+      'reservations_note_len_check',
+      sql`${table.note} IS NULL OR char_length(${table.note}) <= 100`,
+    ),
+  ],
+);
+
+export type Reservation = typeof reservations.$inferSelect;
+export type NewReservation = typeof reservations.$inferInsert;
+
