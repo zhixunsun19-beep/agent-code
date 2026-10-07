@@ -12,6 +12,7 @@ import { cinemas, films, halls, showtimes, type Db } from "@agent-code/db";
 import { and, eq, gt, gte, lt, sql } from "drizzle-orm";
 
 import { beijingDayUtcRange, parseYmd } from "./beijing-time";
+import { parsePricingConfig, pricesByTicketType } from "./cinema-pricing";
 import {
   computeShowEndsAt,
   DEFAULT_TRAILER_MINUTES,
@@ -172,6 +173,7 @@ export async function handleListShowtimes(
       language: showtimes.language,
       format: showtimes.format,
       trailerMinutes: cinemas.trailerMinutes,
+      pricingConfig: cinemas.pricingConfig,
     })
     .from(showtimes)
     .innerJoin(films, eq(films.id, showtimes.filmId))
@@ -188,6 +190,8 @@ export async function handleListShowtimes(
       row.durationMinutes,
       row.trailerMinutes ?? DEFAULT_TRAILER_MINUTES,
     );
+    const pricing = parsePricingConfig(row.pricingConfig);
+    const prices = pricesByTicketType(row.priceCents, row.startsAt, pricing);
     list.push({
       id: row.id,
       film_id: row.filmId,
@@ -200,6 +204,7 @@ export async function handleListShowtimes(
       starts_at: row.startsAt.toISOString(),
       ends_at: endsAt.toISOString(),
       price_cents: row.priceCents,
+      prices_by_ticket_type: prices,
       remaining_seats: remaining ?? 0,
     });
   }

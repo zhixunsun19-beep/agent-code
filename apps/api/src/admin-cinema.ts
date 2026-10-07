@@ -15,6 +15,7 @@ import { and, asc, desc, eq, gte, lt } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 
 import { beijingDayUtcRange, beijingYmd, parseYmd } from "./beijing-time";
+import { parsePricingConfig, type CinemaPricingConfig } from "./cinema-pricing";
 import {
   computeShowEndsAt,
   DEFAULT_TRAILER_MINUTES,
@@ -199,6 +200,56 @@ export function registerAdminCinemaOnScope(scope: FastifyInstance, db: Db): void
         cinema_name: cinema?.name ?? null,
         showtimes: rows,
       };
+    },
+  );
+
+  scope.get("/cinema/pricing", async () => {
+    const [cinema] = await db
+      .select({
+        pricingConfig: cinemas.pricingConfig,
+        stopSaleMinutesBefore: cinemas.stopSaleMinutesBefore,
+        refundMinutesBefore: cinemas.refundMinutesBefore,
+        trailerMinutes: cinemas.trailerMinutes,
+        cleanupMinutes: cinemas.cleanupMinutes,
+      })
+      .from(cinemas)
+      .where(eq(cinemas.id, cinemaId))
+      .limit(1);
+    return {
+      pricing: parsePricingConfig(cinema?.pricingConfig),
+      stop_sale_minutes_before: cinema?.stopSaleMinutesBefore ?? 15,
+      refund_minutes_before: cinema?.refundMinutesBefore ?? 30,
+      trailer_minutes: cinema?.trailerMinutes ?? 15,
+      cleanup_minutes: cinema?.cleanupMinutes ?? 15,
+    };
+  });
+
+  scope.put<{ Body: { pricing?: CinemaPricingConfig } }>(
+    "/cinema/pricing",
+    {
+      schema: {
+        body: {
+          type: "object",
+          required: ["pricing"],
+          additionalProperties: false,
+          properties: {
+            pricing: { type: "object", additionalProperties: true },
+          },
+        },
+      },
+    },
+    async (request, reply) => {
+      const pricing = parsePricingConfig(request.body.pricing);
+      const [row] = await db
+        .update(cinemas)
+        .set({ pricingConfig: pricing, updatedAt: new Date() })
+        .where(eq(cinemas.id, cinemaId))
+        .returning({ pricingConfig: cinemas.pricingConfig });
+      if (!row) {
+        reply.code(404).send({ error: "cinema_not_found" });
+        return;
+      }
+      reply.code(200).send({ pricing: parsePricingConfig(row.pricingConfig) });
     },
   );
 

@@ -2,6 +2,12 @@
 
 import { useCallback, useEffect, useState } from "react";
 
+type TicketLineItem = {
+  seat: string;
+  ticket_type: string;
+  unit_price_cents: number;
+};
+
 type TicketView = {
   order_id: string;
   status: string;
@@ -9,14 +15,22 @@ type TicketView = {
   film_title: string;
   hall_name: string;
   starts_at: string;
+  ends_at?: string;
   seats: string[];
   seat_count: number;
+  line_items?: TicketLineItem[];
   total_cents: number;
   contact_name: string;
   contact_phone: string;
   note: string;
   pickup_code?: string;
 };
+
+function ticketTypeLabel(type: string): string {
+  if (type === "student") return "学生票";
+  if (type === "child") return "儿童票";
+  return "普通票";
+}
 
 function formatYuan(cents: number): string {
   return `¥${(cents / 100).toFixed(2)}`;
@@ -123,6 +137,24 @@ export function TicketConfirmClient({ token }: { token: string }) {
           <dt className="text-neutral-500">座位</dt>
           <dd>{data.seats.join("、")}</dd>
         </div>
+        {Array.isArray(data.line_items) && data.line_items.length > 0 ? (
+          <div className="space-y-1">
+            <dt className="text-neutral-500">票明细</dt>
+            <dd className="space-y-1">
+              {data.line_items.map((item) => (
+                <div key={`${item.seat}-${item.ticket_type}`} className="flex justify-between gap-4">
+                  <span>
+                    {item.seat} · {ticketTypeLabel(item.ticket_type)}
+                    {item.ticket_type === "student" || item.ticket_type === "child"
+                      ? "（入场请出示证件）"
+                      : ""}
+                  </span>
+                  <span>{formatYuan(item.unit_price_cents)}</span>
+                </div>
+              ))}
+            </dd>
+          </div>
+        ) : null}
         <div className="flex justify-between gap-4">
           <dt className="text-neutral-500">合计</dt>
           <dd>{formatYuan(data.total_cents)}</dd>

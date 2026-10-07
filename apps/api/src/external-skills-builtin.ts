@@ -226,11 +226,16 @@ export async function handleHoldSeats(
   const seatsRaw = args.seats;
   const seats = Array.isArray(seatsRaw) ? seatsRaw.map((s) => String(s)) : [];
 
+  const ticketTypes = Array.isArray(args.ticket_types)
+    ? args.ticket_types.map((t) => String(t))
+    : undefined;
+
   return holdSeats(context.db, {
     cinemaId,
     clientId: context.clientId,
     showtimeId: String(args.showtime_id),
     seats,
+    ticketTypes,
     contactName: String(args.contact_name),
     contactPhone: String(args.contact_phone),
     webBaseUrl: context.webBaseUrl,

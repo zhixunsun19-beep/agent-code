@@ -118,11 +118,22 @@ export const cinemas = pgTable(
     trailerMinutes: integer('trailer_minutes').notNull().default(15),
     /** 清场时长（分钟）；排片冲突判断用「散场 + 清场」 */
     cleanupMinutes: integer('cleanup_minutes').notNull().default(15),
+    /**
+     * 定价规则（C19c）：早场/黄金场加价、票种折扣或固定价。
+     * 形状见 apps/api/src/cinema-pricing.ts 的 CinemaPricingConfig。
+     */
+    pricingConfig: jsonb('pricing_config').$type<Record<string, unknown>>().notNull().default({}),
+    /** 开场前多少分钟停售（C19d），默认 15 */
+    stopSaleMinutesBefore: integer('stop_sale_minutes_before').notNull().default(15),
+    /** 开场前多少分钟内可退/改（C19f），默认 30 */
+    refundMinutesBefore: integer('refund_minutes_before').notNull().default(30),
     ...timestamps,
   },
   (table) => [
     check('cinemas_trailer_minutes_check', sql`${table.trailerMinutes} >= 0`),
     check('cinemas_cleanup_minutes_check', sql`${table.cleanupMinutes} >= 0`),
+    check('cinemas_stop_sale_minutes_before_check', sql`${table.stopSaleMinutesBefore} >= 0`),
+    check('cinemas_refund_minutes_before_check', sql`${table.refundMinutesBefore} >= 0`),
   ],
 );
 
@@ -646,18 +657,26 @@ export const reservations = pgTable(
 export type Reservation = typeof reservations.$inferSelect;
 export type NewReservation = typeof reservations.$inferInsert;
 
-/** 影票订单状态（C18d） */
+/** 影票订单状态（C18d；C19f 追加 refunded） */
 export const ticketOrderStatusEnum = pgEnum('ticket_order_status', [
   'pending_confirm',
   'issued',
   'cancelled',
   'expired',
+  'refunded',
 ]);
+
+/** 单张票明细（出票时固化单价，改规则不影响已出票） */
+export type TicketLineItem = {
+  seat: string;
+  ticket_type: 'adult' | 'student' | 'child';
+  unit_price_cents: number;
+};
 
 /**
  * 影票订单（锁座 / 出票）。确认令牌只存哈希；待确认 10 分钟懒过期。
  * 防超卖：业务层对 showtime 行 FOR UPDATE + 座位重叠检查（见 cinema-tickets）。
- * issued 座位永久占用，cancelled/expired 释放。
+ * issued 座位永久占用，cancelled/expired/refunded 释放。
  */
 export const ticketOrders = pgTable(
   'ticket_orders',
@@ -674,8 +693,13 @@ export const ticketOrders = pgTable(
       .array()
       .notNull(),
     seatCount: integer('seat_count').notNull(),
-    /** 服务端计价：seat_count * showtime.price_cents */
+    /** 服务端计价合计（分）；与 line_items 一致 */
     totalCents: integer('total_cents').notNull(),
+    /** 每张票明细：座位、票种、单价（出票时写入，之后不改） */
+    lineItems: jsonb('line_items')
+      .$type<TicketLineItem[]>()
+      .notNull()
+      .default(sql`'[]'::jsonb`),
     contactName: text('contact_name').notNull(),
     contactPhone: text('contact_phone').notNull(),
     status: ticketOrderStatusEnum('status').notNull().default('pending_confirm'),
@@ -689,6 +713,12 @@ export const ticketOrders = pgTable(
     confirmedAt: timestamp('confirmed_at', { withTimezone: true }),
     cancelledAt: timestamp('cancelled_at', { withTimezone: true }),
     expiredAt: timestamp('expired_at', { withTimezone: true }),
+    /** 检票核销时间（C19e） */
+    checkedInAt: timestamp('checked_in_at', { withTimezone: true }),
+    /** 检票来源，如 admin */
+    checkedInSource: text('checked_in_source'),
+    /** 改签来源订单（新票指向旧票） */
+    exchangeFromOrderId: uuid('exchange_from_order_id'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true })
       .notNull()

@@ -120,6 +120,13 @@
       "when": 1791385267474,
       "tag": "0016_big_mojo",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1791385746370,
+      "tag": "0017_bitter_green_goblin",
+      "breakpoints": true
     }
   ]
 }

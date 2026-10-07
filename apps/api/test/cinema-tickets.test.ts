@@ -75,15 +75,21 @@ async function pickFutureShowtime(): Promise<{
   showtimeId: string;
   priceCents: number;
 }> {
-  const [show] = await db
+  // C19c：挑普通时段（北京 12–18 点）场次，adult 单价仍等于基础票价，不断言期望
+  const candidates = await db
     .select({
       id: showtimes.id,
       priceCents: showtimes.priceCents,
+      startsAt: showtimes.startsAt,
     })
     .from(showtimes)
     .innerJoin(halls, eq(halls.id, showtimes.hallId))
-    .where(and(eq(showtimes.isOnSale, true), gt(showtimes.startsAt, frozenNow)))
-    .limit(1);
+    .where(and(eq(showtimes.isOnSale, true), gt(showtimes.startsAt, frozenNow)));
+  const normal = candidates.find((s) => {
+    const hour = new Date(s.startsAt.getTime() + 8 * 60 * 60 * 1000).getUTCHours();
+    return hour >= 12 && hour < 18;
+  });
+  const show = normal ?? candidates[0];
   expect(show).toBeTruthy();
   return { showtimeId: show!.id, priceCents: show!.priceCents };
 }

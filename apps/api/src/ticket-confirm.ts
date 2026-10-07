@@ -64,6 +64,7 @@ export function registerTicketConfirmRoutes(
         ends_at: view.endsAt.toISOString(),
         seats: row.seats,
         seat_count: row.seatCount,
+        line_items: row.lineItems ?? [],
         total_cents: row.totalCents,
         contact_name: row.contactName,
         contact_phone: maskPhone(row.contactPhone),

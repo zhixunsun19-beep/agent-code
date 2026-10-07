@@ -217,7 +217,7 @@ export const CINEMA_SKILL_DEFINITIONS: ExternalSkillDefinition[] = [
   {
     name: "hold_seats",
     description:
-      "锁座并创建待确认订单（pending_confirm，10 分钟）；需真人打开确认链接后才出票。票价由服务端计算，忽略客户端价格字段。演示用，不收费。",
+      "锁座并创建待确认订单（pending_confirm，10 分钟）；需真人打开确认链接后才出票。每座可选票种 adult/student/child（不带按普通票 adult）。票价由服务端按时段+票种计算，忽略客户端价格字段。学生/儿童入场请出示证件。演示用，不收费。",
     inputSchema: {
       type: "object",
       required: ["showtime_id", "seats", "contact_name", "contact_phone"],
@@ -229,6 +229,13 @@ export const CINEMA_SKILL_DEFINITIONS: ExternalSkillDefinition[] = [
           maxItems: 6,
           items: { type: "string", minLength: 2, maxLength: 4 },
         },
+        ticket_types: {
+          type: "array",
+          minItems: 1,
+          maxItems: 6,
+          items: { type: "string", minLength: 1, maxLength: 20 },
+          description: "与 seats 等长；adult/student/child；省略则全部按 adult；未知票种 400",
+        },
         contact_name: { type: "string", minLength: 1, maxLength: 40 },
         contact_phone: { type: "string", minLength: 5, maxLength: 20 },
         /** 客户端价格字段会被忽略；允许传入以证明无法覆盖服务端计价 */
@@ -238,7 +245,7 @@ export const CINEMA_SKILL_DEFINITIONS: ExternalSkillDefinition[] = [
       additionalProperties: false,
     },
     returns:
-      "{ order_id, status, seats, seat_count, total_cents, confirm_url, expires_in_seconds, note }",
+      "{ order_id, status, seats, seat_count, line_items, total_cents, confirm_url, expires_in_seconds, note, id_notes }",
   },
   {
     name: "get_ticket_status",

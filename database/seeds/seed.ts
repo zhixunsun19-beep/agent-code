@@ -624,6 +624,20 @@ function buildCinemaRows(now = new Date()) {
         isOpen: true,
         trailerMinutes: 15,
         cleanupMinutes: 15,
+        pricingConfig: {
+          early_bird_before_hour: 12,
+          early_bird_adjust_cents: -500,
+          golden_start_hour: 18,
+          golden_end_hour: 22,
+          golden_adjust_cents: 1000,
+          ticket_types: {
+            adult: { mode: 'base' },
+            student: { mode: 'discount_percent', value: 80 },
+            child: { mode: 'fixed', value: 2500 },
+          },
+        },
+        stopSaleMinutesBefore: 15,
+        refundMinutesBefore: 30,
       },
     ],
     filmRows: filmList,
@@ -661,6 +675,9 @@ async function seed(db: Db): Promise<void> {
       .set({
         trailerMinutes: row.trailerMinutes,
         cleanupMinutes: row.cleanupMinutes,
+        pricingConfig: row.pricingConfig,
+        stopSaleMinutesBefore: row.stopSaleMinutesBefore,
+        refundMinutesBefore: row.refundMinutesBefore,
       })
       .where(eq(cinemas.id, row.id));
   }
