@@ -41,3 +41,17 @@
 |---|---|
 | `pnpm demo:agent` | `apps/api/test/demo-agent.test.ts` · 读 Card → 建出 pending 订位 |
 | `pnpm demo:cinema` | `apps/api/test/demo-cinema.test.ts` · 读 Card → 锁出 pending_confirm 影票订单 |
+
+## Phase 5b（影院补完 C19）
+
+| 攻击面 | 测试文件 | 测试名 / 说明 |
+|---|---|---|
+| 外部调排片 / 改价 / 检票能力 → 404 | `apps/api/test/cinema-c19e.test.ts` | 外部调检票能力名 → 404 |
+| 外部调排片无 token → 401 | `apps/api/test/cinema-c19b.test.ts` | 无 token → 401 |
+| `hold_seats` 塞价格（忽略） | `apps/api/test/cinema-c19c.test.ts` | 不带票种按普通票；未知票种 400；外部塞价格被忽略 |
+| 跳过确认直接退票或改签（不生效） | `apps/api/test/cinema-c19f.test.ts` | 确认前原座仍已售；… |
+| 用别人凭证退票 → 404 | `apps/api/test/cinema-c19f.test.ts` | 查/退别人的订单 404 |
+| 拆情侣座、制造孤座 → 400 | `apps/api/test/cinema-c19d.test.ts` / `cinema-seat-rules.test.ts` | 情侣拆开 400；孤座正反例 |
+| 停售后锁座 → 400 | `apps/api/test/cinema-c19d.test.ts` | 停售后锁座被拒 |
+| 重复核销（拒） | `apps/api/test/cinema-c19e.test.ts` | 时间窗口正反例；重复核销 |
+| 改签中途失败（全回退） | `apps/api/test/cinema-c19f.test.ts` | 改签确认后…；中途失败全回退 |

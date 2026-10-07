@@ -732,6 +732,14 @@ export const ticketOrders = pgTable(
     checkedInSource: text('checked_in_source'),
     /** 改签来源订单（新票指向旧票） */
     exchangeFromOrderId: uuid('exchange_from_order_id'),
+    /**
+     * 待确认的后续动作（C19f）：refund / exchange；确认前原票仍有效。
+     */
+    pendingAction: text('pending_action'),
+    /** 退/改确认令牌哈希（与出票 confirm_token_hash 分开） */
+    actionTokenHash: text('action_token_hash').unique(),
+    /** 改签时指向新锁座订单 */
+    exchangeToOrderId: uuid('exchange_to_order_id'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true })
       .notNull()

@@ -25,6 +25,8 @@ type TicketView = {
   note: string;
   pickup_code?: string;
   pickup_qr_data_url?: string;
+  confirm_kind?: string;
+  pending_action?: string;
 };
 
 function ticketTypeLabel(type: string): string {
@@ -82,11 +84,20 @@ export function TicketConfirmClient({ token }: { token: string }) {
         setMessage("操作失败，请稍后重试");
         return;
       }
-      const body = (await response.json()) as { status: string; pickup_code?: string };
+      const body = (await response.json()) as {
+        status?: string;
+        pickup_code?: string;
+        old_status?: string;
+        new_status?: string;
+      };
       if (body.status === "issued") {
         setMessage(body.pickup_code ? `已出票，取票码 ${body.pickup_code}` : "已出票");
+      } else if (body.status === "refunded" || body.old_status === "refunded") {
+        setMessage(body.pickup_code ? `改签成功，新取票码 ${body.pickup_code}` : "已退票，座位已释放");
+      } else if (body.new_status === "issued") {
+        setMessage(body.pickup_code ? `改签成功，新取票码 ${body.pickup_code}` : "改签成功");
       } else {
-        setMessage("已取消，座位已释放");
+        setMessage("已取消");
       }
       await load();
     } finally {
@@ -111,11 +122,14 @@ export function TicketConfirmClient({ token }: { token: string }) {
     );
   }
 
-  const canAct = data.status === "pending_confirm";
+  const isRefund = data.confirm_kind === "refund" || data.pending_action === "refund";
+  const isExchange = data.confirm_kind === "exchange" || data.pending_action === "exchange";
+  const canAct = data.status === "pending_confirm" || isRefund || isExchange;
+  const title = isRefund ? "退票确认" : isExchange ? "改签确认" : "出票确认";
 
   return (
     <main className="mx-auto flex min-h-screen max-w-md flex-col justify-center px-6 py-10">
-      <h1 className="text-xl font-semibold">出票确认</h1>
+      <h1 className="text-xl font-semibold">{title}</h1>
       <p className="mt-2 text-sm text-amber-800">演示用，不收费</p>
       <dl className="mt-6 space-y-2 text-sm">
         <div className="flex justify-between gap-4">
@@ -202,7 +216,7 @@ export function TicketConfirmClient({ token }: { token: string }) {
             onClick={() => void act("confirm")}
             className="flex-1 rounded bg-neutral-900 px-3 py-2 text-white disabled:opacity-50"
           >
-            确认出票
+            {isRefund ? "确认退票" : isExchange ? "确认改签" : "确认出票"}
           </button>
           <button
             type="button"

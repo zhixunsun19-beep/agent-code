@@ -100,7 +100,27 @@ export async function expirePendingTicketOrders(
       updatedAt: now,
     })
     .where(and(...conditions))
-    .returning({ id: ticketOrders.id });
+    .returning({ id: ticketOrders.id, exchangeFromOrderId: ticketOrders.exchangeFromOrderId });
+
+  // 改签锁座过期：清掉原票上的 pending_action，原票不变
+  for (const row of expired) {
+    if (row.exchangeFromOrderId) {
+      await db
+        .update(ticketOrders)
+        .set({
+          pendingAction: null,
+          actionTokenHash: null,
+          exchangeToOrderId: null,
+          updatedAt: now,
+        })
+        .where(
+          and(
+            eq(ticketOrders.id, row.exchangeFromOrderId),
+            eq(ticketOrders.pendingAction, "exchange"),
+          ),
+        );
+    }
+  }
 
   return expired.map((row) => row.id);
 }
@@ -436,6 +456,15 @@ export async function getTicketStatusForClient(
 
   if (row.status === "issued" && row.pickupCode) {
     body.pickup_code = row.pickupCode;
+  }
+  if (row.pendingAction) {
+    body.pending_action = row.pendingAction;
+  }
+  if (row.exchangeToOrderId) {
+    body.exchange_to_order_id = row.exchangeToOrderId;
+  }
+  if (row.exchangeFromOrderId) {
+    body.exchange_from_order_id = row.exchangeFromOrderId;
   }
 
   return { status: 200, body };

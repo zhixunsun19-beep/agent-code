@@ -251,7 +251,8 @@ export const CINEMA_SKILL_DEFINITIONS: ExternalSkillDefinition[] = [
   },
   {
     name: "get_ticket_status",
-    description: "查询本凭证发起的影票订单状态；别人的订单返回 404。出票后含取票码。",
+    description:
+      "查询本凭证发起的影票订单状态；别人的订单返回 404。出票后含取票码；可反映 refunded / 改签后的新票。",
     inputSchema: {
       type: "object",
       required: ["order_id"],
@@ -261,7 +262,47 @@ export const CINEMA_SKILL_DEFINITIONS: ExternalSkillDefinition[] = [
       additionalProperties: false,
     },
     returns:
-      "{ order_id, status, showtime_id, seats, seat_count, total_cents, contact_name, contact_phone, pickup_code? }",
+      "{ order_id, status, showtime_id, seats, seat_count, line_items, total_cents, contact_name, contact_phone, pickup_code?, pending_action? }",
+  },
+  {
+    name: "request_refund",
+    description:
+      "对本凭证已出票订单发起退票（需真人确认链接才生效）。开场前可配时限内、未核销。确认前原票仍有效。演示不退款，只释放座位。",
+    inputSchema: {
+      type: "object",
+      required: ["order_id"],
+      properties: {
+        order_id: { type: "string", format: "uuid" },
+      },
+      additionalProperties: false,
+    },
+    returns: "{ order_id, pending_action, confirm_url, expires_in_seconds, note }",
+  },
+  {
+    name: "request_exchange",
+    description:
+      "改签：新场次+等量新座位（可带票种）。先锁新座，返回差价与确认链接；真人确认后事务内旧票作废、新票出票。不确认则新座到期释放、原票不变。",
+    inputSchema: {
+      type: "object",
+      required: ["order_id", "showtime_id", "seats"],
+      properties: {
+        order_id: { type: "string", format: "uuid" },
+        showtime_id: { type: "string", format: "uuid" },
+        seats: {
+          type: "array",
+          minItems: 1,
+          maxItems: 6,
+          items: { type: "string", minLength: 2, maxLength: 4 },
+        },
+        ticket_types: {
+          type: "array",
+          items: { type: "string", minLength: 1, maxLength: 20 },
+        },
+      },
+      additionalProperties: false,
+    },
+    returns:
+      "{ order_id, new_order_id, old_total_cents, new_total_cents, price_diff_cents, confirm_url, ... }",
   },
   {
     name: "ask",

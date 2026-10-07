@@ -17,6 +17,7 @@ import type { FastifyInstance } from "fastify";
 import { beijingDayUtcRange, beijingYmd, parseYmd } from "./beijing-time";
 import { checkInByPickupCode, lookupTicketByPickupCode } from "./cinema-checkin";
 import { parsePricingConfig, type CinemaPricingConfig } from "./cinema-pricing";
+import { adminRefundIssuedTicket } from "./cinema-refund-exchange";
 import {
   computeShowEndsAt,
   DEFAULT_TRAILER_MINUTES,
@@ -654,6 +655,25 @@ export function registerAdminCinemaOnScope(scope: FastifyInstance, db: Db): void
     },
     async (request, reply) => {
       const outcome = await adminCancelIssuedTicket(db, request.params.id);
+      reply.code(outcome.status).send(outcome.body);
+    },
+  );
+
+  /** 商家直接退票（无需顾客确认） */
+  scope.post<{ Params: { id: string } }>(
+    "/cinema/ticket-orders/:id/refund",
+    {
+      schema: {
+        params: {
+          type: "object",
+          required: ["id"],
+          additionalProperties: false,
+          properties: { id: { type: "string", format: "uuid" } },
+        },
+      },
+    },
+    async (request, reply) => {
+      const outcome = await adminRefundIssuedTicket(db, request.params.id);
       reply.code(outcome.status).send(outcome.body);
     },
   );

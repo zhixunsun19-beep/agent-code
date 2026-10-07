@@ -179,6 +179,21 @@ export function CinemaBoard() {
     }
   }
 
+  async function refundIssued(id: string) {
+    if (!token) return;
+    const response = await fetch(`/api/admin/cinema/ticket-orders/${id}/refund`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (response.ok) {
+      setInfoMessage("已退票（座位释放）");
+      await load(token, date);
+    } else {
+      const body = (await response.json()) as { error?: string };
+      setErrorMessage(body.error ?? "退票失败");
+    }
+  }
+
   async function createFilm(event: FormEvent) {
     event.preventDefault();
     if (!token) return;
@@ -613,15 +628,24 @@ export function CinemaBoard() {
                 <td>
                   <code className="text-xs">{row.source_client_id?.slice(0, 8) ?? "—"}</code>
                 </td>
-                <td>
+                <td className="space-x-2">
                   {row.status === "issued" ? (
-                    <button
-                      type="button"
-                      className="text-amber-300 underline"
-                      onClick={() => void cancelIssued(row.id)}
-                    >
-                      取消出票
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        className="text-amber-300 underline"
+                        onClick={() => void cancelIssued(row.id)}
+                      >
+                        取消出票
+                      </button>
+                      <button
+                        type="button"
+                        className="text-rose-300 underline"
+                        onClick={() => void refundIssued(row.id)}
+                      >
+                        退票
+                      </button>
+                    </>
                   ) : null}
                 </td>
               </tr>
