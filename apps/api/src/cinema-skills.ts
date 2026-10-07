@@ -19,6 +19,7 @@ import {
   isShowtimeFormat,
   isShowtimeLanguage,
 } from "./cinema-schedule";
+import { isStopSale } from "./cinema-seat-rules";
 import { buildSeatMap, countAvailableSeats } from "./cinema-seats";
 import type { ExternalSkillContext } from "./external-skills";
 
@@ -174,6 +175,7 @@ export async function handleListShowtimes(
       format: showtimes.format,
       trailerMinutes: cinemas.trailerMinutes,
       pricingConfig: cinemas.pricingConfig,
+      stopSaleMinutesBefore: cinemas.stopSaleMinutesBefore,
     })
     .from(showtimes)
     .innerJoin(films, eq(films.id, showtimes.filmId))
@@ -184,6 +186,10 @@ export async function handleListShowtimes(
 
   const list = [];
   for (const row of rows) {
+    // C19d：开场前 N 分钟停售的场次不再返回（Card 已说明）
+    if (isStopSale(row.startsAt, now, row.stopSaleMinutesBefore ?? 15)) {
+      continue;
+    }
     const remaining = await countAvailableSeats(context.db, row.id, now);
     const endsAt = computeShowEndsAt(
       row.startsAt,

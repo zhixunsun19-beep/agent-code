@@ -127,6 +127,13 @@
       "when": 1791385746370,
       "tag": "0017_bitter_green_goblin",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1791386085237,
+      "tag": "0018_nosy_punisher",
+      "breakpoints": true
     }
   ]
 }

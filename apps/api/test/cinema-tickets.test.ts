@@ -14,6 +14,10 @@ import { config } from "dotenv";
 import { afterAll, describe, expect, it } from "vitest";
 
 import { buildApp } from "../src/app";
+import {
+  validateCoupleSeats,
+  wouldLeaveOrphanSeats,
+} from "../src/cinema-seat-rules";
 import { buildSeatMap } from "../src/cinema-seats";
 import { TICKET_PENDING_TTL_MS } from "../src/cinema-tickets";
 import { createRateLimiter } from "../src/external-rate-limit";
@@ -94,15 +98,70 @@ async function pickFutureShowtime(): Promise<{
   return { showtimeId: show!.id, priceCents: show!.priceCents };
 }
 
-/** 从座位图取 n 个当前 available 座位 */
+/** 从座位图取 n 个当前 available 座位（C19d：避开拆情侣 / 留孤座） */
 async function pickAvailableSeats(showtimeId: string, n: number): Promise<string[]> {
   const map = await buildSeatMap(db, showtimeId, frozenNow);
   expect(map.status).toBe(200);
-  const seats = (map.body.seats as Array<{ label: string; status: string }>)
-    .filter((s) => s.status === "available")
-    .map((s) => s.label);
-  expect(seats.length).toBeGreaterThanOrEqual(n);
-  return seats.slice(0, n);
+  const cells = map.body.seats as Array<{
+    label: string;
+    status: string;
+    kind?: string;
+    row: string;
+    col: number;
+  }>;
+  const [hallRow] = await db
+    .select({
+      rowCount: halls.rowCount,
+      seatsPerRow: halls.seatsPerRow,
+      blockedSeats: halls.blockedSeats,
+      couplePairs: halls.couplePairs,
+      accessibleSeats: halls.accessibleSeats,
+    })
+    .from(showtimes)
+    .innerJoin(halls, eq(halls.id, showtimes.hallId))
+    .where(eq(showtimes.id, showtimeId))
+    .limit(1);
+  const meta = {
+    rowCount: hallRow?.rowCount ?? Number(map.body.row_count),
+    seatsPerRow: hallRow?.seatsPerRow ?? Number(map.body.seats_per_row),
+    blockedSeats: hallRow?.blockedSeats ?? [],
+    couplePairs: (hallRow?.couplePairs as string[][]) ?? [],
+    accessibleSeats: hallRow?.accessibleSeats ?? [],
+  };
+  const occupied = new Set(
+    cells.filter((s) => s.status === "sold" || s.status === "held").map((s) => s.label),
+  );
+  const available = cells.filter((s) => s.status === "available");
+
+  if (n === 2) {
+    for (let i = 0; i < available.length; i++) {
+      for (let j = i + 1; j < available.length; j++) {
+        const group = [available[i]!.label, available[j]!.label];
+        if (!validateCoupleSeats(group, meta.couplePairs).ok) continue;
+        if (wouldLeaveOrphanSeats(meta, occupied, group).orphan) continue;
+        // 优先同排相邻
+        if (
+          available[i]!.row === available[j]!.row &&
+          Math.abs(available[i]!.col - available[j]!.col) === 1
+        ) {
+          return group;
+        }
+      }
+    }
+  }
+
+  for (const cell of available) {
+    const group = [cell.label];
+    if (n > 1) break;
+    if (!validateCoupleSeats(group, meta.couplePairs).ok) continue;
+    if (wouldLeaveOrphanSeats(meta, occupied, group).orphan) continue;
+    return group;
+  }
+
+  // 回退：取前 n 个（旧路径）；若仍不行由调用方断言失败
+  const labels = available.map((s) => s.label);
+  expect(labels.length).toBeGreaterThanOrEqual(n);
+  return labels.slice(0, n);
 }
 
 afterAll(async () => {

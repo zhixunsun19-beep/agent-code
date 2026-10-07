@@ -30,6 +30,12 @@ import {
   DEFAULT_TRAILER_MINUTES,
 } from "./cinema-schedule";
 import {
+  isStopSale,
+  seatKindForLabel,
+  validateCoupleSeats,
+  wouldLeaveOrphanSeats,
+} from "./cinema-seat-rules";
+import {
   isSeatInHall,
   setOccupiedSeatsLoader,
   type OccupiedSeats,
@@ -225,7 +231,10 @@ export async function holdSeats(
           rowCount: halls.rowCount,
           seatsPerRow: halls.seatsPerRow,
           blockedSeats: halls.blockedSeats,
+          couplePairs: halls.couplePairs,
+          accessibleSeats: halls.accessibleSeats,
           pricingConfig: cinemas.pricingConfig,
+          stopSaleMinutesBefore: cinemas.stopSaleMinutesBefore,
         })
         .from(showtimes)
         .innerJoin(halls, eq(halls.id, showtimes.hallId))
@@ -242,6 +251,14 @@ export async function holdSeats(
       if (show.startsAt.getTime() <= now.getTime()) {
         return { ok: false as const, error: "showtime_started", status: 409 };
       }
+      if (isStopSale(show.startsAt, now, show.stopSaleMinutesBefore ?? 15)) {
+        return {
+          ok: false as const,
+          error: "stop_sale",
+          status: 400,
+          message: `开场前 ${show.stopSaleMinutesBefore ?? 15} 分钟已停售`,
+        };
+      }
 
       for (const seat of seats) {
         if (!isSeatInHall(seat, show.rowCount, show.seatsPerRow, show.blockedSeats ?? [])) {
@@ -249,9 +266,39 @@ export async function holdSeats(
         }
       }
 
+      const couplePairs = (show.couplePairs as string[][]) ?? [];
+      const couple = validateCoupleSeats(seats, couplePairs);
+      if (!couple.ok) {
+        return {
+          ok: false as const,
+          error: couple.error,
+          status: 400,
+          message: couple.message,
+        };
+      }
+
       const occupied = await collectOccupyingSeats(tx as unknown as Db, input.showtimeId);
       if (seatsOverlap(seats, occupied)) {
         return { ok: false as const, error: "seat_held_or_sold", status: 409 };
+      }
+
+      const hallMeta = {
+        rowCount: show.rowCount,
+        seatsPerRow: show.seatsPerRow,
+        blockedSeats: show.blockedSeats ?? [],
+        couplePairs,
+        accessibleSeats: show.accessibleSeats ?? [],
+      };
+      const orphan = wouldLeaveOrphanSeats(hallMeta, occupied, seats);
+      if (orphan.orphan) {
+        return {
+          ok: false as const,
+          error: "orphan_seat",
+          status: 400,
+          message: `不留孤座：将产生孤座 ${orphan.orphans.join(",")}`,
+          orphans: orphan.orphans,
+          suggestions: orphan.suggestions,
+        };
       }
 
       // 服务端计价；忽略客户端任何价格字段
@@ -288,7 +335,11 @@ export async function holdSeats(
     });
 
     if (!created.ok) {
-      return { status: created.status, body: { error: created.error } };
+      const body: Record<string, unknown> = { error: created.error };
+      if ("message" in created && created.message) body.message = created.message;
+      if ("orphans" in created) body.orphans = created.orphans;
+      if ("suggestions" in created) body.suggestions = created.suggestions;
+      return { status: created.status, body };
     }
 
     const lineItems = (created.row.lineItems ?? []) as TicketLineItem[];
@@ -299,6 +350,36 @@ export async function holdSeats(
           .filter((n): n is string => Boolean(n)),
       ),
     ];
+
+    // 无障碍座提醒（锁座成功时）
+    const [hallForNote] = await db
+      .select({
+        accessibleSeats: halls.accessibleSeats,
+        blockedSeats: halls.blockedSeats,
+        couplePairs: halls.couplePairs,
+        rowCount: halls.rowCount,
+        seatsPerRow: halls.seatsPerRow,
+      })
+      .from(showtimes)
+      .innerJoin(halls, eq(halls.id, showtimes.hallId))
+      .where(eq(showtimes.id, input.showtimeId))
+      .limit(1);
+    const accessibleNotes: string[] = [];
+    if (hallForNote) {
+      const meta = {
+        rowCount: hallForNote.rowCount,
+        seatsPerRow: hallForNote.seatsPerRow,
+        blockedSeats: hallForNote.blockedSeats ?? [],
+        couplePairs: (hallForNote.couplePairs as string[][]) ?? [],
+        accessibleSeats: hallForNote.accessibleSeats ?? [],
+      };
+      for (const seat of created.row.seats) {
+        if (seatKindForLabel(seat, meta) === "accessible") {
+          accessibleNotes.push("请确认确有需要");
+          break;
+        }
+      }
+    }
 
     return {
       status: 201,
@@ -313,6 +394,7 @@ export async function holdSeats(
         expires_in_seconds: expiresInSeconds(TICKET_PENDING_TTL_MS),
         note: "演示用，不收费",
         id_notes: notes,
+        accessible_notes: accessibleNotes,
       },
     };
   } catch (error) {

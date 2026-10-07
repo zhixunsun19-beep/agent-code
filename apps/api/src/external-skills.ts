@@ -186,7 +186,7 @@ export const CINEMA_SKILL_DEFINITIONS: ExternalSkillDefinition[] = [
   {
     name: "list_showtimes",
     description:
-      "按日期（YYYY-MM-DD，UTC+8）列可售场次；可选影片 id、语言（mandarin/original）、规格（2D/3D/IMAX）。散场=开场+广告+片长。已开场不返回。返回含分级提示。",
+      "按日期（YYYY-MM-DD，UTC+8）列可售场次；可选影片 id、语言（mandarin/original）、规格（2D/3D/IMAX）。散场=开场+广告+片长。已开场、开场前停售窗口内的场次不返回。返回含分级提示与各票种价格。",
     inputSchema: {
       type: "object",
       required: ["date"],
@@ -203,7 +203,8 @@ export const CINEMA_SKILL_DEFINITIONS: ExternalSkillDefinition[] = [
   },
   {
     name: "get_seat_map",
-    description: "查询场次座位图：可选 / 已售 / 已被锁 / 不可售。不透露购买人。",
+    description:
+      "查询场次座位图：可选 / 已售 / 已被锁 / 不可售；每座含 kind（standard/couple/accessible/blocked）。不透露购买人。",
     inputSchema: {
       type: "object",
       required: ["showtime_id"],
@@ -212,12 +213,13 @@ export const CINEMA_SKILL_DEFINITIONS: ExternalSkillDefinition[] = [
       },
       additionalProperties: false,
     },
-    returns: "{ showtime_id, hall_name, seats: [{ row, col, label, status }], available_count }",
+    returns:
+      "{ showtime_id, hall_name, seats: [{ row, col, label, status, kind }], available_count }",
   },
   {
     name: "hold_seats",
     description:
-      "锁座并创建待确认订单（pending_confirm，10 分钟）；需真人打开确认链接后才出票。每座可选票种 adult/student/child（不带按普通票 adult）。票价由服务端按时段+票种计算，忽略客户端价格字段。学生/儿童入场请出示证件。演示用，不收费。",
+      "锁座并创建待确认订单（pending_confirm，10 分钟）；需真人打开确认链接后才出票。每座可选票种 adult/student/child（不带按普通票 adult）。情侣座必须成对；不得留下夹心孤座；开场前停售窗口内拒绝。票价由服务端按时段+票种计算，忽略客户端价格字段。学生/儿童入场请出示证件。演示用，不收费。",
     inputSchema: {
       type: "object",
       required: ["showtime_id", "seats", "contact_name", "contact_phone"],

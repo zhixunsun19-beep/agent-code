@@ -62,9 +62,19 @@ function tomorrowYmdUtc8(now = new Date()): string {
   return todayYmdUtc8(new Date(now.getTime() + 24 * 60 * 60 * 1000));
 }
 
-type SeatCell = { label: string; row: string; col: number; status: string };
+type SeatCell = {
+  label: string;
+  row: string;
+  col: number;
+  status: string;
+  kind?: string;
+};
 
-/** 同一行相邻的两个 available 座位 */
+/**
+ * 同一行相邻的两个 available 座位（C19d）：
+ * - 不拆情侣座（若一侧是 couple，另一侧必须是其配对且同为 couple）
+ * - 优先选 standard，避免无障碍除非别无选择
+ */
 export function pickTwoAdjacentAvailable(seats: SeatCell[]): [string, string] | null {
   const available = seats.filter((s) => s.status === "available");
   const byRow = new Map<string, SeatCell[]>();
@@ -73,17 +83,28 @@ export function pickTwoAdjacentAvailable(seats: SeatCell[]): [string, string] | 
     list.push(seat);
     byRow.set(seat.row, list);
   }
-  for (const rowSeats of byRow.values()) {
-    rowSeats.sort((a, b) => a.col - b.col);
-    for (let i = 0; i < rowSeats.length - 1; i += 1) {
-      const left = rowSeats[i]!;
-      const right = rowSeats[i + 1]!;
-      if (right.col === left.col + 1) {
+
+  const tryPick = (preferNonAccessible: boolean): [string, string] | null => {
+    for (const rowSeats of byRow.values()) {
+      rowSeats.sort((a, b) => a.col - b.col);
+      for (let i = 0; i < rowSeats.length - 1; i += 1) {
+        const left = rowSeats[i]!;
+        const right = rowSeats[i + 1]!;
+        if (right.col !== left.col + 1) continue;
+        if (preferNonAccessible) {
+          if (left.kind === "accessible" || right.kind === "accessible") continue;
+        }
+        // 情侣座：必须整对（两格都是 couple 且列相邻即可视为一对）
+        if (left.kind === "couple" || right.kind === "couple") {
+          if (left.kind !== "couple" || right.kind !== "couple") continue;
+        }
         return [left.label, right.label];
       }
     }
-  }
-  return null;
+    return null;
+  };
+
+  return tryPick(true) ?? tryPick(false);
 }
 
 /** 可导入的影院演示主流程（CI / 本机共用） */
@@ -200,8 +221,18 @@ export async function runDemoCinema(options: DemoCinemaOptions): Promise<DemoCin
     order_id: string;
     confirm_url: string;
     status: string;
+    total_cents?: number;
+    line_items?: Array<{ seat: string; ticket_type: string; unit_price_cents: number }>;
   };
   log(`   订单 ${held.order_id}（${held.status}）`);
+  if (held.line_items?.length) {
+    for (const item of held.line_items) {
+      log(`   票：${item.seat} ${item.ticket_type} ¥${(item.unit_price_cents / 100).toFixed(2)}`);
+    }
+  }
+  if (typeof held.total_cents === "number") {
+    log(`   合计 ¥${(held.total_cents / 100).toFixed(2)}`);
+  }
   log(`   确认链接：${held.confirm_url}`);
 
   let finalStatus: string | null = held.status;

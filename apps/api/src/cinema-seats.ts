@@ -6,6 +6,8 @@
 import { halls, showtimes, type Db } from "@agent-code/db";
 import { eq } from "drizzle-orm";
 
+import { seatKindForLabel, type SeatKind } from "./cinema-seat-rules";
+
 export type SeatStatus = "available" | "sold" | "held" | "blocked";
 
 export type SeatCell = {
@@ -13,6 +15,8 @@ export type SeatCell = {
   col: number;
   label: string;
   status: SeatStatus;
+  /** C19d：普通 / 情侣 / 无障碍 / 不可售 */
+  kind: SeatKind;
 };
 
 export type OccupiedSeats = {
@@ -85,6 +89,8 @@ export async function buildSeatMap(
       rowCount: halls.rowCount,
       seatsPerRow: halls.seatsPerRow,
       blockedSeats: halls.blockedSeats,
+      couplePairs: halls.couplePairs,
+      accessibleSeats: halls.accessibleSeats,
       hallName: halls.name,
     })
     .from(showtimes)
@@ -98,6 +104,13 @@ export async function buildSeatMap(
 
   const blocked = new Set((show.blockedSeats ?? []).map((s) => s.toUpperCase()));
   const { held, sold } = await loadOccupiedSeats(db, showtimeId, now);
+  const meta = {
+    rowCount: show.rowCount,
+    seatsPerRow: show.seatsPerRow,
+    blockedSeats: show.blockedSeats ?? [],
+    couplePairs: (show.couplePairs as string[][]) ?? [],
+    accessibleSeats: show.accessibleSeats ?? [],
+  };
 
   const seats: SeatCell[] = [];
   let availableCount = 0;
@@ -116,7 +129,13 @@ export async function buildSeatMap(
       } else {
         availableCount += 1;
       }
-      seats.push({ row, col: c, label, status });
+      seats.push({
+        row,
+        col: c,
+        label,
+        status,
+        kind: seatKindForLabel(label, meta),
+      });
     }
   }
 

@@ -560,6 +560,12 @@ function buildCinemaRows(now = new Date()) {
       blockedSeats: ['A5', 'A6'],
       /** 支持 2D / 3D / IMAX */
       supportedFormats: ['2D', '3D', 'IMAX'],
+      /** D 排情侣座两对；无障碍 E1、E2 */
+      couplePairs: [
+        ['D5', 'D6'],
+        ['D7', 'D8'],
+      ],
+      accessibleSeats: ['E1', 'E2'],
     },
     {
       id: HALL_IDS.two,
@@ -570,6 +576,8 @@ function buildCinemaRows(now = new Date()) {
       blockedSeats: ['C4'],
       /** 仅 2D / 3D，不支持 IMAX */
       supportedFormats: ['2D', '3D'],
+      couplePairs: [['B3', 'B4']],
+      accessibleSeats: ['A1', 'A2'],
     },
   ];
 
@@ -684,7 +692,11 @@ async function seed(db: Db): Promise<void> {
   for (const row of cinema.hallRows) {
     await db
       .update(halls)
-      .set({ supportedFormats: row.supportedFormats })
+      .set({
+        supportedFormats: row.supportedFormats,
+        couplePairs: row.couplePairs,
+        accessibleSeats: row.accessibleSeats,
+      })
       .where(eq(halls.id, row.id));
   }
   for (const row of cinema.showtimeRows) {

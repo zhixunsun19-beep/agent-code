@@ -185,6 +185,19 @@ export const halls = pgTable(
       .array()
       .notNull()
       .default(sql`'{"2D","3D"}'::text[]`),
+    /**
+     * 情侣座成对列表，如 [["D5","D6"],["D7","D8"]]（C19d）。
+     * 必须整对锁座。
+     */
+    couplePairs: jsonb('couple_pairs')
+      .$type<string[][]>()
+      .notNull()
+      .default(sql`'[]'::jsonb`),
+    /** 无障碍座位标签（C19d） */
+    accessibleSeats: text('accessible_seats')
+      .array()
+      .notNull()
+      .default(sql`'{}'::text[]`),
     ...timestamps,
   },
   (table) => [
