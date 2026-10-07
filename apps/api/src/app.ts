@@ -8,6 +8,8 @@ import { registerAdminRoutes } from "./admin";
 import { registerAgentCardRoutes } from "./agent-card";
 import { registerCodeRoutes } from "./codes";
 import { registerConversationRoutes } from "./conversation";
+import type { RateLimiter } from "./external-rate-limit";
+import { registerExternalSkillsRoutes } from "./external-skills-router";
 import { registerMenuRoutes } from "./menu";
 import { registerOrderRoutes } from "./orders";
 import { registerSessionRoutes } from "./sessions";
@@ -28,6 +30,10 @@ export type BuildAppOptions = {
   apiBaseUrl?: string;
   /** 不传就用假模型 —— 测试和默认启动都不会联网、不需要 key */
   chatModel?: ChatModel;
+  /** 外部能力限流器（测试可注入更小限额） */
+  externalRateLimiter?: RateLimiter;
+  /** 外部能力可注入时钟 */
+  externalNow?: () => Date;
 };
 
 /**
@@ -98,6 +104,11 @@ export function buildApp(options: BuildAppOptions = {}) {
     registerAgentCardRoutes(app, {
       db: options.db,
       apiBaseUrl: options.apiBaseUrl ?? DEFAULT_API_BASE_URL,
+    });
+    registerExternalSkillsRoutes(app, {
+      db: options.db,
+      rateLimiter: options.externalRateLimiter,
+      now: options.externalNow,
     });
   }
 

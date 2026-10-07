@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 
+import { ExternalBoard } from "../components/ExternalBoard";
 import { HistoryBoard } from "../components/HistoryBoard";
 import { MenuBoard } from "../components/MenuBoard";
 import { OrdersBoard } from "../components/OrdersBoard";
@@ -9,7 +10,7 @@ import { StatsBoard } from "../components/StatsBoard";
 import { StoreBoard } from "../components/StoreBoard";
 import { TablesBoard } from "../components/TablesBoard";
 
-type Tab = "orders" | "menu" | "tables" | "store" | "stats" | "history";
+type Tab = "orders" | "menu" | "tables" | "store" | "stats" | "history" | "external";
 
 const TABS: Array<{ id: Tab; label: string }> = [
   { id: "orders", label: "订单" },
@@ -18,6 +19,7 @@ const TABS: Array<{ id: Tab; label: string }> = [
   { id: "store", label: "店铺" },
   { id: "stats", label: "数据" },
   { id: "history", label: "历史订单" },
+  { id: "external", label: "对外接口" },
 ];
 
 export default function Home() {
@@ -45,6 +47,7 @@ export default function Home() {
       {tab === "store" ? <StoreBoard /> : null}
       {tab === "stats" ? <StatsBoard /> : null}
       {tab === "history" ? <HistoryBoard /> : null}
+      {tab === "external" ? <ExternalBoard /> : null}
     </div>
   );
 }

@@ -1,0 +1,217 @@
+import Ajv from "ajv";
+import addFormats from "ajv-formats";
+import type { FastifyInstance } from "fastify";
+import type { Db } from "@agent-code/db";
+
+import { resolveExternalClient, touchExternalClient } from "./external-auth";
+import { logExternalCall } from "./external-call-log";
+import { createRateLimiter, type RateLimiter } from "./external-rate-limit";
+import {
+  getExternalSkillDefinition,
+  getExternalSkillHandler,
+} from "./external-skills";
+import {
+  ensureBuiltinExternalSkillsRegistered,
+  loadActiveVenueRestaurantId,
+} from "./external-skills-builtin";
+
+export type ExternalSkillsRouterOptions = {
+  db: Db;
+  /** 可注入限流器（测试用） */
+  rateLimiter?: RateLimiter;
+  /** 可注入时钟 */
+  now?: () => Date;
+};
+
+const bodyAjv = new Ajv({ coerceTypes: false, removeAdditional: false, useDefaults: true });
+addFormats(bodyAjv);
+
+export function registerExternalSkillsRoutes(
+  app: FastifyInstance,
+  options: ExternalSkillsRouterOptions,
+): void {
+  ensureBuiltinExternalSkillsRegistered();
+
+  const { db } = options;
+  const rateLimiter = options.rateLimiter ?? createRateLimiter();
+  const now = options.now ?? (() => new Date());
+
+  app.post<{ Params: { agentId: string; skill: string }; Body: Record<string, unknown> }>(
+    "/api/agents/:agentId/skills/:skill",
+    {
+      schema: {
+        params: {
+          type: "object",
+          required: ["agentId", "skill"],
+          additionalProperties: false,
+          properties: {
+            agentId: { type: "string", format: "uuid" },
+            skill: { type: "string", minLength: 1, maxLength: 64 },
+          },
+        },
+        // body 由各能力自己的 schema 再校验；这里先收任意 JSON 对象
+        body: {
+          type: "object",
+        },
+      },
+    },
+    async (request, reply) => {
+      const started = Date.now();
+      const { agentId, skill } = request.params;
+      const args = (request.body ?? {}) as Record<string, unknown>;
+
+      const venue = await loadActiveVenueRestaurantId(db, agentId);
+      if (!venue) {
+        // 桌位 / 停用 / 不存在：不泄露，统一 404。无有效凭证时仍尽量记日志。
+        const auth = await resolveExternalClient(db, request.headers.authorization);
+        await logExternalCall(db, {
+          clientId: auth.ok ? auth.client.id : null,
+          agentId,
+          skill,
+          args,
+          result: "rejected",
+          rejectReason: "agent_not_found",
+          durationMs: Date.now() - started,
+        });
+        reply.code(404).send({ error: "agent_not_found" });
+        return;
+      }
+
+      const auth = await resolveExternalClient(db, request.headers.authorization);
+      if (!auth.ok) {
+        const reason =
+          auth.reason === "missing_token"
+            ? "missing_token"
+            : auth.reason === "client_disabled"
+              ? "client_disabled"
+              : "invalid_token";
+        await logExternalCall(db, {
+          clientId: null,
+          agentId,
+          skill,
+          args,
+          result: "rejected",
+          rejectReason: reason,
+          durationMs: Date.now() - started,
+        });
+        reply.code(401).send({ error: "unauthorized" });
+        return;
+      }
+
+      const client = auth.client;
+
+      if (!rateLimiter.tryConsume(client.id)) {
+        await logExternalCall(db, {
+          clientId: client.id,
+          agentId,
+          skill,
+          args,
+          result: "rejected",
+          rejectReason: "rate_limited",
+          durationMs: Date.now() - started,
+        });
+        reply.code(429).send({ error: "rate_limited" });
+        return;
+      }
+
+      const definition = getExternalSkillDefinition(skill);
+      if (!definition) {
+        await logExternalCall(db, {
+          clientId: client.id,
+          agentId,
+          skill,
+          args,
+          result: "rejected",
+          rejectReason: "skill_not_found",
+          durationMs: Date.now() - started,
+        });
+        reply.code(404).send({ error: "skill_not_found" });
+        return;
+      }
+
+      if (!client.allowedSkills.includes(skill)) {
+        await logExternalCall(db, {
+          clientId: client.id,
+          agentId,
+          skill,
+          args,
+          result: "rejected",
+          rejectReason: "skill_forbidden",
+          durationMs: Date.now() - started,
+        });
+        reply.code(403).send({ error: "skill_forbidden" });
+        return;
+      }
+
+      const validate = bodyAjv.compile(definition.inputSchema);
+      if (!validate(args)) {
+        await logExternalCall(db, {
+          clientId: client.id,
+          agentId,
+          skill,
+          args,
+          result: "rejected",
+          rejectReason: "invalid_arguments",
+          durationMs: Date.now() - started,
+        });
+        reply.code(400).send({ error: "invalid_arguments" });
+        return;
+      }
+
+      const handler = getExternalSkillHandler(skill);
+      if (!handler) {
+        await logExternalCall(db, {
+          clientId: client.id,
+          agentId,
+          skill,
+          args,
+          result: "error",
+          rejectReason: "handler_missing",
+          durationMs: Date.now() - started,
+        });
+        reply.code(500).send({ error: "internal_error" });
+        return;
+      }
+
+      try {
+        const outcome = await handler(args, {
+          db,
+          agentId,
+          restaurantId: venue.restaurantId,
+          clientId: client.id,
+          now: now(),
+        });
+
+        await touchExternalClient(db, client.id, now());
+        await logExternalCall(db, {
+          clientId: client.id,
+          agentId,
+          skill,
+          args,
+          result: outcome.status >= 200 && outcome.status < 300 ? "success" : "rejected",
+          rejectReason:
+            outcome.status >= 200 && outcome.status < 300
+              ? null
+              : typeof outcome.body.error === "string"
+                ? outcome.body.error
+                : "rejected",
+          durationMs: Date.now() - started,
+        });
+
+        reply.code(outcome.status).send(outcome.body);
+      } catch (error) {
+        request.log.error(error);
+        await logExternalCall(db, {
+          clientId: client.id,
+          agentId,
+          skill,
+          args,
+          result: "error",
+          rejectReason: "internal_error",
+          durationMs: Date.now() - started,
+        });
+        reply.code(500).send({ error: "internal_error" });
+      }
+    },
+  );
+}

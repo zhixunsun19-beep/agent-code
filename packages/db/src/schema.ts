@@ -389,3 +389,60 @@ export type OrderItem = typeof orderItems.$inferSelect;
 export type NewOrderItem = typeof orderItems.$inferInsert;
 export type StaffRequest = typeof staffRequests.$inferSelect;
 export type NewStaffRequest = typeof staffRequests.$inferInsert;
+
+/** 外部调用方凭证状态 */
+export const externalClientStatusEnum = pgEnum('external_client_status', ['active', 'disabled']);
+
+/** 外部能力调用结果 */
+export const externalCallResultEnum = pgEnum('external_call_result', [
+  'success',
+  'rejected',
+  'error',
+]);
+
+/**
+ * 外部调用凭证（C17b）。
+ * 只存哈希和前缀，明文只在创建时返回一次。
+ */
+export const externalClients = pgTable('external_clients', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  name: text('name').notNull(),
+  /** SHA-256 hex of the bearer token */
+  tokenHash: text('token_hash').notNull().unique(),
+  /** 前几位，方便后台辨认 */
+  tokenPrefix: text('token_prefix').notNull(),
+  /** 允许的能力名列表（对应 EXTERNAL_SKILL_DEFINITIONS.name） */
+  allowedSkills: text('allowed_skills')
+    .array()
+    .notNull()
+    .default(sql`'{}'::text[]`),
+  status: externalClientStatusEnum('status').notNull().default('active'),
+  lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
+  ...timestamps,
+});
+
+/**
+ * 外部能力调用日志（成功 / 拒绝 / 出错都记）。
+ * 入参里的电话会在写入前打码。
+ */
+export const externalCalls = pgTable(
+  'external_calls',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    clientId: uuid('client_id').references(() => externalClients.id, { onDelete: 'set null' }),
+    agentId: uuid('agent_id').references(() => agents.id, { onDelete: 'set null' }),
+    skill: text('skill').notNull(),
+    arguments: jsonb('arguments').$type<unknown>().notNull(),
+    result: externalCallResultEnum('result').notNull(),
+    rejectReason: text('reject_reason'),
+    durationMs: integer('duration_ms'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index('external_calls_created_at_idx').on(table.createdAt)],
+);
+
+export type ExternalClient = typeof externalClients.$inferSelect;
+export type NewExternalClient = typeof externalClients.$inferInsert;
+export type ExternalCall = typeof externalCalls.$inferSelect;
+export type NewExternalCall = typeof externalCalls.$inferInsert;
+
