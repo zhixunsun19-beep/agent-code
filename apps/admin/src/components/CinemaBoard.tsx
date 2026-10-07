@@ -79,6 +79,9 @@ export function CinemaBoard() {
   const [showLanguage, setShowLanguage] = useState("mandarin");
   const [showFormat, setShowFormat] = useState("2D");
 
+  const [pickupCode, setPickupCode] = useState("");
+  const [checkinView, setCheckinView] = useState<Record<string, unknown> | null>(null);
+
   useEffect(() => {
     const stored = readStoredToken();
     if (stored) {
@@ -247,6 +250,43 @@ export function CinemaBoard() {
     setInfoMessage(
       body.ends_at ? `排片成功，散场 ${new Date(body.ends_at).toLocaleString()}` : "排片成功",
     );
+    await load(token, date);
+  }
+
+  async function lookupCheckin(event: FormEvent) {
+    event.preventDefault();
+    if (!token) return;
+    setCheckinView(null);
+    const response = await fetch(
+      `/api/admin/cinema/checkin?pickup_code=${encodeURIComponent(pickupCode.trim())}`,
+      { headers: { Authorization: `Bearer ${token}` } },
+    );
+    const body = (await response.json()) as Record<string, unknown>;
+    if (!response.ok) {
+      setErrorMessage(String(body.message ?? body.error ?? "查票失败"));
+      return;
+    }
+    setCheckinView(body);
+    setErrorMessage(null);
+  }
+
+  async function confirmCheckin() {
+    if (!token) return;
+    const response = await fetch(`/api/admin/cinema/checkin`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ pickup_code: pickupCode.trim() }),
+    });
+    const body = (await response.json()) as Record<string, unknown>;
+    if (!response.ok) {
+      setErrorMessage(String(body.message ?? body.error ?? "核销失败"));
+      return;
+    }
+    setInfoMessage(`核销成功 ${String(body.checked_in_at ?? "")}`);
+    setCheckinView(null);
     await load(token, date);
   }
 
@@ -497,6 +537,49 @@ export function CinemaBoard() {
             ) : null}
           </tbody>
         </table>
+      </section>
+
+      <section className="space-y-3">
+        <h2 className="text-lg">检票</h2>
+        <form onSubmit={lookupCheckin} className="flex flex-wrap items-end gap-2 text-sm">
+          <label>
+            取票码
+            <input
+              className="ml-1 rounded border border-zinc-700 bg-zinc-900 px-2 py-1 font-mono tracking-widest"
+              value={pickupCode}
+              onChange={(e) => setPickupCode(e.target.value)}
+              placeholder="6 位数字"
+              maxLength={6}
+              required
+            />
+          </label>
+          <button type="submit" className="rounded bg-zinc-100 px-3 py-1 text-zinc-900">
+            查询
+          </button>
+        </form>
+        {checkinView ? (
+          <div className="space-y-2 rounded border border-zinc-700 p-3 text-sm">
+            <p>
+              {String(checkinView.film_title)} · {String(checkinView.hall_name)} ·{" "}
+              {new Date(String(checkinView.starts_at)).toLocaleString()}
+            </p>
+            <p>座位：{Array.isArray(checkinView.seats) ? checkinView.seats.join(", ") : ""}</p>
+            {checkinView.id_check_required ? (
+              <p className="font-semibold text-amber-300">查证件（学生/儿童票）</p>
+            ) : null}
+            {checkinView.checked_in_at ? (
+              <p className="text-amber-300">已检过（{String(checkinView.checked_in_at)}）</p>
+            ) : (
+              <button
+                type="button"
+                className="rounded bg-emerald-500 px-3 py-1 text-zinc-900"
+                onClick={() => void confirmCheckin()}
+              >
+                核销
+              </button>
+            )}
+          </div>
+        ) : null}
       </section>
 
       <section className="space-y-3">

@@ -15,6 +15,7 @@ import { and, asc, desc, eq, gte, lt } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 
 import { beijingDayUtcRange, beijingYmd, parseYmd } from "./beijing-time";
+import { checkInByPickupCode, lookupTicketByPickupCode } from "./cinema-checkin";
 import { parsePricingConfig, type CinemaPricingConfig } from "./cinema-pricing";
 import {
   computeShowEndsAt,
@@ -653,6 +654,55 @@ export function registerAdminCinemaOnScope(scope: FastifyInstance, db: Db): void
     },
     async (request, reply) => {
       const outcome = await adminCancelIssuedTicket(db, request.params.id);
+      reply.code(outcome.status).send(outcome.body);
+    },
+  );
+
+  /** 检票：按取票码查询（扫码枪 = 往输入框打字） */
+  scope.get<{ Querystring: { pickup_code?: string } }>(
+    "/cinema/checkin",
+    {
+      schema: {
+        querystring: {
+          type: "object",
+          required: ["pickup_code"],
+          additionalProperties: false,
+          properties: {
+            pickup_code: { type: "string", minLength: 6, maxLength: 6 },
+          },
+        },
+      },
+    },
+    async (request, reply) => {
+      const outcome = await lookupTicketByPickupCode(
+        db,
+        cinemaId,
+        String(request.query.pickup_code ?? ""),
+      );
+      reply.code(outcome.status).send(outcome.body);
+    },
+  );
+
+  scope.post<{ Body: { pickup_code?: string } }>(
+    "/cinema/checkin",
+    {
+      schema: {
+        body: {
+          type: "object",
+          required: ["pickup_code"],
+          additionalProperties: false,
+          properties: {
+            pickup_code: { type: "string", minLength: 6, maxLength: 6 },
+          },
+        },
+      },
+    },
+    async (request, reply) => {
+      const outcome = await checkInByPickupCode(
+        db,
+        cinemaId,
+        String(request.body.pickup_code ?? ""),
+      );
       reply.code(outcome.status).send(outcome.body);
     },
   );

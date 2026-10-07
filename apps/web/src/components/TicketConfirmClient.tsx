@@ -24,6 +24,7 @@ type TicketView = {
   contact_phone: string;
   note: string;
   pickup_code?: string;
+  pickup_qr_data_url?: string;
 };
 
 function ticketTypeLabel(type: string): string {
@@ -173,6 +174,20 @@ export function TicketConfirmClient({ token }: { token: string }) {
           <div className="flex justify-between gap-4">
             <dt className="text-neutral-500">取票码</dt>
             <dd className="font-mono text-base tracking-widest">{data.pickup_code}</dd>
+          </div>
+        ) : null}
+        {data.pickup_qr_data_url ? (
+          <div className="flex flex-col items-center gap-2 pt-2">
+            <dt className="text-neutral-500">取票二维码</dt>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={data.pickup_qr_data_url}
+              alt="取票二维码"
+              width={180}
+              height={180}
+              className="rounded border border-neutral-200"
+            />
+            <p className="text-xs text-neutral-500">仅含取票码，无个人信息</p>
           </div>
         ) : null}
       </dl>

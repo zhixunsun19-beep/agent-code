@@ -4,6 +4,7 @@
  */
 
 import type { Db } from "@agent-code/db";
+import { generateQrPng } from "@agent-code/qr";
 import type { FastifyInstance } from "fastify";
 
 import {
@@ -72,6 +73,9 @@ export function registerTicketConfirmRoutes(
       };
       if (row.status === "issued" && row.pickupCode) {
         body.pickup_code = row.pickupCode;
+        // C19e：二维码只放取票码，不放个人信息
+        const png = await generateQrPng(row.pickupCode);
+        body.pickup_qr_data_url = `data:image/png;base64,${png.toString("base64")}`;
       }
       return body;
     },
