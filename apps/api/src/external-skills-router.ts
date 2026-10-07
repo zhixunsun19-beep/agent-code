@@ -19,6 +19,7 @@ import {
 export type ExternalSkillsRouterOptions = {
   db: Db;
   chatModel: ChatModel;
+  webBaseUrl: string;
   /** 可注入限流器（测试用） */
   rateLimiter?: RateLimiter;
   /** 可注入时钟 */
@@ -34,7 +35,7 @@ export function registerExternalSkillsRoutes(
 ): void {
   ensureBuiltinExternalSkillsRegistered();
 
-  const { db, chatModel } = options;
+  const { db, chatModel, webBaseUrl } = options;
   const rateLimiter = options.rateLimiter ?? createRateLimiter();
   const now = options.now ?? (() => new Date());
 
@@ -182,6 +183,7 @@ export function registerExternalSkillsRoutes(
           restaurantId: venue.restaurantId,
           clientId: client.id,
           chatModel,
+          webBaseUrl,
           now: now(),
         });
 

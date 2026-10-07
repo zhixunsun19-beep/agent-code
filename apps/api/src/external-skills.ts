@@ -23,6 +23,7 @@ export type ExternalSkillContext = {
   restaurantId: string;
   clientId: string;
   chatModel: ChatModel;
+  webBaseUrl: string;
   /** 可注入「现在」，订位过期懒检查用 */
   now?: Date;
 };
@@ -101,6 +102,50 @@ export const EXTERNAL_SKILL_DEFINITIONS: ExternalSkillDefinition[] = [
       additionalProperties: false,
     },
     returns: "{ answer, item_ids, rejected_tools }",
+  },
+  {
+    name: "check_availability",
+    description: "查询某日可订时段（UTC+8，营业时间内每 30 分钟一档）。",
+    inputSchema: {
+      type: "object",
+      required: ["date", "party_size"],
+      properties: {
+        date: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" },
+        party_size: { type: "integer", minimum: 1, maximum: 20 },
+      },
+      additionalProperties: false,
+    },
+    returns: "{ date, party_size, slots: string[] /* ISO */, timezone }",
+  },
+  {
+    name: "create_reservation_request",
+    description: "发起订位请求（pending_confirm）；需真人打开确认链接后才生效。",
+    inputSchema: {
+      type: "object",
+      required: ["party_size", "reserved_for", "contact_name", "contact_phone"],
+      properties: {
+        party_size: { type: "integer", minimum: 1, maximum: 20 },
+        reserved_for: { type: "string", minLength: 1, description: "到店时间 ISO-8601" },
+        contact_name: { type: "string", minLength: 1, maxLength: 40 },
+        contact_phone: { type: "string", minLength: 5, maxLength: 20 },
+        note: { type: "string", maxLength: 100 },
+      },
+      additionalProperties: false,
+    },
+    returns: "{ reservation_id, status, confirm_url, reserved_for, party_size, expires_in_seconds }",
+  },
+  {
+    name: "get_reservation_status",
+    description: "查询本凭证发起的订位状态；别人的订位返回 404。",
+    inputSchema: {
+      type: "object",
+      required: ["reservation_id"],
+      properties: {
+        reservation_id: { type: "string", format: "uuid" },
+      },
+      additionalProperties: false,
+    },
+    returns: "{ reservation_id, status, reserved_for, party_size, contact_name, contact_phone }",
   },
 ];
 

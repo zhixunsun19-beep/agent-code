@@ -446,3 +446,55 @@ export type NewExternalClient = typeof externalClients.$inferInsert;
 export type ExternalCall = typeof externalCalls.$inferSelect;
 export type NewExternalCall = typeof externalCalls.$inferInsert;
 
+/** 订位状态（C17d） */
+export const reservationStatusEnum = pgEnum('reservation_status', [
+  'pending_confirm',
+  'confirmed',
+  'cancelled',
+  'expired',
+]);
+
+/**
+ * 订位。确认令牌只存哈希；待确认 15 分钟懒过期。
+ */
+export const reservations = pgTable(
+  'reservations',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    restaurantId: uuid('restaurant_id')
+      .notNull()
+      .references(() => restaurants.id, { onDelete: 'restrict' }),
+    partySize: integer('party_size').notNull(),
+    /** 到店时间（timestamptz，业务按 UTC+8 解释） */
+    reservedFor: timestamp('reserved_for', { withTimezone: true }).notNull(),
+    contactName: text('contact_name').notNull(),
+    contactPhone: text('contact_phone').notNull(),
+    note: text('note'),
+    status: reservationStatusEnum('status').notNull().default('pending_confirm'),
+    /** 确认令牌 SHA-256 hex；明文只出现在确认链接里 */
+    confirmTokenHash: text('confirm_token_hash').notNull().unique(),
+    sourceClientId: uuid('source_client_id').references(() => externalClients.id, {
+      onDelete: 'set null',
+    }),
+    confirmedAt: timestamp('confirmed_at', { withTimezone: true }),
+    cancelledAt: timestamp('cancelled_at', { withTimezone: true }),
+    expiredAt: timestamp('expired_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow()
+      .$onUpdate(() => new Date()),
+  },
+  (table) => [
+    index('reservations_restaurant_reserved_for_idx').on(table.restaurantId, table.reservedFor),
+    check('reservations_party_size_check', sql`${table.partySize} between 1 and 20`),
+    check(
+      'reservations_note_len_check',
+      sql`${table.note} IS NULL OR char_length(${table.note}) <= 100`,
+    ),
+  ],
+);
+
+export type Reservation = typeof reservations.$inferSelect;
+export type NewReservation = typeof reservations.$inferInsert;
+

@@ -12,6 +12,7 @@ import type { RateLimiter } from "./external-rate-limit";
 import { registerExternalSkillsRoutes } from "./external-skills-router";
 import { registerMenuRoutes } from "./menu";
 import { registerOrderRoutes } from "./orders";
+import { registerReservationConfirmRoutes } from "./reservation-confirm";
 import { registerSessionRoutes } from "./sessions";
 import { registerStaffRoutes } from "./staff";
 
@@ -108,7 +109,12 @@ export function buildApp(options: BuildAppOptions = {}) {
     registerExternalSkillsRoutes(app, {
       db: options.db,
       chatModel: options.chatModel ?? createFakeChatModel(),
+      webBaseUrl: options.webBaseUrl ?? DEFAULT_WEB_BASE_URL,
       rateLimiter: options.externalRateLimiter,
+      now: options.externalNow,
+    });
+    registerReservationConfirmRoutes(app, {
+      db: options.db,
       now: options.externalNow,
     });
   }

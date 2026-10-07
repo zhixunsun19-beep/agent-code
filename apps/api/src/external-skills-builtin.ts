@@ -12,6 +12,11 @@ import {
   type ExternalSkillContext,
 } from "./external-skills";
 import { getRestaurantMenu } from "./menu";
+import {
+  createReservationRequest,
+  getReservationStatusForClient,
+  listAvailableSlots,
+} from "./reservations";
 
 async function countTables(db: Db, restaurantId: string): Promise<number> {
   const [row] = await db
@@ -122,6 +127,47 @@ export async function handleAsk(
   };
 }
 
+export async function handleCheckAvailability(
+  args: Record<string, unknown>,
+  context: ExternalSkillContext,
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  return listAvailableSlots(
+    context.db,
+    context.restaurantId,
+    String(args.date),
+    Number(args.party_size),
+    context.now,
+  );
+}
+
+export async function handleCreateReservationRequest(
+  args: Record<string, unknown>,
+  context: ExternalSkillContext,
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  return createReservationRequest(context.db, {
+    restaurantId: context.restaurantId,
+    clientId: context.clientId,
+    partySize: Number(args.party_size),
+    reservedForIso: String(args.reserved_for),
+    contactName: String(args.contact_name),
+    contactPhone: String(args.contact_phone),
+    note: typeof args.note === "string" ? args.note : undefined,
+    webBaseUrl: context.webBaseUrl,
+    now: context.now,
+  });
+}
+
+export async function handleGetReservationStatus(
+  args: Record<string, unknown>,
+  context: ExternalSkillContext,
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  return getReservationStatusForClient(context.db, {
+    reservationId: String(args.reservation_id),
+    clientId: context.clientId,
+    now: context.now,
+  });
+}
+
 /** 加载门店 Agent 对应的餐厅 id；非启用 venue → null */
 export async function loadActiveVenueRestaurantId(
   db: Db,
@@ -144,16 +190,13 @@ export async function loadActiveVenueRestaurantId(
   return { restaurantId: row.restaurantId };
 }
 
-let registered = false;
-
-/** 幂等注册内置 handler（buildApp 时调一次） */
+/** 注册内置 handler（同名覆盖，可重复调用） */
 export function ensureBuiltinExternalSkillsRegistered(): void {
-  if (registered) {
-    return;
-  }
   registerExternalSkillHandler("get_restaurant_info", handleGetRestaurantInfo);
   registerExternalSkillHandler("get_menu", handleGetMenu);
   registerExternalSkillHandler("recommend_items", handleRecommendItems);
   registerExternalSkillHandler("ask", handleAsk);
-  registered = true;
+  registerExternalSkillHandler("check_availability", handleCheckAvailability);
+  registerExternalSkillHandler("create_reservation_request", handleCreateReservationRequest);
+  registerExternalSkillHandler("get_reservation_status", handleGetReservationStatus);
 }
