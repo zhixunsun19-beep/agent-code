@@ -11,7 +11,10 @@ import {
   hashToken,
   TOKEN_PREFIX_LENGTH,
 } from "./external-auth";
-import { listExternalSkillNames } from "./external-skills";
+import {
+  listExternalSkillNames,
+  listExternalSkillsGrouped,
+} from "./external-skills";
 
 export type AdminExternalOptions = {
   db: Db;
@@ -70,6 +73,7 @@ export function registerAdminExternalOnScope(
         created_at: row.createdAt.toISOString(),
       })),
       available_skills: listExternalSkillNames(),
+      available_skills_by_type: listExternalSkillsGrouped(),
     };
   });
 

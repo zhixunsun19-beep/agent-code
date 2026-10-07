@@ -13,7 +13,7 @@ import {
 } from "./external-skills";
 import {
   ensureBuiltinExternalSkillsRegistered,
-  loadActiveVenueRestaurantId,
+  loadActiveVenueAgent,
 } from "./external-skills-builtin";
 
 export type ExternalSkillsRouterOptions = {
@@ -63,7 +63,7 @@ export function registerExternalSkillsRoutes(
       const { agentId, skill } = request.params;
       const args = (request.body ?? {}) as Record<string, unknown>;
 
-      const venue = await loadActiveVenueRestaurantId(db, agentId);
+      const venue = await loadActiveVenueAgent(db, agentId);
       if (!venue) {
         // 桌位 / 停用 / 不存在：不泄露，统一 404。无有效凭证时仍尽量记日志。
         const auth = await resolveExternalClient(db, request.headers.authorization);
@@ -117,7 +117,8 @@ export function registerExternalSkillsRoutes(
         return;
       }
 
-      const definition = getExternalSkillDefinition(skill);
+      // 跨类型调能力：不在该商家类型注册表 → 404 + 日志
+      const definition = getExternalSkillDefinition(venue.businessType, skill);
       if (!definition) {
         await logExternalCall(db, {
           clientId: client.id,
@@ -180,7 +181,9 @@ export function registerExternalSkillsRoutes(
         const outcome = await handler(args, {
           db,
           agentId,
+          businessType: venue.businessType,
           restaurantId: venue.restaurantId,
+          cinemaId: venue.cinemaId,
           clientId: client.id,
           chatModel,
           webBaseUrl,

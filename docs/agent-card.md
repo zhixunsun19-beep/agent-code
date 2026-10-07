@@ -4,17 +4,38 @@
 
 > 本包实现的是 **HTTP 能力接口 + Agent Card 发现**，**不实现** A2A 的 JSON-RPC 消息流程（留给后续 Phase）。
 
+## 商家类型
+
+门店 Agent（`agents.kind = venue`）另有 **`business_type`**：`restaurant`（餐厅）或 `cinema`（影院）。与 `kind`（table / venue）正交，**不要混用**。桌位 Agent 无商家类型。
+
+**A2A 对齐：** 查阅 [A2A AgentCard](https://a2a-protocol.org/latest/specification/#55-agentcard-object-structure) 后，官方字段里**没有**「商家类型 / 行业」专用项（`provider` 是服务提供方组织，不是餐厅/影院）。本包做法：
+
+1. Card 顶层产品字段：`business_type`
+2. 同时在 `capabilities.extensions` 声明扩展 URI `https://agent-code.local/extensions/business-type/v1`，`params.business_type` 同值
+3. 平台入口 `/.well-known/agent.json` 每个 Agent 带 `business_type`
+
+能力白名单**按商家类型分表**：餐厅能力不能对影院 Agent 调，反之亦然 → **404** 并记日志。Card 能力清单、网关白名单、后台凭证勾选三处都从同一份注册表生成。
+
+### 加一种新商家要做哪几步
+
+1. 在 DB 增加商家实体表（如 `cinemas`），门店 Agent 用 `business_type` + 外键关联（不要塞进 `kind`）
+2. 在 `apps/api/src/external-skills.ts` 为该类型加一份 `*_SKILL_DEFINITIONS`，并挂进 `SKILL_DEFINITIONS_BY_TYPE`
+3. 实现并 `registerExternalSkillHandler`；`ask` 等若需模型工具，单独给只读工具集
+4. 种子创建该类型 venue Agent；Card / 入口列表会自动带上类型与能力
+5. 后台「对外接口」勾选从注册表分组渲染；需要时加商家 Tab
+6. 补跨类型 404、回归旧商家测试
+
 ## Card 是什么
 
 - 平台入口（无需凭证）：`GET http://localhost:4000/.well-known/agent.json`  
-  列出所有**启用中**的门店 Agent 及其 Card 地址。
+  列出所有**启用中**的门店 Agent 及其 Card 地址与商家类型。
 - 单个 Card（无需凭证）：`GET http://localhost:4000/api/agents/:agentId/card`  
-  含店名、描述、地址、营业时间、是否营业、能力清单、调用地址、Bearer 凭证说明、版本号。  
+  含店名、描述、商家类型、地址、营业时间、是否营业、能力清单、调用地址、Bearer 凭证说明、版本号。  
   **桌位 Agent / 停用门店 Agent → 404**（桌位只靠扫码）。
 
 Card **实时**从数据库生成：后台改店名或营业开关，刷新 Card 立刻变。
 
-## 能力清单（白名单）
+## 能力清单（白名单 · 餐厅）
 
 | 能力 | 说明 |
 |---|---|
@@ -109,5 +130,6 @@ AGENTCODE_CLIENT_TOKEN=你的凭证 pnpm demo:agent
 | `capabilities.streaming` / pushNotifications | 未做流式与推送 |
 | `default_input_modes` / `default_output_modes` | 未声明 MIME；实际为 JSON |
 | `provider` / `icon_url` / 签名 Agent Card | 未实现 |
+| 官方「商家类型」字段 | **不存在**；本包用顶层 `business_type` + `capabilities.extensions` |
 
-规范细节以官方站点当前版本为准；本包产品语义以 PROJECT §40 与 Phase 4 任务卡为准。
+规范细节以官方站点当前版本为准；本包产品语义以 PROJECT §40 与 Phase 4 / Phase 5 任务卡为准。

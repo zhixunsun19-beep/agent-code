@@ -78,6 +78,12 @@ describe("C17a：Agent Card", () => {
     );
     expect(body.agents.some((a) => a.card.includes(VENUE_AGENT_ID))).toBe(true);
     expect(body.agents.some((a) => a.card.includes(TABLE_AGENT_ID))).toBe(false);
+    const venue = body.agents.find((a) => a.card.includes(VENUE_AGENT_ID)) as {
+      name: string;
+      card: string;
+      business_type?: string;
+    };
+    expect(venue.business_type).toBe("restaurant");
   });
 
   it("门店 Card 字段齐全且不含敏感字段；能力清单 == 白名单", async () => {
@@ -99,8 +105,9 @@ describe("C17a：Agent Card", () => {
     expect(String(card.url)).toContain(`/api/agents/${VENUE_AGENT_ID}/skills/`);
 
     const skills = card.skills as Array<{ name: string }>;
-    const whitelist = listExternalSkillsForCard();
+    const whitelist = listExternalSkillsForCard("restaurant");
     expect(skills.map((s) => s.name)).toEqual(whitelist.map((s) => s.name));
+    expect(card.business_type).toBe("restaurant");
 
     const serialized = JSON.stringify(card);
     for (const key of SENSITIVE_KEYS) {

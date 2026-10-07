@@ -1,10 +1,13 @@
 /**
- * 对外能力白名单 —— Agent Card 与 POST /skills/:skill 共用这一份。
- * 新增能力只改这里（定义）和对应 handler 注册处。
+ * 对外能力白名单 —— 按商家类型分表。
+ * Agent Card、POST /skills/:skill 网关白名单、后台凭证勾选三处都从这份注册表生成。
  */
 
 import type { ChatModel } from "@agent-code/agent-core";
 import type { Db } from "@agent-code/db";
+
+/** 门店 Agent 的商家类型（与 agents.kind 正交） */
+export type BusinessType = "restaurant" | "cinema";
 
 export type ExternalSkillDefinition = {
   /** 能力名，也是 URL 里的 :skill */
@@ -20,11 +23,15 @@ export type ExternalSkillDefinition = {
 export type ExternalSkillContext = {
   db: Db;
   agentId: string;
-  restaurantId: string;
+  businessType: BusinessType;
+  /** 餐厅门店 Agent 有值；影院 Agent 为 null */
+  restaurantId: string | null;
+  /** 影院门店 Agent 有值；餐厅 Agent 为 null */
+  cinemaId: string | null;
   clientId: string;
   chatModel: ChatModel;
   webBaseUrl: string;
-  /** 可注入「现在」，订位过期懒检查用 */
+  /** 可注入「现在」，订位 / 锁座过期懒检查用 */
   now?: Date;
 };
 
@@ -34,9 +41,9 @@ export type ExternalSkillHandler = (
 ) => Promise<{ status: number; body: Record<string, unknown> }>;
 
 /**
- * 对外能力清单（顺序即 Card 展示顺序）。
+ * 餐厅对外能力清单（顺序即 Card 展示顺序）。
  */
-export const EXTERNAL_SKILL_DEFINITIONS: ExternalSkillDefinition[] = [
+export const RESTAURANT_SKILL_DEFINITIONS: ExternalSkillDefinition[] = [
   {
     name: "get_restaurant_info",
     description: "查询门店基本信息：店名、地址、营业时间、是否营业、桌数。",
@@ -88,7 +95,8 @@ export const EXTERNAL_SKILL_DEFINITIONS: ExternalSkillDefinition[] = [
       },
       additionalProperties: false,
     },
-    returns: "{ items: [{ item_id, name, quantity, unit_price_cents, subtotal_cents, reason }], total_cents, ... }",
+    returns:
+      "{ items: [{ item_id, name, quantity, unit_price_cents, subtotal_cents, reason }], total_cents, ... }",
   },
   {
     name: "ask",
@@ -132,7 +140,8 @@ export const EXTERNAL_SKILL_DEFINITIONS: ExternalSkillDefinition[] = [
       },
       additionalProperties: false,
     },
-    returns: "{ reservation_id, status, confirm_url, reserved_for, party_size, expires_in_seconds }",
+    returns:
+      "{ reservation_id, status, confirm_url, reserved_for, party_size, expires_in_seconds }",
   },
   {
     name: "get_reservation_status",
@@ -149,6 +158,24 @@ export const EXTERNAL_SKILL_DEFINITIONS: ExternalSkillDefinition[] = [
   },
 ];
 
+/**
+ * 影院对外能力清单。
+ * C18a 先挂空表，结构与餐厅同构；C18c/d 往这里加能力。
+ */
+export const CINEMA_SKILL_DEFINITIONS: ExternalSkillDefinition[] = [];
+
+/** 按商家类型取能力表 */
+export const SKILL_DEFINITIONS_BY_TYPE: Record<BusinessType, ExternalSkillDefinition[]> = {
+  restaurant: RESTAURANT_SKILL_DEFINITIONS,
+  cinema: CINEMA_SKILL_DEFINITIONS,
+};
+
+/**
+ * @deprecated 兼容旧引用：等同于餐厅能力表。
+ * 新代码请用 RESTAURANT_SKILL_DEFINITIONS / SKILL_DEFINITIONS_BY_TYPE。
+ */
+export const EXTERNAL_SKILL_DEFINITIONS = RESTAURANT_SKILL_DEFINITIONS;
+
 const handlers = new Map<string, ExternalSkillHandler>();
 
 /** 注册能力实现（同名覆盖） */
@@ -160,21 +187,22 @@ export function getExternalSkillHandler(name: string): ExternalSkillHandler | un
   return handlers.get(name);
 }
 
-/** 按名字查定义；不存在返回 undefined */
+/** 按商家类型 + 名字查定义；不属于该类型 → undefined（网关记 404） */
 export function getExternalSkillDefinition(
+  businessType: BusinessType,
   name: string,
 ): ExternalSkillDefinition | undefined {
-  return EXTERNAL_SKILL_DEFINITIONS.find((skill) => skill.name === name);
+  return SKILL_DEFINITIONS_BY_TYPE[businessType].find((skill) => skill.name === name);
 }
 
-/** Card 上的能力条目（不含内部 handler） */
-export function listExternalSkillsForCard(): Array<{
+/** 某类型 Card 上的能力条目（不含内部 handler） */
+export function listExternalSkillsForCard(businessType: BusinessType): Array<{
   name: string;
   description: string;
   input_schema: Record<string, unknown>;
   returns: string;
 }> {
-  return EXTERNAL_SKILL_DEFINITIONS.map((skill) => ({
+  return SKILL_DEFINITIONS_BY_TYPE[businessType].map((skill) => ({
     name: skill.name,
     description: skill.description,
     input_schema: skill.inputSchema,
@@ -182,7 +210,33 @@ export function listExternalSkillsForCard(): Array<{
   }));
 }
 
-/** 全部能力名（后台勾选默认全选、鉴权用） */
+/** 某类型全部能力名 */
+export function listExternalSkillNamesForType(businessType: BusinessType): string[] {
+  return SKILL_DEFINITIONS_BY_TYPE[businessType].map((skill) => skill.name);
+}
+
+/**
+ * 全部能力名（后台勾选默认全选、跨类型汇总）。
+ * 同名不会出现两次。
+ */
 export function listExternalSkillNames(): string[] {
-  return EXTERNAL_SKILL_DEFINITIONS.map((skill) => skill.name);
+  const names: string[] = [];
+  const seen = new Set<string>();
+  for (const type of Object.keys(SKILL_DEFINITIONS_BY_TYPE) as BusinessType[]) {
+    for (const skill of SKILL_DEFINITIONS_BY_TYPE[type]) {
+      if (!seen.has(skill.name)) {
+        seen.add(skill.name);
+        names.push(skill.name);
+      }
+    }
+  }
+  return names;
+}
+
+/** 按类型分组的能力名（后台「对外接口」分组勾选） */
+export function listExternalSkillsGrouped(): Record<BusinessType, string[]> {
+  return {
+    restaurant: listExternalSkillNamesForType("restaurant"),
+    cinema: listExternalSkillNamesForType("cinema"),
+  };
 }

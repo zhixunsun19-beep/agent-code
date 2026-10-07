@@ -423,6 +423,7 @@ function buildRows() {
         tableId: null,
         name: `${RESTAURANT_NAME} Agent`,
         kind: 'venue' as const,
+        businessType: 'restaurant' as const,
         status: 'active' as const,
       },
     ],

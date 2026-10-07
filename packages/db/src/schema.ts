@@ -30,6 +30,11 @@ export const agentStatusEnum = pgEnum('agent_status', ['active', 'disabled']);
 export const codeStatusEnum = pgEnum('code_status', ['active', 'disabled']);
 /** 桌位 Agent（扫码）或门店 Agent（对外 Card / 能力接口） */
 export const agentKindEnum = pgEnum('agent_kind', ['table', 'venue']);
+/**
+ * 门店 Agent 的商家类型（与 kind 正交：kind=venue 才有值）。
+ * restaurant = 餐厅；cinema = 影院。桌位 Agent 为 null。
+ */
+export const businessTypeEnum = pgEnum('business_type', ['restaurant', 'cinema']);
 export const messageRoleEnum = pgEnum('message_role', ['user', 'assistant']);
 export const toolCallStatusEnum = pgEnum('tool_call_status', [
   'ok',
@@ -107,12 +112,25 @@ export const agents = pgTable(
     status: agentStatusEnum('status').notNull().default('active'),
     /** table = 桌位扫码；venue = 门店对外（Agent Card） */
     kind: agentKindEnum('kind').notNull().default('table'),
+    /**
+     * 商家类型：仅 venue 有值（restaurant / cinema）。
+     * 与 kind 分列，不要混用。桌位 Agent 为 null。
+     * C18b 起影院 venue 会改挂 cinema_id，restaurant_id 可空。
+     */
+    businessType: businessTypeEnum('business_type'),
     ...timestamps,
   },
   (table) => [
     check(
       'agents_kind_table_id_check',
       sql`(${table.kind} = 'table' AND ${table.tableId} IS NOT NULL) OR (${table.kind} = 'venue' AND ${table.tableId} IS NULL)`,
+    ),
+    check(
+      'agents_business_type_check',
+      sql`(
+        (${table.kind} = 'table' AND ${table.businessType} IS NULL)
+        OR (${table.kind} = 'venue' AND ${table.businessType} IS NOT NULL)
+      )`,
     ),
   ],
 );
