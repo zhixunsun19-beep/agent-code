@@ -14,6 +14,7 @@ import { config } from "dotenv";
 import { afterAll, describe, expect, it } from "vitest";
 
 import { buildApp } from "../src/app";
+import { validateCoupleSeats, wouldLeaveOrphanSeats } from "../src/cinema-seat-rules";
 import { buildSeatMap } from "../src/cinema-seats";
 import { createRateLimiter } from "../src/external-rate-limit";
 
@@ -70,22 +71,55 @@ async function createClient() {
 }
 
 async function pickFutureShowtime(): Promise<string> {
-  const [show] = await db
-    .select({ id: showtimes.id })
+  // 旧测试改输入：挑北京 12–18 点普通时段，避免早场/黄金加价影响其它用例抢座
+  const rows = await db
+    .select({ id: showtimes.id, startsAt: showtimes.startsAt })
     .from(showtimes)
     .innerJoin(halls, eq(halls.id, showtimes.hallId))
-    .where(and(eq(showtimes.isOnSale, true), gt(showtimes.startsAt, frozenNow)))
-    .limit(1);
+    .where(and(eq(showtimes.isOnSale, true), gt(showtimes.startsAt, frozenNow)));
+  const normal = rows.find((s) => {
+    const hour = new Date(s.startsAt.getTime() + 8 * 60 * 60 * 1000).getUTCHours();
+    return hour >= 12 && hour < 18;
+  });
+  const show = normal ?? rows[0];
   expect(show).toBeTruthy();
   return show!.id;
 }
 
 async function pickAvailableSeat(showtimeId: string): Promise<string> {
+  // 旧测试改输入：挑不拆情侣、不留孤座的单座
   const map = await buildSeatMap(db, showtimeId, frozenNow);
   expect(map.status).toBe(200);
-  const seat = (map.body.seats as Array<{ label: string; status: string }>).find(
-    (s) => s.status === "available",
+  const cells = map.body.seats as Array<{ label: string; status: string; kind?: string }>;
+  const [hallRow] = await db
+    .select({
+      rowCount: halls.rowCount,
+      seatsPerRow: halls.seatsPerRow,
+      blockedSeats: halls.blockedSeats,
+      couplePairs: halls.couplePairs,
+      accessibleSeats: halls.accessibleSeats,
+    })
+    .from(showtimes)
+    .innerJoin(halls, eq(halls.id, showtimes.hallId))
+    .where(eq(showtimes.id, showtimeId))
+    .limit(1);
+  const meta = {
+    rowCount: hallRow!.rowCount,
+    seatsPerRow: hallRow!.seatsPerRow,
+    blockedSeats: hallRow!.blockedSeats ?? [],
+    couplePairs: (hallRow!.couplePairs as string[][]) ?? [],
+    accessibleSeats: hallRow!.accessibleSeats ?? [],
+  };
+  const occupied = new Set(
+    cells.filter((s) => s.status === "sold" || s.status === "held").map((s) => s.label),
   );
+  const seat = cells.find((s) => {
+    if (s.status !== "available") return false;
+    if (s.kind === "couple") return false;
+    if (!validateCoupleSeats([s.label], meta.couplePairs).ok) return false;
+    if (wouldLeaveOrphanSeats(meta, occupied, [s.label]).orphan) return false;
+    return true;
+  });
   expect(seat).toBeTruthy();
   return seat!.label;
 }
@@ -154,15 +188,25 @@ describe("C18e：后台影院 API", () => {
         ?.status,
     ).toBe("available");
 
+    // 旧测试改输入：按场次开场日（UTC+8）查列表，避免硬编码日期与种子日错位
+    const [showMeta] = await db
+      .select({ startsAt: showtimes.startsAt })
+      .from(showtimes)
+      .where(eq(showtimes.id, showtimeId))
+      .limit(1);
+    const shifted = new Date(showMeta!.startsAt.getTime() + 8 * 60 * 60 * 1000);
+    const ymd = `${shifted.getUTCFullYear()}-${String(shifted.getUTCMonth() + 1).padStart(2, "0")}-${String(shifted.getUTCDate()).padStart(2, "0")}`;
+
     const list = await app.inject({
       method: "GET",
-      url: `/api/admin/cinema/ticket-orders?date=2026-10-07`,
+      url: `/api/admin/cinema/ticket-orders?date=${ymd}`,
       headers: { authorization: `Bearer ${ADMIN_TOKEN}` },
     });
     expect(list.statusCode).toBe(200);
     const orders = (list.json() as { ticket_orders: Array<{ id: string; contact_phone: string }> })
       .ticket_orders;
     const row = orders.find((o) => o.id === body.order_id);
-    expect(row?.contact_phone).toMatch(/138\*\*\*\*2222/);
+    expect(row).toBeTruthy();
+    expect(row!.contact_phone).toMatch(/138\*\*\*\*2222/);
   });
 });

@@ -8,7 +8,10 @@ type ShowtimeRow = {
   id: string;
   film_title: string;
   hall_name: string;
+  language?: string;
+  format?: string;
   starts_at: string;
+  ends_at?: string;
   price_cents: number;
   is_on_sale: boolean;
   sold: number;
@@ -30,6 +33,20 @@ type TicketOrderRow = {
   pickup_code: string | null;
 };
 
+type FilmRow = {
+  id: string;
+  title: string;
+  duration_minutes: number;
+  rating_note: string;
+  is_showing: boolean;
+};
+
+type HallRow = {
+  id: string;
+  name: string;
+  supported_formats: string[];
+};
+
 function todayYmdUtc8(): string {
   const shifted = new Date(Date.now() + 8 * 60 * 60 * 1000);
   const y = shifted.getUTCFullYear();
@@ -45,8 +62,25 @@ export function CinemaBoard() {
   const [date, setDate] = useState(todayYmdUtc8);
   const [showtimes, setShowtimes] = useState<ShowtimeRow[]>([]);
   const [orders, setOrders] = useState<TicketOrderRow[]>([]);
+  const [films, setFilms] = useState<FilmRow[]>([]);
+  const [halls, setHalls] = useState<HallRow[]>([]);
   const [cinemaName, setCinemaName] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [infoMessage, setInfoMessage] = useState<string | null>(null);
+
+  const [newFilmTitle, setNewFilmTitle] = useState("");
+  const [newFilmDuration, setNewFilmDuration] = useState("100");
+  const [newFilmRating, setNewFilmRating] = useState("建议 13 岁以上（演示）");
+
+  const [showFilmId, setShowFilmId] = useState("");
+  const [showHallId, setShowHallId] = useState("");
+  const [showStartsAt, setShowStartsAt] = useState("");
+  const [showPrice, setShowPrice] = useState("4500");
+  const [showLanguage, setShowLanguage] = useState("mandarin");
+  const [showFormat, setShowFormat] = useState("2D");
+
+  const [pickupCode, setPickupCode] = useState("");
+  const [checkinView, setCheckinView] = useState<Record<string, unknown> | null>(null);
 
   useEffect(() => {
     const stored = readStoredToken();
@@ -58,23 +92,34 @@ export function CinemaBoard() {
 
   const load = useCallback(async (currentToken: string, ymd: string) => {
     try {
-      const [showsRes, ordersRes] = await Promise.all([
+      const [showsRes, ordersRes, filmsRes, hallsRes] = await Promise.all([
         fetch(`/api/admin/cinema/showtimes?date=${encodeURIComponent(ymd)}`, {
           headers: { Authorization: `Bearer ${currentToken}` },
         }),
         fetch(`/api/admin/cinema/ticket-orders?date=${encodeURIComponent(ymd)}`, {
           headers: { Authorization: `Bearer ${currentToken}` },
         }),
+        fetch(`/api/admin/cinema/films`, {
+          headers: { Authorization: `Bearer ${currentToken}` },
+        }),
+        fetch(`/api/admin/cinema/halls`, {
+          headers: { Authorization: `Bearer ${currentToken}` },
+        }),
       ]);
 
-      if (showsRes.status === 401 || ordersRes.status === 401) {
+      if (
+        showsRes.status === 401 ||
+        ordersRes.status === 401 ||
+        filmsRes.status === 401 ||
+        hallsRes.status === 401
+      ) {
         clearStoredToken();
         setToken(null);
         setAuthNeeded(true);
         setErrorMessage("口令错误或已失效，请重新输入");
         return;
       }
-      if (!showsRes.ok || !ordersRes.ok) {
+      if (!showsRes.ok || !ordersRes.ok || !filmsRes.ok || !hallsRes.ok) {
         setErrorMessage("加载影院数据失败");
         return;
       }
@@ -84,10 +129,18 @@ export function CinemaBoard() {
         showtimes?: ShowtimeRow[];
       };
       const ordersBody = (await ordersRes.json()) as { ticket_orders?: TicketOrderRow[] };
+      const filmsBody = (await filmsRes.json()) as { films?: FilmRow[] };
+      const hallsBody = (await hallsRes.json()) as { halls?: HallRow[] };
 
       setCinemaName(showsBody.cinema_name ?? null);
       setShowtimes(Array.isArray(showsBody.showtimes) ? showsBody.showtimes : []);
       setOrders(Array.isArray(ordersBody.ticket_orders) ? ordersBody.ticket_orders : []);
+      const filmRows = Array.isArray(filmsBody.films) ? filmsBody.films : [];
+      setFilms(filmRows);
+      const hallRows = Array.isArray(hallsBody.halls) ? hallsBody.halls : [];
+      setHalls(hallRows);
+      setShowFilmId((prev) => prev || filmRows[0]?.id || "");
+      setShowHallId((prev) => prev || hallRows[0]?.id || "");
       setErrorMessage(null);
     } catch {
       setErrorMessage("网络异常");
@@ -123,6 +176,147 @@ export function CinemaBoard() {
     });
     if (response.ok) {
       await load(token, date);
+    }
+  }
+
+  async function refundIssued(id: string) {
+    if (!token) return;
+    const response = await fetch(`/api/admin/cinema/ticket-orders/${id}/refund`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (response.ok) {
+      setInfoMessage("已退票（座位释放）");
+      await load(token, date);
+    } else {
+      const body = (await response.json()) as { error?: string };
+      setErrorMessage(body.error ?? "退票失败");
+    }
+  }
+
+  async function createFilm(event: FormEvent) {
+    event.preventDefault();
+    if (!token) return;
+    setInfoMessage(null);
+    const response = await fetch(`/api/admin/cinema/films`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        title: newFilmTitle.trim(),
+        duration_minutes: Number(newFilmDuration),
+        rating_note: newFilmRating.trim(),
+      }),
+    });
+    if (!response.ok) {
+      setErrorMessage("新增影片失败");
+      return;
+    }
+    setNewFilmTitle("");
+    setInfoMessage("影片已新增");
+    await load(token, date);
+  }
+
+  async function delistFilm(id: string) {
+    if (!token) return;
+    const response = await fetch(`/api/admin/cinema/films/${id}/delist`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (response.ok) {
+      setInfoMessage("影片已下架（未真删）");
+      await load(token, date);
+    }
+  }
+
+  async function createShowtime(event: FormEvent) {
+    event.preventDefault();
+    if (!token) return;
+    setInfoMessage(null);
+    setErrorMessage(null);
+    const starts = showStartsAt.trim();
+    const iso = starts.includes("T") ? new Date(starts).toISOString() : starts;
+    const response = await fetch(`/api/admin/cinema/showtimes`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        film_id: showFilmId,
+        hall_id: showHallId,
+        starts_at: iso,
+        price_cents: Number(showPrice),
+        language: showLanguage,
+        format: showFormat,
+      }),
+    });
+    const body = (await response.json()) as {
+      error?: string;
+      message?: string;
+      ends_at?: string;
+    };
+    if (!response.ok) {
+      setErrorMessage(body.message ?? body.error ?? "排片失败");
+      return;
+    }
+    setInfoMessage(
+      body.ends_at ? `排片成功，散场 ${new Date(body.ends_at).toLocaleString()}` : "排片成功",
+    );
+    await load(token, date);
+  }
+
+  async function lookupCheckin(event: FormEvent) {
+    event.preventDefault();
+    if (!token) return;
+    setCheckinView(null);
+    const response = await fetch(
+      `/api/admin/cinema/checkin?pickup_code=${encodeURIComponent(pickupCode.trim())}`,
+      { headers: { Authorization: `Bearer ${token}` } },
+    );
+    const body = (await response.json()) as Record<string, unknown>;
+    if (!response.ok) {
+      setErrorMessage(String(body.message ?? body.error ?? "查票失败"));
+      return;
+    }
+    setCheckinView(body);
+    setErrorMessage(null);
+  }
+
+  async function confirmCheckin() {
+    if (!token) return;
+    const response = await fetch(`/api/admin/cinema/checkin`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ pickup_code: pickupCode.trim() }),
+    });
+    const body = (await response.json()) as Record<string, unknown>;
+    if (!response.ok) {
+      setErrorMessage(String(body.message ?? body.error ?? "核销失败"));
+      return;
+    }
+    setInfoMessage(`核销成功 ${String(body.checked_in_at ?? "")}`);
+    setCheckinView(null);
+    await load(token, date);
+  }
+
+  async function stopSale(id: string) {
+    if (!token) return;
+    const response = await fetch(`/api/admin/cinema/showtimes/${id}/stop-sale`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (response.ok) {
+      setInfoMessage("已停售");
+      await load(token, date);
+    } else {
+      const body = (await response.json()) as { message?: string; error?: string };
+      setErrorMessage(body.message ?? body.error ?? "停售失败");
     }
   }
 
@@ -165,6 +359,142 @@ export function CinemaBoard() {
         </label>
       </div>
       {errorMessage ? <p className="text-sm text-red-400">{errorMessage}</p> : null}
+      {infoMessage ? <p className="text-sm text-emerald-400">{infoMessage}</p> : null}
+
+      <section className="space-y-3">
+        <h2 className="text-lg">影片</h2>
+        <form onSubmit={createFilm} className="flex flex-wrap items-end gap-2 text-sm">
+          <label>
+            片名
+            <input
+              className="ml-1 rounded border border-zinc-700 bg-zinc-900 px-2 py-1"
+              value={newFilmTitle}
+              onChange={(e) => setNewFilmTitle(e.target.value)}
+              required
+            />
+          </label>
+          <label>
+            片长(分)
+            <input
+              className="ml-1 w-20 rounded border border-zinc-700 bg-zinc-900 px-2 py-1"
+              value={newFilmDuration}
+              onChange={(e) => setNewFilmDuration(e.target.value)}
+              required
+            />
+          </label>
+          <label>
+            分级
+            <input
+              className="ml-1 rounded border border-zinc-700 bg-zinc-900 px-2 py-1"
+              value={newFilmRating}
+              onChange={(e) => setNewFilmRating(e.target.value)}
+            />
+          </label>
+          <button type="submit" className="rounded bg-zinc-100 px-3 py-1 text-zinc-900">
+            新增
+          </button>
+        </form>
+        <ul className="space-y-1 text-sm">
+          {films.map((f) => (
+            <li key={f.id} className="flex flex-wrap items-center gap-3 border-t border-zinc-800 py-2">
+              <span>
+                {f.title} · {f.duration_minutes} 分 · {f.rating_note || "无分级"}
+                {!f.is_showing ? <span className="ml-2 text-amber-400">已下架</span> : null}
+              </span>
+              {f.is_showing ? (
+                <button
+                  type="button"
+                  className="text-amber-300 underline"
+                  onClick={() => void delistFilm(f.id)}
+                >
+                  下架
+                </button>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      </section>
+
+      <section className="space-y-3">
+        <h2 className="text-lg">排片</h2>
+        <form onSubmit={createShowtime} className="flex flex-wrap items-end gap-2 text-sm">
+          <label>
+            影片
+            <select
+              className="ml-1 rounded border border-zinc-700 bg-zinc-900 px-2 py-1"
+              value={showFilmId}
+              onChange={(e) => setShowFilmId(e.target.value)}
+            >
+              {films
+                .filter((f) => f.is_showing)
+                .map((f) => (
+                  <option key={f.id} value={f.id}>
+                    {f.title}
+                  </option>
+                ))}
+            </select>
+          </label>
+          <label>
+            影厅
+            <select
+              className="ml-1 rounded border border-zinc-700 bg-zinc-900 px-2 py-1"
+              value={showHallId}
+              onChange={(e) => setShowHallId(e.target.value)}
+            >
+              {halls.map((h) => (
+                <option key={h.id} value={h.id}>
+                  {h.name}（{h.supported_formats.join("/")}）
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            开场(本地)
+            <input
+              type="datetime-local"
+              className="ml-1 rounded border border-zinc-700 bg-zinc-900 px-2 py-1"
+              value={showStartsAt}
+              onChange={(e) => setShowStartsAt(e.target.value)}
+              required
+            />
+          </label>
+          <label>
+            票价(分)
+            <input
+              className="ml-1 w-24 rounded border border-zinc-700 bg-zinc-900 px-2 py-1"
+              value={showPrice}
+              onChange={(e) => setShowPrice(e.target.value)}
+              required
+            />
+          </label>
+          <label>
+            语言
+            <select
+              className="ml-1 rounded border border-zinc-700 bg-zinc-900 px-2 py-1"
+              value={showLanguage}
+              onChange={(e) => setShowLanguage(e.target.value)}
+            >
+              <option value="mandarin">国语</option>
+              <option value="original">原声</option>
+            </select>
+          </label>
+          <label>
+            规格
+            <select
+              className="ml-1 rounded border border-zinc-700 bg-zinc-900 px-2 py-1"
+              value={showFormat}
+              onChange={(e) => setShowFormat(e.target.value)}
+            >
+              <option value="2D">2D</option>
+              <option value="3D">3D</option>
+              <option value="IMAX">IMAX</option>
+            </select>
+          </label>
+          <button type="submit" className="rounded bg-zinc-100 px-3 py-1 text-zinc-900">
+            排一场
+          </button>
+        </form>
+      </section>
 
       <section className="space-y-3">
         <h2 className="text-lg">场次（售出 / 锁定 / 剩余）</h2>
@@ -172,33 +502,99 @@ export function CinemaBoard() {
           <thead className="text-zinc-400">
             <tr>
               <th className="py-1">开场</th>
+              <th>散场</th>
               <th>影片</th>
               <th>影厅</th>
+              <th>版本</th>
               <th>售出</th>
               <th>锁定</th>
               <th>剩余</th>
+              <th />
             </tr>
           </thead>
           <tbody>
             {showtimes.map((row) => (
               <tr key={row.id} className="border-t border-zinc-800">
                 <td className="py-2">{new Date(row.starts_at).toLocaleString()}</td>
-                <td>{row.film_title}</td>
+                <td>{row.ends_at ? new Date(row.ends_at).toLocaleString() : "—"}</td>
+                <td>
+                  {row.film_title}
+                  {!row.is_on_sale ? (
+                    <span className="ml-1 text-xs text-amber-400">停售</span>
+                  ) : null}
+                </td>
                 <td>{row.hall_name}</td>
+                <td>
+                  {row.language ?? "—"}/{row.format ?? "—"}
+                </td>
                 <td>{row.sold}</td>
                 <td>{row.held}</td>
                 <td>{row.remaining}</td>
+                <td>
+                  {row.is_on_sale ? (
+                    <button
+                      type="button"
+                      className="text-amber-300 underline"
+                      onClick={() => void stopSale(row.id)}
+                    >
+                      停售
+                    </button>
+                  ) : null}
+                </td>
               </tr>
             ))}
             {showtimes.length === 0 ? (
               <tr>
-                <td colSpan={6} className="py-3 text-zinc-500">
+                <td colSpan={9} className="py-3 text-zinc-500">
                   当日无场次
                 </td>
               </tr>
             ) : null}
           </tbody>
         </table>
+      </section>
+
+      <section className="space-y-3">
+        <h2 className="text-lg">检票</h2>
+        <form onSubmit={lookupCheckin} className="flex flex-wrap items-end gap-2 text-sm">
+          <label>
+            取票码
+            <input
+              className="ml-1 rounded border border-zinc-700 bg-zinc-900 px-2 py-1 font-mono tracking-widest"
+              value={pickupCode}
+              onChange={(e) => setPickupCode(e.target.value)}
+              placeholder="6 位数字"
+              maxLength={6}
+              required
+            />
+          </label>
+          <button type="submit" className="rounded bg-zinc-100 px-3 py-1 text-zinc-900">
+            查询
+          </button>
+        </form>
+        {checkinView ? (
+          <div className="space-y-2 rounded border border-zinc-700 p-3 text-sm">
+            <p>
+              {String(checkinView.film_title)} · {String(checkinView.hall_name)} ·{" "}
+              {new Date(String(checkinView.starts_at)).toLocaleString()}
+            </p>
+            <p>座位：{Array.isArray(checkinView.seats) ? checkinView.seats.join(", ") : ""}</p>
+            {checkinView.id_check_required ? (
+              <p className="font-semibold text-amber-300">查证件（学生/儿童票）</p>
+            ) : null}
+            {checkinView.checked_in_at ? (
+              <p className="text-amber-300">已检过（{String(checkinView.checked_in_at)}）</p>
+            ) : (
+              <button
+                type="button"
+                className="rounded bg-emerald-500 px-3 py-1 text-zinc-900"
+                onClick={() => void confirmCheckin()}
+              >
+                核销
+              </button>
+            )}
+          </div>
+        ) : null}
       </section>
 
       <section className="space-y-3">
@@ -232,15 +628,24 @@ export function CinemaBoard() {
                 <td>
                   <code className="text-xs">{row.source_client_id?.slice(0, 8) ?? "—"}</code>
                 </td>
-                <td>
+                <td className="space-x-2">
                   {row.status === "issued" ? (
-                    <button
-                      type="button"
-                      className="text-amber-300 underline"
-                      onClick={() => void cancelIssued(row.id)}
-                    >
-                      取消出票
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        className="text-amber-300 underline"
+                        onClick={() => void cancelIssued(row.id)}
+                      >
+                        取消出票
+                      </button>
+                      <button
+                        type="button"
+                        className="text-rose-300 underline"
+                        onClick={() => void refundIssued(row.id)}
+                      >
+                        退票
+                      </button>
+                    </>
                   ) : null}
                 </td>
               </tr>

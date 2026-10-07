@@ -12,6 +12,7 @@ import {
   handleListFilms,
   handleListShowtimes,
 } from "./cinema-skills";
+import { requestExchange, requestRefund } from "./cinema-refund-exchange";
 import { getTicketStatusForClient, holdSeats } from "./cinema-tickets";
 import { runExternalAsk } from "./external-ask";
 import { runExternalRecommend, type ExternalRecommendInput } from "./external-recommend";
@@ -226,11 +227,16 @@ export async function handleHoldSeats(
   const seatsRaw = args.seats;
   const seats = Array.isArray(seatsRaw) ? seatsRaw.map((s) => String(s)) : [];
 
+  const ticketTypes = Array.isArray(args.ticket_types)
+    ? args.ticket_types.map((t) => String(t))
+    : undefined;
+
   return holdSeats(context.db, {
     cinemaId,
     clientId: context.clientId,
     showtimeId: String(args.showtime_id),
     seats,
+    ticketTypes,
     contactName: String(args.contact_name),
     contactPhone: String(args.contact_phone),
     webBaseUrl: context.webBaseUrl,
@@ -245,6 +251,44 @@ export async function handleGetTicketStatus(
   return getTicketStatusForClient(context.db, {
     orderId: String(args.order_id),
     clientId: context.clientId,
+    now: context.now,
+  });
+}
+
+export async function handleRequestRefund(
+  args: Record<string, unknown>,
+  context: ExternalSkillContext,
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  if (!context.cinemaId) {
+    return { status: 404, body: { error: "cinema_not_found" } };
+  }
+  return requestRefund(context.db, {
+    orderId: String(args.order_id),
+    clientId: context.clientId,
+    webBaseUrl: context.webBaseUrl,
+    now: context.now,
+  });
+}
+
+export async function handleRequestExchange(
+  args: Record<string, unknown>,
+  context: ExternalSkillContext,
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  if (!context.cinemaId) {
+    return { status: 404, body: { error: "cinema_not_found" } };
+  }
+  const seatsRaw = args.seats;
+  const seats = Array.isArray(seatsRaw) ? seatsRaw.map((s) => String(s)) : [];
+  const ticketTypes = Array.isArray(args.ticket_types)
+    ? args.ticket_types.map((t) => String(t))
+    : undefined;
+  return requestExchange(context.db, {
+    orderId: String(args.order_id),
+    clientId: context.clientId,
+    newShowtimeId: String(args.showtime_id),
+    seats,
+    ticketTypes,
+    webBaseUrl: context.webBaseUrl,
     now: context.now,
   });
 }
@@ -314,4 +358,6 @@ export function ensureBuiltinExternalSkillsRegistered(): void {
   registerExternalSkillHandler("get_seat_map", handleGetSeatMap);
   registerExternalSkillHandler("hold_seats", handleHoldSeats);
   registerExternalSkillHandler("get_ticket_status", handleGetTicketStatus);
+  registerExternalSkillHandler("request_refund", handleRequestRefund);
+  registerExternalSkillHandler("request_exchange", handleRequestExchange);
 }

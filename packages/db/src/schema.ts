@@ -101,18 +101,41 @@ export const tables = pgTable(
 
 /**
  * 影院门店（演示用），字段与 restaurants 店铺信息同构，方便 Phase 6 统一展示。
+ * C19a：映前广告 / 清场时长；后续 C19c/d 的定价与停售也会挂在本表配置上。
  */
-export const cinemas = pgTable('cinemas', {
-  id: uuid('id').primaryKey().defaultRandom(),
-  organizationId: uuid('organization_id')
-    .notNull()
-    .references(() => organizations.id, { onDelete: 'restrict' }),
-  name: text('name').notNull(),
-  address: text('address').notNull(),
-  openingHours: jsonb('opening_hours').$type<Record<string, string>>(),
-  isOpen: boolean('is_open').notNull().default(true),
-  ...timestamps,
-});
+export const cinemas = pgTable(
+  'cinemas',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    organizationId: uuid('organization_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'restrict' }),
+    name: text('name').notNull(),
+    address: text('address').notNull(),
+    openingHours: jsonb('opening_hours').$type<Record<string, string>>(),
+    isOpen: boolean('is_open').notNull().default(true),
+    /** 映前广告时长（分钟）；散场 = 开场 + 广告 + 片长 */
+    trailerMinutes: integer('trailer_minutes').notNull().default(15),
+    /** 清场时长（分钟）；排片冲突判断用「散场 + 清场」 */
+    cleanupMinutes: integer('cleanup_minutes').notNull().default(15),
+    /**
+     * 定价规则（C19c）：早场/黄金场加价、票种折扣或固定价。
+     * 形状见 apps/api/src/cinema-pricing.ts 的 CinemaPricingConfig。
+     */
+    pricingConfig: jsonb('pricing_config').$type<Record<string, unknown>>().notNull().default({}),
+    /** 开场前多少分钟停售（C19d），默认 15 */
+    stopSaleMinutesBefore: integer('stop_sale_minutes_before').notNull().default(15),
+    /** 开场前多少分钟内可退/改（C19f），默认 30 */
+    refundMinutesBefore: integer('refund_minutes_before').notNull().default(30),
+    ...timestamps,
+  },
+  (table) => [
+    check('cinemas_trailer_minutes_check', sql`${table.trailerMinutes} >= 0`),
+    check('cinemas_cleanup_minutes_check', sql`${table.cleanupMinutes} >= 0`),
+    check('cinemas_stop_sale_minutes_before_check', sql`${table.stopSaleMinutesBefore} >= 0`),
+    check('cinemas_refund_minutes_before_check', sql`${table.refundMinutesBefore} >= 0`),
+  ],
+);
 
 /** 影片（虚构片名，演示用） */
 export const films = pgTable('films', {
@@ -136,7 +159,12 @@ export const films = pgTable('films', {
   check('films_duration_minutes_check', sql`${table.durationMinutes} > 0`),
 ]);
 
-/** 影厅：矩形座位 + 不可售座位列表（如过道） */
+/** 影厅规格：2D / 3D / IMAX（C19a） */
+export type HallFormat = '2D' | '3D' | 'IMAX';
+/** 场次语言：国语 / 原声（C19a） */
+export type ShowtimeLanguage = 'mandarin' | 'original';
+
+/** 影厅：矩形座位 + 不可售座位列表（如过道）+ 支持规格 */
 export const halls = pgTable(
   'halls',
   {
@@ -149,6 +177,24 @@ export const halls = pgTable(
     seatsPerRow: integer('seats_per_row').notNull(),
     /** 不可售座位，如 ["A5","A6"]（行字母 + 列号） */
     blockedSeats: text('blocked_seats')
+      .array()
+      .notNull()
+      .default(sql`'{}'::text[]`),
+    /** 本厅支持的放映规格，如 ['2D','3D','IMAX'] */
+    supportedFormats: text('supported_formats')
+      .array()
+      .notNull()
+      .default(sql`'{"2D","3D"}'::text[]`),
+    /**
+     * 情侣座成对列表，如 [["D5","D6"],["D7","D8"]]（C19d）。
+     * 必须整对锁座。
+     */
+    couplePairs: jsonb('couple_pairs')
+      .$type<string[][]>()
+      .notNull()
+      .default(sql`'[]'::jsonb`),
+    /** 无障碍座位标签（C19d） */
+    accessibleSeats: text('accessible_seats')
       .array()
       .notNull()
       .default(sql`'{}'::text[]`),
@@ -177,12 +223,24 @@ export const showtimes = pgTable(
     /** 票价（整数分） */
     priceCents: integer('price_cents').notNull(),
     isOnSale: boolean('is_on_sale').notNull().default(true),
+    /** 语言：mandarin 国语 / original 原声 */
+    language: text('language').notNull().default('mandarin'),
+    /** 规格：2D / 3D / IMAX */
+    format: text('format').notNull().default('2D'),
     ...timestamps,
   },
   (table) => [
     index('showtimes_starts_at_idx').on(table.startsAt),
     index('showtimes_film_id_idx').on(table.filmId),
     check('showtimes_price_cents_check', sql`${table.priceCents} >= 0`),
+    check(
+      'showtimes_language_check',
+      sql`${table.language} in ('mandarin', 'original')`,
+    ),
+    check(
+      'showtimes_format_check',
+      sql`${table.format} in ('2D', '3D', 'IMAX')`,
+    ),
   ],
 );
 
@@ -612,18 +670,26 @@ export const reservations = pgTable(
 export type Reservation = typeof reservations.$inferSelect;
 export type NewReservation = typeof reservations.$inferInsert;
 
-/** 影票订单状态（C18d） */
+/** 影票订单状态（C18d；C19f 追加 refunded） */
 export const ticketOrderStatusEnum = pgEnum('ticket_order_status', [
   'pending_confirm',
   'issued',
   'cancelled',
   'expired',
+  'refunded',
 ]);
+
+/** 单张票明细（出票时固化单价，改规则不影响已出票） */
+export type TicketLineItem = {
+  seat: string;
+  ticket_type: 'adult' | 'student' | 'child';
+  unit_price_cents: number;
+};
 
 /**
  * 影票订单（锁座 / 出票）。确认令牌只存哈希；待确认 10 分钟懒过期。
  * 防超卖：业务层对 showtime 行 FOR UPDATE + 座位重叠检查（见 cinema-tickets）。
- * issued 座位永久占用，cancelled/expired 释放。
+ * issued 座位永久占用，cancelled/expired/refunded 释放。
  */
 export const ticketOrders = pgTable(
   'ticket_orders',
@@ -640,8 +706,13 @@ export const ticketOrders = pgTable(
       .array()
       .notNull(),
     seatCount: integer('seat_count').notNull(),
-    /** 服务端计价：seat_count * showtime.price_cents */
+    /** 服务端计价合计（分）；与 line_items 一致 */
     totalCents: integer('total_cents').notNull(),
+    /** 每张票明细：座位、票种、单价（出票时写入，之后不改） */
+    lineItems: jsonb('line_items')
+      .$type<TicketLineItem[]>()
+      .notNull()
+      .default(sql`'[]'::jsonb`),
     contactName: text('contact_name').notNull(),
     contactPhone: text('contact_phone').notNull(),
     status: ticketOrderStatusEnum('status').notNull().default('pending_confirm'),
@@ -655,6 +726,20 @@ export const ticketOrders = pgTable(
     confirmedAt: timestamp('confirmed_at', { withTimezone: true }),
     cancelledAt: timestamp('cancelled_at', { withTimezone: true }),
     expiredAt: timestamp('expired_at', { withTimezone: true }),
+    /** 检票核销时间（C19e） */
+    checkedInAt: timestamp('checked_in_at', { withTimezone: true }),
+    /** 检票来源，如 admin */
+    checkedInSource: text('checked_in_source'),
+    /** 改签来源订单（新票指向旧票） */
+    exchangeFromOrderId: uuid('exchange_from_order_id'),
+    /**
+     * 待确认的后续动作（C19f）：refund / exchange；确认前原票仍有效。
+     */
+    pendingAction: text('pending_action'),
+    /** 退/改确认令牌哈希（与出票 confirm_token_hash 分开） */
+    actionTokenHash: text('action_token_hash').unique(),
+    /** 改签时指向新锁座订单 */
+    exchangeToOrderId: uuid('exchange_to_order_id'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true })
       .notNull()

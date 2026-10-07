@@ -174,7 +174,8 @@ export const CINEMA_SKILL_DEFINITIONS: ExternalSkillDefinition[] = [
   },
   {
     name: "list_films",
-    description: "列出上映中的影片（虚构片名，演示用）。下架不出现。",
+    description:
+      "列出上映中的影片（虚构片名，演示用）。含分级提示 rating_note（如「建议 13 岁以上」）。下架不出现。",
     inputSchema: {
       type: "object",
       properties: {},
@@ -184,22 +185,26 @@ export const CINEMA_SKILL_DEFINITIONS: ExternalSkillDefinition[] = [
   },
   {
     name: "list_showtimes",
-    description: "按日期（YYYY-MM-DD，UTC+8）列可售场次；可选影片 id。已开场不返回。",
+    description:
+      "按日期（YYYY-MM-DD，UTC+8）列可售场次；可选影片 id、语言（mandarin/original）、规格（2D/3D/IMAX）。散场=开场+广告+片长。已开场、开场前停售窗口内的场次不返回。返回含分级提示与各票种价格。",
     inputSchema: {
       type: "object",
       required: ["date"],
       properties: {
         date: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" },
         film_id: { type: "string", format: "uuid" },
+        language: { type: "string", enum: ["mandarin", "original"] },
+        format: { type: "string", enum: ["2D", "3D", "IMAX"] },
       },
       additionalProperties: false,
     },
     returns:
-      "{ date, timezone, showtimes: [{ id, film_id, film_title, hall_name, starts_at, ends_at, price_cents, remaining_seats }] }",
+      "{ date, timezone, showtimes: [{ id, film_id, film_title, rating_note, hall_name, language, format, starts_at, ends_at, price_cents, remaining_seats }] }",
   },
   {
     name: "get_seat_map",
-    description: "查询场次座位图：可选 / 已售 / 已被锁 / 不可售。不透露购买人。",
+    description:
+      "查询场次座位图：可选 / 已售 / 已被锁 / 不可售；每座含 kind（standard/couple/accessible/blocked）。不透露购买人。",
     inputSchema: {
       type: "object",
       required: ["showtime_id"],
@@ -208,12 +213,13 @@ export const CINEMA_SKILL_DEFINITIONS: ExternalSkillDefinition[] = [
       },
       additionalProperties: false,
     },
-    returns: "{ showtime_id, hall_name, seats: [{ row, col, label, status }], available_count }",
+    returns:
+      "{ showtime_id, hall_name, seats: [{ row, col, label, status, kind }], available_count }",
   },
   {
     name: "hold_seats",
     description:
-      "锁座并创建待确认订单（pending_confirm，10 分钟）；需真人打开确认链接后才出票。票价由服务端计算，忽略客户端价格字段。演示用，不收费。",
+      "锁座并创建待确认订单（pending_confirm，10 分钟）；需真人打开确认链接后才出票。每座可选票种 adult/student/child（不带按普通票 adult）。情侣座必须成对；不得留下夹心孤座；开场前停售窗口内拒绝。票价由服务端按时段+票种计算，忽略客户端价格字段。学生/儿童入场请出示证件。演示用，不收费。",
     inputSchema: {
       type: "object",
       required: ["showtime_id", "seats", "contact_name", "contact_phone"],
@@ -225,6 +231,13 @@ export const CINEMA_SKILL_DEFINITIONS: ExternalSkillDefinition[] = [
           maxItems: 6,
           items: { type: "string", minLength: 2, maxLength: 4 },
         },
+        ticket_types: {
+          type: "array",
+          minItems: 1,
+          maxItems: 6,
+          items: { type: "string", minLength: 1, maxLength: 20 },
+          description: "与 seats 等长；adult/student/child；省略则全部按 adult；未知票种 400",
+        },
         contact_name: { type: "string", minLength: 1, maxLength: 40 },
         contact_phone: { type: "string", minLength: 5, maxLength: 20 },
         /** 客户端价格字段会被忽略；允许传入以证明无法覆盖服务端计价 */
@@ -234,11 +247,12 @@ export const CINEMA_SKILL_DEFINITIONS: ExternalSkillDefinition[] = [
       additionalProperties: false,
     },
     returns:
-      "{ order_id, status, seats, seat_count, total_cents, confirm_url, expires_in_seconds, note }",
+      "{ order_id, status, seats, seat_count, line_items, total_cents, confirm_url, expires_in_seconds, note, id_notes }",
   },
   {
     name: "get_ticket_status",
-    description: "查询本凭证发起的影票订单状态；别人的订单返回 404。出票后含取票码。",
+    description:
+      "查询本凭证发起的影票订单状态；别人的订单返回 404。出票后含取票码；可反映 refunded / 改签后的新票。",
     inputSchema: {
       type: "object",
       required: ["order_id"],
@@ -248,7 +262,47 @@ export const CINEMA_SKILL_DEFINITIONS: ExternalSkillDefinition[] = [
       additionalProperties: false,
     },
     returns:
-      "{ order_id, status, showtime_id, seats, seat_count, total_cents, contact_name, contact_phone, pickup_code? }",
+      "{ order_id, status, showtime_id, seats, seat_count, line_items, total_cents, contact_name, contact_phone, pickup_code?, pending_action? }",
+  },
+  {
+    name: "request_refund",
+    description:
+      "对本凭证已出票订单发起退票（需真人确认链接才生效）。开场前可配时限内、未核销。确认前原票仍有效。演示不退款，只释放座位。",
+    inputSchema: {
+      type: "object",
+      required: ["order_id"],
+      properties: {
+        order_id: { type: "string", format: "uuid" },
+      },
+      additionalProperties: false,
+    },
+    returns: "{ order_id, pending_action, confirm_url, expires_in_seconds, note }",
+  },
+  {
+    name: "request_exchange",
+    description:
+      "改签：新场次+等量新座位（可带票种）。先锁新座，返回差价与确认链接；真人确认后事务内旧票作废、新票出票。不确认则新座到期释放、原票不变。",
+    inputSchema: {
+      type: "object",
+      required: ["order_id", "showtime_id", "seats"],
+      properties: {
+        order_id: { type: "string", format: "uuid" },
+        showtime_id: { type: "string", format: "uuid" },
+        seats: {
+          type: "array",
+          minItems: 1,
+          maxItems: 6,
+          items: { type: "string", minLength: 2, maxLength: 4 },
+        },
+        ticket_types: {
+          type: "array",
+          items: { type: "string", minLength: 1, maxLength: 20 },
+        },
+      },
+      additionalProperties: false,
+    },
+    returns:
+      "{ order_id, new_order_id, old_total_cents, new_total_cents, price_diff_cents, confirm_url, ... }",
   },
   {
     name: "ask",

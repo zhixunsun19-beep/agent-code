@@ -13,9 +13,28 @@ import {
   showtimes,
   ticketOrders,
   type Db,
+  type TicketLineItem,
 } from "@agent-code/db";
 import { and, eq, inArray, lt, sql } from "drizzle-orm";
 
+import {
+  buildLineItems,
+  isTicketType,
+  parsePricingConfig,
+  sumLineItems,
+  ticketTypeIdNote,
+  type TicketType,
+} from "./cinema-pricing";
+import {
+  computeShowEndsAt,
+  DEFAULT_TRAILER_MINUTES,
+} from "./cinema-schedule";
+import {
+  isStopSale,
+  seatKindForLabel,
+  validateCoupleSeats,
+  wouldLeaveOrphanSeats,
+} from "./cinema-seat-rules";
 import {
   isSeatInHall,
   setOccupiedSeatsLoader,
@@ -81,7 +100,27 @@ export async function expirePendingTicketOrders(
       updatedAt: now,
     })
     .where(and(...conditions))
-    .returning({ id: ticketOrders.id });
+    .returning({ id: ticketOrders.id, exchangeFromOrderId: ticketOrders.exchangeFromOrderId });
+
+  // 改签锁座过期：清掉原票上的 pending_action，原票不变
+  for (const row of expired) {
+    if (row.exchangeFromOrderId) {
+      await db
+        .update(ticketOrders)
+        .set({
+          pendingAction: null,
+          actionTokenHash: null,
+          exchangeToOrderId: null,
+          updatedAt: now,
+        })
+        .where(
+          and(
+            eq(ticketOrders.id, row.exchangeFromOrderId),
+            eq(ticketOrders.pendingAction, "exchange"),
+          ),
+        );
+    }
+  }
 
   return expired.map((row) => row.id);
 }
@@ -156,6 +195,8 @@ export async function holdSeats(
     clientId: string;
     showtimeId: string;
     seats: string[];
+    /** 与 seats 等长；缺省按普通票（adult） */
+    ticketTypes?: string[];
     contactName: string;
     contactPhone: string;
     webBaseUrl: string;
@@ -173,6 +214,21 @@ export async function holdSeats(
   }
   if (!input.contactName.trim() || !input.contactPhone.trim()) {
     return { status: 400, body: { error: "invalid_arguments" } };
+  }
+
+  let ticketTypes: TicketType[];
+  if (input.ticketTypes === undefined || input.ticketTypes.length === 0) {
+    ticketTypes = seats.map(() => "adult");
+  } else if (input.ticketTypes.length !== seats.length) {
+    return { status: 400, body: { error: "invalid_ticket_types" } };
+  } else {
+    ticketTypes = [];
+    for (const raw of input.ticketTypes) {
+      if (!isTicketType(raw)) {
+        return { status: 400, body: { error: "unknown_ticket_type", ticket_type: raw } };
+      }
+      ticketTypes.push(raw);
+    }
   }
 
   const token = generateConfirmToken();
@@ -195,9 +251,14 @@ export async function holdSeats(
           rowCount: halls.rowCount,
           seatsPerRow: halls.seatsPerRow,
           blockedSeats: halls.blockedSeats,
+          couplePairs: halls.couplePairs,
+          accessibleSeats: halls.accessibleSeats,
+          pricingConfig: cinemas.pricingConfig,
+          stopSaleMinutesBefore: cinemas.stopSaleMinutesBefore,
         })
         .from(showtimes)
         .innerJoin(halls, eq(halls.id, showtimes.hallId))
+        .innerJoin(cinemas, eq(cinemas.id, halls.cinemaId))
         .where(eq(showtimes.id, input.showtimeId))
         .limit(1);
 
@@ -210,6 +271,14 @@ export async function holdSeats(
       if (show.startsAt.getTime() <= now.getTime()) {
         return { ok: false as const, error: "showtime_started", status: 409 };
       }
+      if (isStopSale(show.startsAt, now, show.stopSaleMinutesBefore ?? 15)) {
+        return {
+          ok: false as const,
+          error: "stop_sale",
+          status: 400,
+          message: `开场前 ${show.stopSaleMinutesBefore ?? 15} 分钟已停售`,
+        };
+      }
 
       for (const seat of seats) {
         if (!isSeatInHall(seat, show.rowCount, show.seatsPerRow, show.blockedSeats ?? [])) {
@@ -217,13 +286,51 @@ export async function holdSeats(
         }
       }
 
+      const couplePairs = (show.couplePairs as string[][]) ?? [];
+      const couple = validateCoupleSeats(seats, couplePairs);
+      if (!couple.ok) {
+        return {
+          ok: false as const,
+          error: couple.error,
+          status: 400,
+          message: couple.message,
+        };
+      }
+
       const occupied = await collectOccupyingSeats(tx as unknown as Db, input.showtimeId);
       if (seatsOverlap(seats, occupied)) {
         return { ok: false as const, error: "seat_held_or_sold", status: 409 };
       }
 
+      const hallMeta = {
+        rowCount: show.rowCount,
+        seatsPerRow: show.seatsPerRow,
+        blockedSeats: show.blockedSeats ?? [],
+        couplePairs,
+        accessibleSeats: show.accessibleSeats ?? [],
+      };
+      const orphan = wouldLeaveOrphanSeats(hallMeta, occupied, seats);
+      if (orphan.orphan) {
+        return {
+          ok: false as const,
+          error: "orphan_seat",
+          status: 400,
+          message: `不留孤座：将产生孤座 ${orphan.orphans.join(",")}`,
+          orphans: orphan.orphans,
+          suggestions: orphan.suggestions,
+        };
+      }
+
       // 服务端计价；忽略客户端任何价格字段
-      const totalCents = seats.length * show.priceCents;
+      const pricing = parsePricingConfig(show.pricingConfig);
+      const lineItems = buildLineItems(
+        seats,
+        ticketTypes,
+        show.priceCents,
+        show.startsAt,
+        pricing,
+      );
+      const totalCents = sumLineItems(lineItems);
 
       const [row] = await tx
         .insert(ticketOrders)
@@ -233,6 +340,7 @@ export async function holdSeats(
           seats,
           seatCount: seats.length,
           totalCents,
+          lineItems,
           contactName: input.contactName.trim(),
           contactPhone: input.contactPhone.trim(),
           status: "pending_confirm",
@@ -247,7 +355,50 @@ export async function holdSeats(
     });
 
     if (!created.ok) {
-      return { status: created.status, body: { error: created.error } };
+      const body: Record<string, unknown> = { error: created.error };
+      if ("message" in created && created.message) body.message = created.message;
+      if ("orphans" in created) body.orphans = created.orphans;
+      if ("suggestions" in created) body.suggestions = created.suggestions;
+      return { status: created.status, body };
+    }
+
+    const lineItems = (created.row.lineItems ?? []) as TicketLineItem[];
+    const notes = [
+      ...new Set(
+        lineItems
+          .map((item) => ticketTypeIdNote(item.ticket_type))
+          .filter((n): n is string => Boolean(n)),
+      ),
+    ];
+
+    // 无障碍座提醒（锁座成功时）
+    const [hallForNote] = await db
+      .select({
+        accessibleSeats: halls.accessibleSeats,
+        blockedSeats: halls.blockedSeats,
+        couplePairs: halls.couplePairs,
+        rowCount: halls.rowCount,
+        seatsPerRow: halls.seatsPerRow,
+      })
+      .from(showtimes)
+      .innerJoin(halls, eq(halls.id, showtimes.hallId))
+      .where(eq(showtimes.id, input.showtimeId))
+      .limit(1);
+    const accessibleNotes: string[] = [];
+    if (hallForNote) {
+      const meta = {
+        rowCount: hallForNote.rowCount,
+        seatsPerRow: hallForNote.seatsPerRow,
+        blockedSeats: hallForNote.blockedSeats ?? [],
+        couplePairs: (hallForNote.couplePairs as string[][]) ?? [],
+        accessibleSeats: hallForNote.accessibleSeats ?? [],
+      };
+      for (const seat of created.row.seats) {
+        if (seatKindForLabel(seat, meta) === "accessible") {
+          accessibleNotes.push("请确认确有需要");
+          break;
+        }
+      }
     }
 
     return {
@@ -257,10 +408,13 @@ export async function holdSeats(
         status: "pending_confirm",
         seats: created.row.seats,
         seat_count: created.row.seatCount,
+        line_items: lineItems,
         total_cents: created.row.totalCents,
         confirm_url: buildConfirmUrl(input.webBaseUrl, "t", token),
         expires_in_seconds: expiresInSeconds(TICKET_PENDING_TTL_MS),
         note: "演示用，不收费",
+        id_notes: notes,
+        accessible_notes: accessibleNotes,
       },
     };
   } catch (error) {
@@ -291,6 +445,7 @@ export async function getTicketStatusForClient(
     showtime_id: row.showtimeId,
     seats: row.seats,
     seat_count: row.seatCount,
+    line_items: row.lineItems ?? [],
     total_cents: row.totalCents,
     contact_name: row.contactName,
     contact_phone: maskPhone(row.contactPhone),
@@ -302,6 +457,15 @@ export async function getTicketStatusForClient(
   if (row.status === "issued" && row.pickupCode) {
     body.pickup_code = row.pickupCode;
   }
+  if (row.pendingAction) {
+    body.pending_action = row.pendingAction;
+  }
+  if (row.exchangeToOrderId) {
+    body.exchange_to_order_id = row.exchangeToOrderId;
+  }
+  if (row.exchangeFromOrderId) {
+    body.exchange_from_order_id = row.exchangeFromOrderId;
+  }
 
   return { status: 200, body };
 }
@@ -312,6 +476,10 @@ export type TicketOrderConfirmView = {
   filmTitle: string;
   hallName: string;
   startsAt: Date;
+  endsAt: Date;
+  language: string;
+  format: string;
+  ratingNote: string;
 };
 
 export async function loadTicketOrderByConfirmToken(
@@ -328,8 +496,13 @@ export async function loadTicketOrderByConfirmToken(
       order: ticketOrders,
       cinemaName: cinemas.name,
       filmTitle: films.title,
+      ratingNote: films.ratingNote,
+      durationMinutes: films.durationMinutes,
       hallName: halls.name,
       startsAt: showtimes.startsAt,
+      language: showtimes.language,
+      format: showtimes.format,
+      trailerMinutes: cinemas.trailerMinutes,
     })
     .from(ticketOrders)
     .innerJoin(cinemas, eq(cinemas.id, ticketOrders.cinemaId))
@@ -357,6 +530,12 @@ export async function loadTicketOrderByConfirmToken(
     return { ok: false, reason: "expired" };
   }
 
+  const endsAt = computeShowEndsAt(
+    matched.startsAt,
+    matched.durationMinutes,
+    matched.trailerMinutes ?? DEFAULT_TRAILER_MINUTES,
+  );
+
   return {
     ok: true,
     view: {
@@ -365,6 +544,10 @@ export async function loadTicketOrderByConfirmToken(
       filmTitle: matched.filmTitle,
       hallName: matched.hallName,
       startsAt: matched.startsAt,
+      endsAt,
+      language: matched.language,
+      format: matched.format,
+      ratingNote: matched.ratingNote,
     },
   };
 }
