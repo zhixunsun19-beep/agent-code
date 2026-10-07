@@ -612,3 +612,67 @@ export const reservations = pgTable(
 export type Reservation = typeof reservations.$inferSelect;
 export type NewReservation = typeof reservations.$inferInsert;
 
+/** 影票订单状态（C18d） */
+export const ticketOrderStatusEnum = pgEnum('ticket_order_status', [
+  'pending_confirm',
+  'issued',
+  'cancelled',
+  'expired',
+]);
+
+/**
+ * 影票订单（锁座 / 出票）。确认令牌只存哈希；待确认 10 分钟懒过期。
+ * 防超卖：业务层对 showtime 行 FOR UPDATE + 座位重叠检查（见 cinema-tickets）。
+ * issued 座位永久占用，cancelled/expired 释放。
+ */
+export const ticketOrders = pgTable(
+  'ticket_orders',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    cinemaId: uuid('cinema_id')
+      .notNull()
+      .references(() => cinemas.id, { onDelete: 'restrict' }),
+    showtimeId: uuid('showtime_id')
+      .notNull()
+      .references(() => showtimes.id, { onDelete: 'restrict' }),
+    /** 座位标签，如 ["A1","A2"] */
+    seats: text('seats')
+      .array()
+      .notNull(),
+    seatCount: integer('seat_count').notNull(),
+    /** 服务端计价：seat_count * showtime.price_cents */
+    totalCents: integer('total_cents').notNull(),
+    contactName: text('contact_name').notNull(),
+    contactPhone: text('contact_phone').notNull(),
+    status: ticketOrderStatusEnum('status').notNull().default('pending_confirm'),
+    /** 确认令牌 SHA-256 hex；明文只出现在确认链接里 */
+    confirmTokenHash: text('confirm_token_hash').notNull().unique(),
+    sourceClientId: uuid('source_client_id').references(() => externalClients.id, {
+      onDelete: 'set null',
+    }),
+    /** 出票后 6 位取票码 */
+    pickupCode: text('pickup_code'),
+    confirmedAt: timestamp('confirmed_at', { withTimezone: true }),
+    cancelledAt: timestamp('cancelled_at', { withTimezone: true }),
+    expiredAt: timestamp('expired_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow()
+      .$onUpdate(() => new Date()),
+  },
+  (table) => [
+    index('ticket_orders_showtime_status_idx').on(table.showtimeId, table.status),
+    index('ticket_orders_cinema_created_at_idx').on(table.cinemaId, table.createdAt),
+    check('ticket_orders_seat_count_check', sql`${table.seatCount} between 1 and 6`),
+    check('ticket_orders_total_cents_check', sql`${table.totalCents} >= 0`),
+    check(
+      'ticket_orders_pickup_code_check',
+      sql`${table.pickupCode} IS NULL OR ${table.pickupCode} ~ '^[0-9]{6}$'`,
+    ),
+  ],
+);
+
+export type TicketOrder = typeof ticketOrders.$inferSelect;
+export type NewTicketOrder = typeof ticketOrders.$inferInsert;
+

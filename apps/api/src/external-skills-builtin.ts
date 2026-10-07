@@ -12,6 +12,7 @@ import {
   handleListFilms,
   handleListShowtimes,
 } from "./cinema-skills";
+import { getTicketStatusForClient, holdSeats } from "./cinema-tickets";
 import { runExternalAsk } from "./external-ask";
 import { runExternalRecommend, type ExternalRecommendInput } from "./external-recommend";
 import {
@@ -213,6 +214,41 @@ export async function handleGetReservationStatus(
   });
 }
 
+export async function handleHoldSeats(
+  args: Record<string, unknown>,
+  context: ExternalSkillContext,
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  const cinemaId = context.cinemaId;
+  if (!cinemaId) {
+    return { status: 404, body: { error: "cinema_not_found" } };
+  }
+
+  const seatsRaw = args.seats;
+  const seats = Array.isArray(seatsRaw) ? seatsRaw.map((s) => String(s)) : [];
+
+  return holdSeats(context.db, {
+    cinemaId,
+    clientId: context.clientId,
+    showtimeId: String(args.showtime_id),
+    seats,
+    contactName: String(args.contact_name),
+    contactPhone: String(args.contact_phone),
+    webBaseUrl: context.webBaseUrl,
+    now: context.now,
+  });
+}
+
+export async function handleGetTicketStatus(
+  args: Record<string, unknown>,
+  context: ExternalSkillContext,
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  return getTicketStatusForClient(context.db, {
+    orderId: String(args.order_id),
+    clientId: context.clientId,
+    now: context.now,
+  });
+}
+
 export type ActiveVenueAgent = {
   businessType: "restaurant" | "cinema";
   restaurantId: string | null;
@@ -276,4 +312,6 @@ export function ensureBuiltinExternalSkillsRegistered(): void {
   registerExternalSkillHandler("list_films", handleListFilms);
   registerExternalSkillHandler("list_showtimes", handleListShowtimes);
   registerExternalSkillHandler("get_seat_map", handleGetSeatMap);
+  registerExternalSkillHandler("hold_seats", handleHoldSeats);
+  registerExternalSkillHandler("get_ticket_status", handleGetTicketStatus);
 }

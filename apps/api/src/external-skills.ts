@@ -159,7 +159,7 @@ export const RESTAURANT_SKILL_DEFINITIONS: ExternalSkillDefinition[] = [
 ];
 
 /**
- * 影院对外能力清单（C18c 只读；C18d 再加锁座/查票）。
+ * 影院对外能力清单（C18c 只读 + C18d 锁座/查票）。
  */
 export const CINEMA_SKILL_DEFINITIONS: ExternalSkillDefinition[] = [
   {
@@ -209,6 +209,46 @@ export const CINEMA_SKILL_DEFINITIONS: ExternalSkillDefinition[] = [
       additionalProperties: false,
     },
     returns: "{ showtime_id, hall_name, seats: [{ row, col, label, status }], available_count }",
+  },
+  {
+    name: "hold_seats",
+    description:
+      "锁座并创建待确认订单（pending_confirm，10 分钟）；需真人打开确认链接后才出票。票价由服务端计算，忽略客户端价格字段。演示用，不收费。",
+    inputSchema: {
+      type: "object",
+      required: ["showtime_id", "seats", "contact_name", "contact_phone"],
+      properties: {
+        showtime_id: { type: "string", format: "uuid" },
+        seats: {
+          type: "array",
+          minItems: 1,
+          maxItems: 6,
+          items: { type: "string", minLength: 2, maxLength: 4 },
+        },
+        contact_name: { type: "string", minLength: 1, maxLength: 40 },
+        contact_phone: { type: "string", minLength: 5, maxLength: 20 },
+        /** 客户端价格字段会被忽略；允许传入以证明无法覆盖服务端计价 */
+        total_cents: { type: "integer" },
+        price_cents: { type: "integer" },
+      },
+      additionalProperties: false,
+    },
+    returns:
+      "{ order_id, status, seats, seat_count, total_cents, confirm_url, expires_in_seconds, note }",
+  },
+  {
+    name: "get_ticket_status",
+    description: "查询本凭证发起的影票订单状态；别人的订单返回 404。出票后含取票码。",
+    inputSchema: {
+      type: "object",
+      required: ["order_id"],
+      properties: {
+        order_id: { type: "string", format: "uuid" },
+      },
+      additionalProperties: false,
+    },
+    returns:
+      "{ order_id, status, showtime_id, seats, seat_count, total_cents, contact_name, contact_phone, pickup_code? }",
   },
   {
     name: "ask",
