@@ -14,6 +14,7 @@ import { config } from "dotenv";
 import { afterAll, describe, expect, it } from "vitest";
 
 import { buildApp } from "../src/app";
+import { validateCoupleSeats, wouldLeaveOrphanSeats } from "../src/cinema-seat-rules";
 import { buildSeatMap } from "../src/cinema-seats";
 import { createRateLimiter } from "../src/external-rate-limit";
 
@@ -87,7 +88,6 @@ async function pickFutureShowtime(): Promise<string> {
 
 async function pickAvailableSeat(showtimeId: string): Promise<string> {
   // 旧测试改输入：挑不拆情侣、不留孤座的单座
-  const { validateCoupleSeats, wouldLeaveOrphanSeats } = await import("../src/cinema-seat-rules");
   const map = await buildSeatMap(db, showtimeId, frozenNow);
   expect(map.status).toBe(200);
   const cells = map.body.seats as Array<{ label: string; status: string; kind?: string }>;
