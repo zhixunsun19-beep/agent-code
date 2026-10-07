@@ -159,15 +159,25 @@ describe("C18e：后台影院 API", () => {
         ?.status,
     ).toBe("available");
 
+    // 旧测试改输入：按场次开场日（UTC+8）查列表，避免硬编码日期与种子日错位
+    const [showMeta] = await db
+      .select({ startsAt: showtimes.startsAt })
+      .from(showtimes)
+      .where(eq(showtimes.id, showtimeId))
+      .limit(1);
+    const shifted = new Date(showMeta!.startsAt.getTime() + 8 * 60 * 60 * 1000);
+    const ymd = `${shifted.getUTCFullYear()}-${String(shifted.getUTCMonth() + 1).padStart(2, "0")}-${String(shifted.getUTCDate()).padStart(2, "0")}`;
+
     const list = await app.inject({
       method: "GET",
-      url: `/api/admin/cinema/ticket-orders?date=2026-10-07`,
+      url: `/api/admin/cinema/ticket-orders?date=${ymd}`,
       headers: { authorization: `Bearer ${ADMIN_TOKEN}` },
     });
     expect(list.statusCode).toBe(200);
     const orders = (list.json() as { ticket_orders: Array<{ id: string; contact_phone: string }> })
       .ticket_orders;
     const row = orders.find((o) => o.id === body.order_id);
-    expect(row?.contact_phone).toMatch(/138\*\*\*\*2222/);
+    expect(row).toBeTruthy();
+    expect(row!.contact_phone).toMatch(/138\*\*\*\*2222/);
   });
 });
