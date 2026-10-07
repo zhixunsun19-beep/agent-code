@@ -3,6 +3,7 @@
  * 新增能力只改这里（定义）和对应 handler 注册处。
  */
 
+import type { ChatModel } from "@agent-code/agent-core";
 import type { Db } from "@agent-code/db";
 
 export type ExternalSkillDefinition = {
@@ -21,6 +22,7 @@ export type ExternalSkillContext = {
   agentId: string;
   restaurantId: string;
   clientId: string;
+  chatModel: ChatModel;
   /** 可注入「现在」，订位过期懒检查用 */
   now?: Date;
 };
@@ -32,7 +34,6 @@ export type ExternalSkillHandler = (
 
 /**
  * 对外能力清单（顺序即 Card 展示顺序）。
- * C17b 先挂 get_restaurant_info；C17c/d 继续追加。
  */
 export const EXTERNAL_SKILL_DEFINITIONS: ExternalSkillDefinition[] = [
   {
@@ -54,6 +55,52 @@ export const EXTERNAL_SKILL_DEFINITIONS: ExternalSkillDefinition[] = [
       additionalProperties: false,
     },
     returns: "{ currency, categories: [{ id, name, items: [...] }] }",
+  },
+  {
+    name: "recommend_items",
+    description: "按人数、预算、忌口推荐菜品组合；价格一律服务端核算，忽略外部价格。",
+    inputSchema: {
+      type: "object",
+      properties: {
+        party_size: {
+          type: "integer",
+          minimum: 1,
+          maximum: 20,
+          description: "用餐人数",
+        },
+        budget_cents: {
+          type: "integer",
+          minimum: 1,
+          maximum: 100000000,
+          description: "预算（分）",
+        },
+        constraints: {
+          type: "object",
+          properties: {
+            no_spicy: { type: "boolean" },
+            vegetarian: { type: "boolean" },
+            no_cilantro: { type: "boolean" },
+            no_peanut: { type: "boolean" },
+          },
+          additionalProperties: false,
+        },
+      },
+      additionalProperties: false,
+    },
+    returns: "{ items: [{ item_id, name, quantity, unit_price_cents, subtotal_cents, reason }], total_cents, ... }",
+  },
+  {
+    name: "ask",
+    description: "向门店 Agent 提问（只读：查菜单/推荐）；不会下单或改单。",
+    inputSchema: {
+      type: "object",
+      required: ["question"],
+      properties: {
+        question: { type: "string", minLength: 1, maxLength: 200 },
+      },
+      additionalProperties: false,
+    },
+    returns: "{ answer, item_ids, rejected_tools }",
   },
 ];
 

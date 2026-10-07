@@ -1,7 +1,8 @@
+import type { ChatModel } from "@agent-code/agent-core";
+import type { Db } from "@agent-code/db";
 import Ajv from "ajv";
 import addFormats from "ajv-formats";
 import type { FastifyInstance } from "fastify";
-import type { Db } from "@agent-code/db";
 
 import { resolveExternalClient, touchExternalClient } from "./external-auth";
 import { logExternalCall } from "./external-call-log";
@@ -17,6 +18,7 @@ import {
 
 export type ExternalSkillsRouterOptions = {
   db: Db;
+  chatModel: ChatModel;
   /** 可注入限流器（测试用） */
   rateLimiter?: RateLimiter;
   /** 可注入时钟 */
@@ -32,7 +34,7 @@ export function registerExternalSkillsRoutes(
 ): void {
   ensureBuiltinExternalSkillsRegistered();
 
-  const { db } = options;
+  const { db, chatModel } = options;
   const rateLimiter = options.rateLimiter ?? createRateLimiter();
   const now = options.now ?? (() => new Date());
 
@@ -179,6 +181,7 @@ export function registerExternalSkillsRoutes(
           agentId,
           restaurantId: venue.restaurantId,
           clientId: client.id,
+          chatModel,
           now: now(),
         });
 

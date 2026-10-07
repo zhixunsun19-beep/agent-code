@@ -1,14 +1,17 @@
 /**
- * 内置对外能力实现。C17b：get_restaurant_info；其余在 C17c/d 追加。
+ * 内置对外能力实现（C17b/c 只读能力）。
  */
 
 import { agents, restaurants, tables, type Db } from "@agent-code/db";
 import { count, eq } from "drizzle-orm";
 
+import { runExternalAsk } from "./external-ask";
+import { runExternalRecommend, type ExternalRecommendInput } from "./external-recommend";
 import {
   registerExternalSkillHandler,
   type ExternalSkillContext,
 } from "./external-skills";
+import { getRestaurantMenu } from "./menu";
 
 async function countTables(db: Db, restaurantId: string): Promise<number> {
   const [row] = await db
@@ -22,7 +25,17 @@ export async function handleGetRestaurantInfo(
   _args: Record<string, unknown>,
   context: ExternalSkillContext,
 ): Promise<{ status: number; body: Record<string, unknown> }> {
-  const [row] = await dbRestaurant(context.db, context.restaurantId);
+  const [row] = await context.db
+    .select({
+      name: restaurants.name,
+      address: restaurants.address,
+      openingHours: restaurants.openingHours,
+      isOpen: restaurants.isOpen,
+    })
+    .from(restaurants)
+    .where(eq(restaurants.id, context.restaurantId))
+    .limit(1);
+
   if (!row) {
     return { status: 404, body: { error: "restaurant_not_found" } };
   }
@@ -39,17 +52,74 @@ export async function handleGetRestaurantInfo(
   };
 }
 
-function dbRestaurant(db: Db, restaurantId: string) {
-  return db
-    .select({
-      name: restaurants.name,
-      address: restaurants.address,
-      openingHours: restaurants.openingHours,
-      isOpen: restaurants.isOpen,
-    })
-    .from(restaurants)
-    .where(eq(restaurants.id, restaurantId))
-    .limit(1);
+export async function handleGetMenu(
+  _args: Record<string, unknown>,
+  context: ExternalSkillContext,
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  const menu = await getRestaurantMenu(context.db, context.restaurantId);
+  if (!menu) {
+    return { status: 404, body: { error: "restaurant_not_found" } };
+  }
+
+  return {
+    status: 200,
+    body: {
+      currency: menu.currency,
+      categories: menu.categories.map((category) => ({
+        id: category.id,
+        name: category.name,
+        items: category.items.map((item) => ({
+          id: item.id,
+          name: item.name,
+          price_cents: item.priceCents,
+          spicy_level: item.spicyLevel,
+          description: item.description,
+          tags: item.tags,
+        })),
+      })),
+    },
+  };
+}
+
+export async function handleRecommendItems(
+  args: Record<string, unknown>,
+  context: ExternalSkillContext,
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  const input: ExternalRecommendInput = {
+    party_size: typeof args.party_size === "number" ? args.party_size : undefined,
+    budget_cents: typeof args.budget_cents === "number" ? args.budget_cents : undefined,
+    constraints:
+      args.constraints && typeof args.constraints === "object"
+        ? (args.constraints as ExternalRecommendInput["constraints"])
+        : undefined,
+  };
+  return runExternalRecommend(context.db, context.restaurantId, input);
+}
+
+export async function handleAsk(
+  args: Record<string, unknown>,
+  context: ExternalSkillContext,
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  const question = String(args.question ?? "");
+  if (question.length > 200) {
+    return { status: 400, body: { error: "invalid_arguments" } };
+  }
+
+  const result = await runExternalAsk({
+    db: context.db,
+    chatModel: context.chatModel,
+    restaurantId: context.restaurantId,
+    question,
+  });
+
+  return {
+    status: 200,
+    body: {
+      answer: result.answer,
+      item_ids: result.item_ids,
+      rejected_tools: result.rejected_tools,
+    },
+  };
 }
 
 /** 加载门店 Agent 对应的餐厅 id；非启用 venue → null */
@@ -82,5 +152,8 @@ export function ensureBuiltinExternalSkillsRegistered(): void {
     return;
   }
   registerExternalSkillHandler("get_restaurant_info", handleGetRestaurantInfo);
+  registerExternalSkillHandler("get_menu", handleGetMenu);
+  registerExternalSkillHandler("recommend_items", handleRecommendItems);
+  registerExternalSkillHandler("ask", handleAsk);
   registered = true;
 }

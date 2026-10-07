@@ -107,6 +107,7 @@ export function buildApp(options: BuildAppOptions = {}) {
     });
     registerExternalSkillsRoutes(app, {
       db: options.db,
+      chatModel: options.chatModel ?? createFakeChatModel(),
       rateLimiter: options.externalRateLimiter,
       now: options.externalNow,
     });
