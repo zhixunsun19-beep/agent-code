@@ -437,3 +437,36 @@ export function ticketConfirmGetError(
 ): { status: number; body: { error: string } } {
   return tokenLookupErrorResponse(reason, TICKET_CONFIRM_ERRORS);
 }
+
+/**
+ * 商家后台取消已出票订单，释放座位（pending_confirm 请走确认页取消）。
+ */
+export async function adminCancelIssuedTicket(
+  db: Db,
+  orderId: string,
+  now: Date = new Date(),
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  const [row] = await db.select().from(ticketOrders).where(eq(ticketOrders.id, orderId)).limit(1);
+  if (!row) {
+    return { status: 404, body: { error: "ticket_order_not_found" } };
+  }
+  if (row.status !== "issued") {
+    return { status: 409, body: { error: "invalid_status" } };
+  }
+
+  const [updated] = await db
+    .update(ticketOrders)
+    .set({
+      status: "cancelled",
+      cancelledAt: now,
+      updatedAt: now,
+      pickupCode: null,
+    })
+    .where(and(eq(ticketOrders.id, orderId), eq(ticketOrders.status, "issued")))
+    .returning();
+
+  return {
+    status: 200,
+    body: { id: updated?.id ?? orderId, status: "cancelled" },
+  };
+}

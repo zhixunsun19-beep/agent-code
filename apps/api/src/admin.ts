@@ -5,6 +5,7 @@ import { and, asc, eq } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 
 import { extractBearerToken, isAdminTokenValid } from "./auth";
+import { registerAdminCinemaOnScope } from "./admin-cinema";
 import { registerAdminExternalOnScope } from "./admin-external";
 import { registerAdminHistoryRoutes } from "./admin-history";
 import { DEFAULT_SEED_RESTAURANT_ID, registerAdminMenuRoutes } from "./admin-menu";
@@ -457,6 +458,9 @@ export function registerAdminRoutes(app: FastifyInstance, options: AdminOptions)
 
       // C17d：订位列表
       registerAdminReservationOnScope(scope, db);
+
+      // C18e：影院场次 / 影票订单
+      registerAdminCinemaOnScope(scope, db);
 
       scope.get<{ Querystring: { restaurantId?: string } }>(
         "/orders",

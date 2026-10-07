@@ -39,7 +39,7 @@ pnpm dev
 
 现场 Demo 九步操作见 [`docs/demo-phase1.md`](docs/demo-phase1.md)（对应 PROJECT.md §55）。
 
-门店 Agent Card / 对外能力接口说明见 [`docs/agent-card.md`](docs/agent-card.md)；演示脚本：`AGENTCODE_CLIENT_TOKEN=xxx pnpm demo:agent`。
+门店 Agent Card / 对外能力接口说明见 [`docs/agent-card.md`](docs/agent-card.md)；攻击用例对照见 [`docs/attack-tests.md`](docs/attack-tests.md)。演示脚本：`AGENTCODE_CLIENT_TOKEN=xxx pnpm demo:agent`（餐厅）、`pnpm demo:cinema`（影院）。
 
 ## 数据库迁移与种子
 

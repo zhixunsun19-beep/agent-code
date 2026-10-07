@@ -24,6 +24,16 @@ type CallRow = {
   reject_reason: string | null;
 };
 
+type SkillsByType = {
+  restaurant?: string[];
+  cinema?: string[];
+};
+
+const SKILL_GROUP_LABELS: Array<{ key: keyof SkillsByType; label: string }> = [
+  { key: "restaurant", label: "餐厅" },
+  { key: "cinema", label: "影院" },
+];
+
 export function ExternalBoard() {
   const [tokenInput, setTokenInput] = useState("");
   const [token, setToken] = useState<string | null>(null);
@@ -31,6 +41,7 @@ export function ExternalBoard() {
   const [clients, setClients] = useState<ClientRow[]>([]);
   const [calls, setCalls] = useState<CallRow[]>([]);
   const [availableSkills, setAvailableSkills] = useState<string[]>([]);
+  const [skillsByType, setSkillsByType] = useState<SkillsByType | null>(null);
   const [name, setName] = useState("");
   const [selectedSkills, setSelectedSkills] = useState<string[]>([]);
   const [createdToken, setCreatedToken] = useState<string | null>(null);
@@ -71,12 +82,25 @@ export function ExternalBoard() {
       const clientsBody = (await clientsRes.json()) as {
         clients?: ClientRow[];
         available_skills?: string[];
+        available_skills_by_type?: SkillsByType;
       };
       const callsBody = (await callsRes.json()) as { calls?: CallRow[] };
 
+      const byType =
+        clientsBody.available_skills_by_type &&
+        typeof clientsBody.available_skills_by_type === "object"
+          ? clientsBody.available_skills_by_type
+          : null;
+      setSkillsByType(byType);
+
       const skills = Array.isArray(clientsBody.available_skills)
         ? clientsBody.available_skills
-        : [];
+        : byType
+          ? [
+              ...(Array.isArray(byType.restaurant) ? byType.restaurant : []),
+              ...(Array.isArray(byType.cinema) ? byType.cinema : []),
+            ]
+          : [];
       setAvailableSkills(skills);
       setSelectedSkills((prev) => (prev.length === 0 ? [...skills] : prev));
       setClients(Array.isArray(clientsBody.clients) ? clientsBody.clients : []);
@@ -195,25 +219,62 @@ export function ExternalBoard() {
             placeholder="名称，例如：测试助理"
             required
           />
-          <div className="flex flex-wrap gap-3 text-sm">
-            {availableSkills.map((skill) => {
-              const checked = selectedSkills.includes(skill);
-              return (
-                <label key={skill} className="flex items-center gap-1">
-                  <input
-                    type="checkbox"
-                    checked={checked}
-                    onChange={() => {
-                      setSelectedSkills((prev) =>
-                        checked ? prev.filter((item) => item !== skill) : [...prev, skill],
-                      );
-                    }}
-                  />
-                  {skill}
-                </label>
-              );
-            })}
-          </div>
+          {skillsByType ? (
+            <div className="space-y-3">
+              {SKILL_GROUP_LABELS.map(({ key, label }) => {
+                const groupSkills = Array.isArray(skillsByType[key]) ? skillsByType[key]! : [];
+                if (groupSkills.length === 0) {
+                  return null;
+                }
+                return (
+                  <div key={key} className="space-y-2">
+                    <p className="text-sm font-medium text-zinc-300">{label}</p>
+                    <div className="flex flex-wrap gap-3 text-sm">
+                      {groupSkills.map((skill) => {
+                        const checked = selectedSkills.includes(skill);
+                        return (
+                          <label key={skill} className="flex items-center gap-1">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => {
+                                setSelectedSkills((prev) =>
+                                  checked
+                                    ? prev.filter((item) => item !== skill)
+                                    : [...prev, skill],
+                                );
+                              }}
+                            />
+                            {skill}
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="flex flex-wrap gap-3 text-sm">
+              {availableSkills.map((skill) => {
+                const checked = selectedSkills.includes(skill);
+                return (
+                  <label key={skill} className="flex items-center gap-1">
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() => {
+                        setSelectedSkills((prev) =>
+                          checked ? prev.filter((item) => item !== skill) : [...prev, skill],
+                        );
+                      }}
+                    />
+                    {skill}
+                  </label>
+                );
+              })}
+            </div>
+          )}
           <button type="submit" className="rounded bg-zinc-100 px-3 py-1.5 text-zinc-900">
             创建
           </button>

@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 
+import { CinemaBoard } from "../components/CinemaBoard";
 import { ExternalBoard } from "../components/ExternalBoard";
 import { HistoryBoard } from "../components/HistoryBoard";
 import { MenuBoard } from "../components/MenuBoard";
@@ -19,7 +20,8 @@ type Tab =
   | "stats"
   | "history"
   | "external"
-  | "reservations";
+  | "reservations"
+  | "cinema";
 
 const TABS: Array<{ id: Tab; label: string }> = [
   { id: "orders", label: "订单" },
@@ -30,6 +32,7 @@ const TABS: Array<{ id: Tab; label: string }> = [
   { id: "history", label: "历史订单" },
   { id: "external", label: "对外接口" },
   { id: "reservations", label: "订位" },
+  { id: "cinema", label: "影院" },
 ];
 
 export default function Home() {
@@ -59,6 +62,7 @@ export default function Home() {
       {tab === "history" ? <HistoryBoard /> : null}
       {tab === "external" ? <ExternalBoard /> : null}
       {tab === "reservations" ? <ReservationsBoard /> : null}
+      {tab === "cinema" ? <CinemaBoard /> : null}
     </div>
   );
 }

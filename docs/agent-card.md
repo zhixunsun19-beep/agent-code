@@ -47,6 +47,18 @@ Card **实时**从数据库生成：后台改店名或营业开关，刷新 Card
 | `create_reservation_request` | 发起订位（`pending_confirm`），返回确认链接 |
 | `get_reservation_status` | 查**本凭证**发起的订位 |
 
+## 能力清单（白名单 · 影院）
+
+| 能力 | 说明 |
+|---|---|
+| `get_cinema_info` | 店名、地址、营业时间、是否营业、厅数（演示用） |
+| `list_films` | 上映中的虚构影片 |
+| `list_showtimes` | 某日可售场次（UTC+8；已开场不返回） |
+| `get_seat_map` | 座位图：可选 / 已售 / 锁定 / 不可售 |
+| `hold_seats` | 锁座并建 `pending_confirm` 订单，返回确认链接（演示用，不收费） |
+| `get_ticket_status` | 查**本凭证**发起的影票订单；出票后含取票码 |
+| `ask` | 提问；模型只能用只读工具（不会锁座） |
+
 统一入口：
 
 ```http
@@ -59,9 +71,11 @@ Content-Type: application/json
 
 1. 打开商家后台 `http://localhost:3001/` →「对外接口」
 2. 输入管理员口令（`ADMIN_TOKEN`）
-3. 新建凭证：填名称、勾选允许的能力（默认全选）
+3. 新建凭证：填名称、勾选允许的能力（按 **餐厅 / 影院** 分组；默认全选）
 4. **明文只显示一次**，请立即复制；关闭后无法再看
 5. 可随时停用 / 启用；最近 50 条调用日志在同页
+
+影院订单与场次占用见后台「影院」Tab（只读场次 + 取消已出票；无影片/场次 CRUD）。
 
 ## 怎么调用（curl 示例）
 
@@ -71,7 +85,7 @@ Content-Type: application/json
 # 读 Card
 curl -s http://localhost:4000/api/agents/AGENT_ID/card | jq .
 
-# 查菜单
+# 查菜单（餐厅）
 curl -s -X POST http://localhost:4000/api/agents/AGENT_ID/skills/get_menu \
   -H "Authorization: Bearer TOKEN" \
   -H "Content-Type: application/json" \
@@ -82,12 +96,22 @@ curl -s -X POST http://localhost:4000/api/agents/AGENT_ID/skills/recommend_items
   -H "Authorization: Bearer TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"party_size":3,"budget_cents":30000,"constraints":{"no_spicy":true}}' | jq .
+
+# 查今晚场次（影院）
+curl -s -X POST http://localhost:4000/api/agents/CINEMA_AGENT_ID/skills/list_showtimes \
+  -H "Authorization: Bearer TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"date":"2026-10-07"}' | jq .
 ```
 
 一键演示（需先在后台建好凭证）：
 
 ```bash
+# 餐厅：菜单 → 推荐 → 订位
 AGENTCODE_CLIENT_TOKEN=你的凭证 pnpm demo:agent
+
+# 影院：场次 → 座位图 → 锁座
+AGENTCODE_CLIENT_TOKEN=你的凭证 pnpm demo:cinema
 ```
 
 可选：`AGENTCODE_API_BASE`（默认 `http://localhost:4000`）。
@@ -96,13 +120,18 @@ AGENTCODE_CLIENT_TOKEN=你的凭证 pnpm demo:agent
 
 - 下单 / 改单 / 确认订单 / 提交厨房 / 呼叫服务员 / 改进度
 - 任何后台写操作
-- **确认订位**（能力接口里没有确认动作；只能真人打开确认链接点按钮）
+- **确认订位 / 确认出票**（能力接口里没有确认动作；只能真人打开确认链接点按钮）
 - 调桌位 Agent（一律 404）
+- 跨类型调用（餐厅能力打影院 Agent，或反之 → 404）
 - 改价：外部传入的价格字段一律忽略，总价服务端算
 
-## 订位为什么要真人确认
+## 订位 / 出票为什么要真人确认
 
 订位涉及到店时间与联系方式，属于高风险动作。外部 AI 只能发起 `pending_confirm`；15 分钟内真人打开 `${WEB_BASE_URL}/r/<令牌>` 点「确认预订」才变成 `confirmed`，否则懒过期为 `expired` 并释放名额。
+
+影票同理：`hold_seats` 只锁座 10 分钟；真人打开 `${WEB_BASE_URL}/t/<令牌>` 确认后才 `issued` 并生成取票码。商家后台「影院」Tab 可取消已出票并释放座位。
+
+攻击用例与测试对照见 [`docs/attack-tests.md`](attack-tests.md)。
 
 ## 与官方 A2A 规范的对齐情况
 
