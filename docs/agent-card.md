@@ -182,6 +182,18 @@ AGENTCODE_CLIENT_TOKEN=你的凭证 pnpm demo:mall
 
 攻击用例与测试对照见 [`docs/attack-tests.md`](attack-tests.md)。
 
+## 私人助理 Agent（Phase 7）
+
+演示用私人助理在 `apps/api/src/assistant/`，页面 `/assistant`。它是**真正的外部客人**：
+
+- 只读自己的凭证（`ASSISTANT_CLIENT_TOKEN` 或 `.local/assistant-token`，由 `pnpm assistant:init` 生成）
+- 调商场 / 餐厅 / 影院**一律 HTTP**（`API_BASE_URL` + Bearer + `X-Trace-Id`）
+- **没有**确认订位 / 出票能力；方案页打开各店 `/r/`、`/t/` 确认链接
+- 可发起：`create_reservation_request`、`hold_seats`、`request_refund`、`request_reservation_cancel`
+- 自己的方案表 `assistant_plans`（不算碰商家库）
+
+约会演示步骤见 [`docs/demo-phase7.md`](demo-phase7.md)；命令行：`pnpm demo:date`。
+
 ## 与官方 A2A 规范的对齐情况
 
 参考：
@@ -209,5 +221,8 @@ AGENTCODE_CLIENT_TOKEN=你的凭证 pnpm demo:mall
 | `default_input_modes` / `default_output_modes` | 未声明 MIME；实际为 JSON |
 | `provider` / `icon_url` / 签名 Agent Card | 未实现 |
 | 官方「商家类型」字段 | **不存在**；本包用顶层 `business_type` + `capabilities.extensions` |
+| 完整 A2A JSON-RPC 消息 / Task 生命周期 | Phase 7 仍不做；私人助理用 REST 技能调用编排约会 |
+| Agent 层级官方 parent/child | 无；商场用扩展 + `merchants[]` / 商家 `mall` 字段表示发现关系 |
+| 私人助理作为「远程 Agent」注册进 Card 图 | 私人助理是调用方，不出现在商家 Card 的 skills 里 |
 
-规范细节以官方站点当前版本为准；本包产品语义以 PROJECT §40 与 Phase 4 / Phase 5 任务卡为准。
+规范细节以官方站点当前版本为准；本包产品语义以 PROJECT §40 与 Phase 4–7 任务卡为准。查不到的协议细节如实不编。

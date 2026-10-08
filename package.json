@@ -17,6 +17,7 @@
     "demo:agent": "tsx scripts/demo-agent.ts",
     "demo:cinema": "tsx scripts/demo-cinema.ts",
     "demo:mall": "tsx scripts/demo-mall.ts",
+    "demo:date": "tsx scripts/demo-date.ts",
     "assistant:init": "tsx scripts/assistant-init.ts"
   },
   "devDependencies": {
