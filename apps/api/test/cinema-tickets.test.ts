@@ -331,18 +331,21 @@ describe("C18d：影票锁座与出票", () => {
   });
 
   it("并发同座只成一单", async () => {
-    const client = await createClient();
+    // 两个不同调用方抢同一座：一方 201，另一方 409。
+    // （同一调用方同座会走 C21g 判重返回原单，不在此测）
+    const a = await createClient();
+    const b = await createClient();
     const pick = await pickFutureShowtime();
     const [seat] = await pickAvailableSeats(pick.showtimeId, 1);
 
     const [first, second] = await Promise.all([
-      skill(client.token, "hold_seats", {
+      skill(a.token, "hold_seats", {
         showtime_id: pick.showtimeId,
         seats: [seat],
         contact_name: "抢座甲",
         contact_phone: "13500000001",
       }),
-      skill(client.token, "hold_seats", {
+      skill(b.token, "hold_seats", {
         showtime_id: pick.showtimeId,
         seats: [seat],
         contact_name: "抢座乙",
