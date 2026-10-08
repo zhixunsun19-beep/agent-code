@@ -15,6 +15,16 @@ type PlanOptionCard = {
   walk_minutes: number;
   restaurant_name: string;
   film_title: string;
+  restaurant_agent_id?: string;
+  cinema_agent_id?: string;
+  showtime_id?: string;
+  seat_labels?: string[];
+  restaurant_merchant_id?: string;
+  cinema_merchant_id?: string;
+  dinner_end?: string;
+  show_end?: string;
+  menu_estimate_cents?: number;
+  ticket_total_cents?: number;
 };
 
 const CONTACT_KEY = "assistant_contact_v1";
@@ -53,6 +63,8 @@ export function AssistantChatClient() {
   const [statusHint, setStatusHint] = useState<string | null>(null);
   const [traceId, setTraceId] = useState<string | null>(null);
   const [planOptions, setPlanOptions] = useState<PlanOptionCard[]>([]);
+  const [requirements, setRequirements] = useState<Record<string, unknown> | null>(null);
+  const [selecting, setSelecting] = useState(false);
 
   useEffect(() => {
     setContact(loadContact());
@@ -76,7 +88,42 @@ export function AssistantChatClient() {
     setContact(next);
   }
 
-  async function onSend(event: FormEvent) {
+  async function selectPlan(opt: PlanOptionCard, index: number) {
+    if (!contact || selecting) return;
+    setSelecting(true);
+    try {
+      const response = await fetch("/api/assistant/plans", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          option: opt,
+          requirements: requirements ?? {},
+          options: planOptions,
+          selected_index: index,
+          contact_name: contact.name,
+          contact_phone: contact.phone,
+          trace_id: traceId,
+        }),
+      });
+      const body = (await response.json()) as { plan_url?: string; message?: string; error?: string };
+      if (!response.ok) {
+        setBubbles((prev) => [
+          ...prev,
+          { role: "assistant", content: body.message ?? body.error ?? "发起失败" },
+        ]);
+        return;
+      }
+      if (body.plan_url) {
+        window.location.href = body.plan_url;
+      }
+    } catch {
+      setBubbles((prev) => [...prev, { role: "assistant", content: "发起方案失败" }]);
+    } finally {
+      setSelecting(false);
+    }
+  }
+
+    async function onSend(event: FormEvent) {
     event.preventDefault();
     const text = message.trim();
     if (!text || busy) return;
@@ -102,6 +149,7 @@ export function AssistantChatClient() {
         trace_id?: string;
         error?: string;
         options?: PlanOptionCard[];
+        requirements?: Record<string, unknown> | null;
       };
       if (!response.ok) {
         setBubbles((prev) => [
@@ -115,6 +163,7 @@ export function AssistantChatClient() {
       }
       if (body.trace_id) setTraceId(body.trace_id);
       setPlanOptions(Array.isArray(body.options) ? body.options : []);
+      setRequirements(body.requirements ?? null);
       setBubbles((prev) => [
         ...prev,
         { role: "assistant", content: body.reply ?? "（无回复）" },
@@ -211,6 +260,14 @@ export function AssistantChatClient() {
                 <p className="mt-2 text-xs text-neutral-500">
                   {opt.restaurant_name} → 步行 {opt.walk_minutes} 分钟 → 《{opt.film_title}》
                 </p>
+                <button
+                  type="button"
+                  className="mt-3 rounded bg-neutral-900 px-3 py-1.5 text-xs text-white disabled:opacity-50"
+                  disabled={selecting || !contact}
+                  onClick={() => void selectPlan(opt, index)}
+                >
+                  选这套
+                </button>
               </div>
             ))}
           </div>

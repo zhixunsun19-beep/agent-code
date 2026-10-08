@@ -710,6 +710,12 @@ export const reservations = pgTable(
     confirmedAt: timestamp('confirmed_at', { withTimezone: true }),
     cancelledAt: timestamp('cancelled_at', { withTimezone: true }),
     expiredAt: timestamp('expired_at', { withTimezone: true }),
+    /**
+     * 待确认的后续动作（C21c）：cancel；确认前订位仍有效。
+     */
+    pendingAction: text('pending_action'),
+    /** 取消确认令牌哈希（与出票 confirm_token_hash 分开） */
+    actionTokenHash: text('action_token_hash').unique(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true })
       .notNull()
@@ -819,4 +825,55 @@ export const ticketOrders = pgTable(
 
 export type TicketOrder = typeof ticketOrders.$inferSelect;
 export type NewTicketOrder = typeof ticketOrders.$inferInsert;
+
+/** 私人助理约会方案状态（C21c） */
+export const assistantPlanStatusEnum = pgEnum('assistant_plan_status', [
+  'draft',
+  'pending_confirm',
+  'arranged',
+  'partial_failed',
+  'cancelled',
+]);
+
+/**
+ * 私人助理自己的约会方案（C21c）。
+ * 只存助理侧数据；商家订位/影票仍在各自表里，此处只记 id 与确认链接。
+ * 边界：私人助理模块可读写本表；不得读写商家订位/影票表本身。
+ */
+export const assistantPlans = pgTable(
+  'assistant_plans',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    traceId: text('trace_id').notNull(),
+    clientId: uuid('client_id').references(() => externalClients.id, {
+      onDelete: 'set null',
+    }),
+    requirements: jsonb('requirements').$type<unknown>().notNull(),
+    options: jsonb('options').$type<unknown>().notNull().default(sql`'[]'::jsonb`),
+    selectedIndex: integer('selected_index'),
+    selectedOption: jsonb('selected_option').$type<unknown>(),
+    reservationId: uuid('reservation_id').references(() => reservations.id, {
+      onDelete: 'set null',
+    }),
+    reservationConfirmUrl: text('reservation_confirm_url'),
+    ticketOrderId: uuid('ticket_order_id').references(() => ticketOrders.id, {
+      onDelete: 'set null',
+    }),
+    ticketConfirmUrl: text('ticket_confirm_url'),
+    status: assistantPlanStatusEnum('status').notNull().default('draft'),
+    note: text('note'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow()
+      .$onUpdate(() => new Date()),
+  },
+  (table) => [
+    index('assistant_plans_trace_id_idx').on(table.traceId),
+    index('assistant_plans_created_at_idx').on(table.createdAt),
+  ],
+);
+
+export type AssistantPlan = typeof assistantPlans.$inferSelect;
+export type NewAssistantPlan = typeof assistantPlans.$inferInsert;
 
