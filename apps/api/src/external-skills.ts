@@ -7,7 +7,7 @@ import type { ChatModel } from "@agent-code/agent-core";
 import type { Db } from "@agent-code/db";
 
 /** 门店 Agent 的商家类型（与 agents.kind 正交） */
-export type BusinessType = "restaurant" | "cinema";
+export type BusinessType = "restaurant" | "cinema" | "mall";
 
 export type ExternalSkillDefinition = {
   /** 能力名，也是 URL 里的 :skill */
@@ -24,13 +24,17 @@ export type ExternalSkillContext = {
   db: Db;
   agentId: string;
   businessType: BusinessType;
-  /** 餐厅门店 Agent 有值；影院 Agent 为 null */
+  /** 餐厅门店 Agent 有值；影院 / 商场 Agent 为 null */
   restaurantId: string | null;
-  /** 影院门店 Agent 有值；餐厅 Agent 为 null */
+  /** 影院门店 Agent 有值；餐厅 / 商场 Agent 为 null */
   cinemaId: string | null;
+  /** 商场导览 Agent 有值；餐厅 / 影院挂商场时可有值 */
+  mallId: string | null;
   clientId: string;
   chatModel: ChatModel;
   webBaseUrl: string;
+  /** Agent Card / 发现入口里的 API 根（无尾斜杠）；商场 ask 拼 card_url 用 */
+  apiBaseUrl: string;
   /** 可注入「现在」，订位 / 锁座过期懒检查用 */
   now?: Date;
 };
@@ -319,10 +323,100 @@ export const CINEMA_SKILL_DEFINITIONS: ExternalSkillDefinition[] = [
   },
 ];
 
+/**
+ * 商场导览对外能力清单（只读发现：搜店、步行、商场信息、问答）。
+ * 不替商家下单 / 锁座 / 订位。
+ */
+export const MALL_SKILL_DEFINITIONS: ExternalSkillDefinition[] = [
+  {
+    name: "search_merchants",
+    description:
+      "在本商场内搜索可发现的商家（餐厅/影院）。可按类型、标签、关键词过滤；可选 at（ISO）按营业时间判断 is_open。不返回价格/菜单/场次。party_size 仅作提示，不参与过滤。",
+    inputSchema: {
+      type: "object",
+      properties: {
+        type: { type: "string", enum: ["restaurant", "cinema"] },
+        tags: {
+          type: "array",
+          items: { type: "string", minLength: 1, maxLength: 40 },
+          maxItems: 10,
+        },
+        keyword: { type: "string", minLength: 1, maxLength: 80 },
+        at: { type: "string", minLength: 1, description: "判断营业用的时刻 ISO-8601" },
+        party_size: {
+          type: "integer",
+          minimum: 1,
+          maximum: 20,
+          description: "人数提示（不参与过滤）",
+        },
+      },
+      additionalProperties: false,
+    },
+    returns:
+      "{ merchants: [{ id, name, type, floor, unit_number, tags, description, address, opening_hours, is_open, card_url }], at, timezone }",
+  },
+  {
+    name: "get_merchant",
+    description:
+      "按商家门店 Agent id 查询本商场内可发现商家详情（不含价格/菜单/场次）。不在本商场或不可发现 → 404。",
+    inputSchema: {
+      type: "object",
+      required: ["merchant_id"],
+      properties: {
+        merchant_id: { type: "string", format: "uuid" },
+      },
+      additionalProperties: false,
+    },
+    returns:
+      "{ id, name, type, floor, unit_number, tags, description, address, opening_hours, is_open, card_url }",
+  },
+  {
+    name: "walking_minutes",
+    description:
+      "估算两家本商场可发现商家之间的步行分钟数（同层固定 + 每跨一层额外；不接地图）。",
+    inputSchema: {
+      type: "object",
+      required: ["from_merchant_id", "to_merchant_id"],
+      properties: {
+        from_merchant_id: { type: "string", format: "uuid" },
+        to_merchant_id: { type: "string", format: "uuid" },
+      },
+      additionalProperties: false,
+    },
+    returns: "{ from_merchant_id, to_merchant_id, minutes, from_floor, to_floor }",
+  },
+  {
+    name: "get_mall_info",
+    description: "查询商场基本信息，以及各楼层可发现商家数量分布。",
+    inputSchema: {
+      type: "object",
+      properties: {},
+      additionalProperties: false,
+    },
+    returns:
+      "{ name, address, opening_hours, description, is_enabled, floors: [{ floor, merchant_count }] }",
+  },
+  {
+    name: "ask",
+    description:
+      "向商场导览 Agent 提问（只读：搜店/查店/步行/商场信息）；不会订位、锁座或下单。若要订位/买票，请去对应商家 Agent。",
+    inputSchema: {
+      type: "object",
+      required: ["question"],
+      properties: {
+        question: { type: "string", minLength: 1, maxLength: 200 },
+      },
+      additionalProperties: false,
+    },
+    returns: "{ answer, rejected_tools }",
+  },
+];
+
 /** 按商家类型取能力表 */
 export const SKILL_DEFINITIONS_BY_TYPE: Record<BusinessType, ExternalSkillDefinition[]> = {
   restaurant: RESTAURANT_SKILL_DEFINITIONS,
   cinema: CINEMA_SKILL_DEFINITIONS,
+  mall: MALL_SKILL_DEFINITIONS,
 };
 
 /**
@@ -393,5 +487,6 @@ export function listExternalSkillsGrouped(): Record<BusinessType, string[]> {
   return {
     restaurant: listExternalSkillNamesForType("restaurant"),
     cinema: listExternalSkillNamesForType("cinema"),
+    mall: listExternalSkillNamesForType("mall"),
   };
 }

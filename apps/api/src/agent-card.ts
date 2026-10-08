@@ -1,5 +1,5 @@
-import { agents, cinemas, halls, restaurants, tables, type Db } from "@agent-code/db";
-import { and, count, eq, isNotNull } from "drizzle-orm";
+import { agents, cinemas, halls, malls, restaurants, tables, type Db } from "@agent-code/db";
+import { and, count, eq, inArray, isNotNull } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 
 import {
@@ -13,17 +13,33 @@ export const AGENT_CARD_VERSION = "1.0.0";
 export const BUSINESS_TYPE_EXTENSION_URI =
   "https://agent-code.local/extensions/business-type/v1";
 
+/**
+ * A2A AgentCard 无官方 parent/child 层级字段。
+ * 商场 ↔ 下属商家用产品字段 + 本扩展声明（与 business_type 同模式）。
+ */
+export const AGENT_HIERARCHY_EXTENSION_URI =
+  "https://agent-code.local/extensions/agent-hierarchy/v1";
+
 export type AgentCardOptions = {
   db: Db;
   /** Card / 平台入口里写的 API 根地址，无尾斜杠 */
   apiBaseUrl: string;
 };
 
+type BelongingMall = {
+  mallId: string;
+  name: string;
+  agentId: string;
+};
+
+type AgentStatus = (typeof agents.$inferSelect)["status"];
+type AgentKind = (typeof agents.$inferSelect)["kind"];
+
 type VenueAgentRow = {
   agentId: string;
   agentName: string;
-  agentStatus: "active" | "disabled";
-  agentKind: "table" | "venue";
+  agentStatus: AgentStatus;
+  agentKind: AgentKind;
   businessType: BusinessType;
   venueName: string;
   address: string;
@@ -31,7 +47,52 @@ type VenueAgentRow = {
   isOpen: boolean;
   restaurantId: string | null;
   cinemaId: string | null;
+  mallId: string | null;
+  /** 餐厅/影院挂商场时的所属商场；无则 null */
+  belongingMall: BelongingMall | null;
 };
+
+export type MallCardMerchant = {
+  name: string;
+  type: "restaurant" | "cinema";
+  floor: number | null;
+  card: string;
+};
+
+function cardUrl(apiBaseUrl: string, agentId: string): string {
+  return `${apiBaseUrl.replace(/\/$/, "")}/api/agents/${agentId}/card`;
+}
+
+async function findMallVenueAgentId(db: Db, mallId: string): Promise<string | null> {
+  const [row] = await db
+    .select({ id: agents.id })
+    .from(agents)
+    .where(
+      and(
+        eq(agents.mallId, mallId),
+        eq(agents.kind, "venue"),
+        eq(agents.businessType, "mall"),
+        eq(agents.status, "active"),
+      ),
+    )
+    .limit(1);
+  return row?.id ?? null;
+}
+
+async function loadBelongingMall(
+  db: Db,
+  mallId: string | null,
+  mallName: string | null,
+): Promise<BelongingMall | null> {
+  if (!mallId || !mallName) {
+    return null;
+  }
+  const agentId = await findMallVenueAgentId(db, mallId);
+  if (!agentId) {
+    return null;
+  }
+  return { mallId, name: mallName, agentId };
+}
 
 async function loadVenueAgent(db: Db, agentId: string): Promise<VenueAgentRow | null> {
   const [row] = await db
@@ -43,6 +104,7 @@ async function loadVenueAgent(db: Db, agentId: string): Promise<VenueAgentRow | 
       businessType: agents.businessType,
       restaurantId: agents.restaurantId,
       cinemaId: agents.cinemaId,
+      mallId: agents.mallId,
       restaurantName: restaurants.name,
       restaurantAddress: restaurants.address,
       restaurantOpeningHours: restaurants.openingHours,
@@ -51,10 +113,15 @@ async function loadVenueAgent(db: Db, agentId: string): Promise<VenueAgentRow | 
       cinemaAddress: cinemas.address,
       cinemaOpeningHours: cinemas.openingHours,
       cinemaIsOpen: cinemas.isOpen,
+      mallName: malls.name,
+      mallAddress: malls.address,
+      mallOpeningHours: malls.openingHours,
+      mallIsEnabled: malls.isEnabled,
     })
     .from(agents)
     .leftJoin(restaurants, eq(restaurants.id, agents.restaurantId))
     .leftJoin(cinemas, eq(cinemas.id, agents.cinemaId))
+    .leftJoin(malls, eq(malls.id, agents.mallId))
     .where(eq(agents.id, agentId))
     .limit(1);
 
@@ -66,6 +133,7 @@ async function loadVenueAgent(db: Db, agentId: string): Promise<VenueAgentRow | 
     if (!row.restaurantName) {
       return null;
     }
+    const belongingMall = await loadBelongingMall(db, row.mallId, row.mallName);
     return {
       agentId: row.agentId,
       agentName: row.agentName,
@@ -78,25 +146,105 @@ async function loadVenueAgent(db: Db, agentId: string): Promise<VenueAgentRow | 
       isOpen: row.restaurantIsOpen ?? false,
       restaurantId: row.restaurantId,
       cinemaId: null,
+      mallId: row.mallId,
+      belongingMall,
     };
   }
 
-  if (!row.cinemaName) {
-    return null;
+  if (row.businessType === "cinema") {
+    if (!row.cinemaName) {
+      return null;
+    }
+    const belongingMall = await loadBelongingMall(db, row.mallId, row.mallName);
+    return {
+      agentId: row.agentId,
+      agentName: row.agentName,
+      agentStatus: row.agentStatus,
+      agentKind: row.agentKind,
+      businessType: "cinema",
+      venueName: row.cinemaName,
+      address: row.cinemaAddress ?? "",
+      openingHours: row.cinemaOpeningHours,
+      isOpen: row.cinemaIsOpen ?? false,
+      restaurantId: null,
+      cinemaId: row.cinemaId,
+      mallId: row.mallId,
+      belongingMall,
+    };
   }
-  return {
-    agentId: row.agentId,
-    agentName: row.agentName,
-    agentStatus: row.agentStatus,
-    agentKind: row.agentKind,
-    businessType: "cinema",
-    venueName: row.cinemaName,
-    address: row.cinemaAddress ?? "",
-    openingHours: row.cinemaOpeningHours,
-    isOpen: row.cinemaIsOpen ?? false,
-    restaurantId: null,
-    cinemaId: row.cinemaId,
-  };
+
+  if (row.businessType === "mall") {
+    if (!row.mallName || !row.mallId) {
+      return null;
+    }
+    return {
+      agentId: row.agentId,
+      agentName: row.agentName,
+      agentStatus: row.agentStatus,
+      agentKind: row.agentKind,
+      businessType: "mall",
+      venueName: row.mallName,
+      address: row.mallAddress ?? "",
+      openingHours: row.mallOpeningHours,
+      isOpen: row.mallIsEnabled ?? false,
+      restaurantId: null,
+      cinemaId: null,
+      mallId: row.mallId,
+      belongingMall: null,
+    };
+  }
+
+  return null;
+}
+
+/** 商场 Card：仅启用中且 discoverableInMall 的下属商家 */
+async function listDiscoverableMallMerchants(
+  db: Db,
+  mallId: string,
+  apiBaseUrl: string,
+): Promise<MallCardMerchant[]> {
+  const rows = await db
+    .select({
+      id: agents.id,
+      businessType: agents.businessType,
+      floor: agents.floor,
+      restaurantName: restaurants.name,
+      cinemaName: cinemas.name,
+    })
+    .from(agents)
+    .leftJoin(restaurants, eq(restaurants.id, agents.restaurantId))
+    .leftJoin(cinemas, eq(cinemas.id, agents.cinemaId))
+    .where(
+      and(
+        eq(agents.mallId, mallId),
+        eq(agents.kind, "venue"),
+        eq(agents.status, "active"),
+        eq(agents.discoverableInMall, true),
+        inArray(agents.businessType, ["restaurant", "cinema"]),
+      ),
+    );
+
+  const list: MallCardMerchant[] = [];
+  for (const row of rows) {
+    if (row.businessType === "restaurant" && row.restaurantName) {
+      list.push({
+        name: row.restaurantName,
+        type: "restaurant",
+        floor: row.floor,
+        card: cardUrl(apiBaseUrl, row.id),
+      });
+      continue;
+    }
+    if (row.businessType === "cinema" && row.cinemaName) {
+      list.push({
+        name: row.cinemaName,
+        type: "cinema",
+        floor: row.floor,
+        card: cardUrl(apiBaseUrl, row.id),
+      });
+    }
+  }
+  return list;
 }
 
 async function countTables(db: Db, restaurantId: string): Promise<number> {
@@ -116,7 +264,19 @@ async function countHalls(db: Db, cinemaId: string): Promise<number> {
 }
 
 function businessTypeLabel(type: BusinessType): string {
-  return type === "cinema" ? "影院" : "餐厅";
+  if (type === "cinema") return "影院";
+  if (type === "mall") return "商场";
+  return "餐厅";
+}
+
+function descriptionFor(businessType: BusinessType, venueName: string): string {
+  if (businessType === "cinema") {
+    return `${venueName} 的影院服务 Agent（演示用）：可查影片、场次、座位图，并可发起锁座出票（需真人确认，不收费）。`;
+  }
+  if (businessType === "mall") {
+    return `${venueName} 的商场导览 Agent（演示用）：可搜店、查步行时间与商场信息；不替商家订位或锁座。`;
+  }
+  return `${venueName} 的门店服务 Agent：可查菜单、推荐、问答，并可发起订位（需真人确认）。`;
 }
 
 /** 门店 Agent 的对外 Card（实时从库生成） */
@@ -139,11 +299,6 @@ export async function buildAgentCard(
   const base = apiBaseUrl.replace(/\/$/, "");
   const skills = listExternalSkillsForCard(businessType);
 
-  const description =
-    businessType === "cinema"
-      ? `${row.venueName} 的影院服务 Agent（演示用）：可查影片、场次、座位图，并可发起锁座出票（需真人确认，不收费）。`
-      : `${row.venueName} 的门店服务 Agent：可查菜单、推荐、问答，并可发起订位（需真人确认）。`;
-
   const extras: Record<string, unknown> = {};
   if (businessType === "restaurant" && row.restaurantId) {
     extras.table_count = await countTables(db, row.restaurantId);
@@ -152,9 +307,54 @@ export async function buildAgentCard(
     extras.hall_count = await countHalls(db, row.cinemaId);
   }
 
+  const extensions: Array<Record<string, unknown>> = [
+    {
+      uri: BUSINESS_TYPE_EXTENSION_URI,
+      description: `商家类型：${businessTypeLabel(businessType)}（A2A 无官方 business_type 字段，故用扩展）`,
+      required: false,
+      params: { business_type: businessType },
+    },
+  ];
+
+  if (businessType === "mall" && row.mallId) {
+    const merchants = await listDiscoverableMallMerchants(db, row.mallId, base);
+    extras.merchants = merchants;
+    extensions.push({
+      uri: AGENT_HIERARCHY_EXTENSION_URI,
+      description:
+        "商场与下属商家层级（A2A AgentCard 无官方 parent/child 字段，故用扩展；产品字段见 merchants）",
+      required: false,
+      params: {
+        role: "parent",
+        children: merchants,
+      },
+    });
+  }
+
+  if (
+    (businessType === "restaurant" || businessType === "cinema") &&
+    row.belongingMall
+  ) {
+    const mallRef = {
+      name: row.belongingMall.name,
+      card: cardUrl(base, row.belongingMall.agentId),
+    };
+    extras.mall = mallRef;
+    extensions.push({
+      uri: AGENT_HIERARCHY_EXTENSION_URI,
+      description:
+        "所属商场（A2A AgentCard 无官方 parent/child 字段，故用扩展；产品字段见 mall）",
+      required: false,
+      params: {
+        role: "child",
+        parent: mallRef,
+      },
+    });
+  }
+
   return {
     name: `${row.venueName} Agent`,
-    description,
+    description: descriptionFor(businessType, row.venueName),
     /** 商家类型（产品字段；A2A 无官方对应项，见 capabilities.extensions） */
     business_type: businessType,
     address: row.address,
@@ -170,14 +370,7 @@ export async function buildAgentCard(
     version: AGENT_CARD_VERSION,
     protocol: "agent-code-external-skills/v1",
     capabilities: {
-      extensions: [
-        {
-          uri: BUSINESS_TYPE_EXTENSION_URI,
-          description: `商家类型：${businessTypeLabel(businessType)}（A2A 无官方 business_type 字段，故用扩展）`,
-          required: false,
-          params: { business_type: businessType },
-        },
-      ],
+      extensions,
     },
   };
 }
@@ -192,15 +385,36 @@ export function registerAgentCardRoutes(app: FastifyInstance, options: AgentCard
       .select({
         id: agents.id,
         businessType: agents.businessType,
+        mallId: agents.mallId,
         restaurantName: restaurants.name,
         cinemaName: cinemas.name,
+        mallName: malls.name,
       })
       .from(agents)
       .leftJoin(restaurants, eq(restaurants.id, agents.restaurantId))
       .leftJoin(cinemas, eq(cinemas.id, agents.cinemaId))
+      .leftJoin(malls, eq(malls.id, agents.mallId))
       .where(
         and(eq(agents.kind, "venue"), eq(agents.status, "active"), isNotNull(agents.businessType)),
       );
+
+    const mallAgentIds = new Map<string, string>();
+    const mallAgentRows = await db
+      .select({ id: agents.id, mallId: agents.mallId })
+      .from(agents)
+      .where(
+        and(
+          eq(agents.kind, "venue"),
+          eq(agents.businessType, "mall"),
+          eq(agents.status, "active"),
+          isNotNull(agents.mallId),
+        ),
+      );
+    for (const m of mallAgentRows) {
+      if (m.mallId) {
+        mallAgentIds.set(m.mallId, m.id);
+      }
+    }
 
     return {
       name: "Agent Code",
@@ -209,12 +423,32 @@ export function registerAgentCardRoutes(app: FastifyInstance, options: AgentCard
       version: AGENT_CARD_VERSION,
       agents: rows.map((row) => {
         const venueName =
-          row.businessType === "cinema" ? row.cinemaName : row.restaurantName;
-        return {
+          row.businessType === "cinema"
+            ? row.cinemaName
+            : row.businessType === "mall"
+              ? row.mallName
+              : row.restaurantName;
+        const entry: Record<string, unknown> = {
           name: `${venueName ?? "未知"} Agent`,
           business_type: row.businessType,
           card: `${base}/api/agents/${row.id}/card`,
         };
+
+        if (
+          (row.businessType === "restaurant" || row.businessType === "cinema") &&
+          row.mallId &&
+          row.mallName
+        ) {
+          const mallAgentId = mallAgentIds.get(row.mallId);
+          if (mallAgentId) {
+            entry.mall = {
+              name: row.mallName,
+              card: cardUrl(base, mallAgentId),
+            };
+          }
+        }
+
+        return entry;
       }),
     };
   });
