@@ -6,7 +6,7 @@
 
 ## 商家类型
 
-门店 Agent（`agents.kind = venue`）另有 **`business_type`**：`restaurant`（餐厅）或 `cinema`（影院）。与 `kind`（table / venue）正交，**不要混用**。桌位 Agent 无商家类型。
+门店 Agent（`agents.kind = venue`）另有 **`business_type`**：`restaurant`（餐厅）、`cinema`（影院）或 `mall`（商场导览）。与 `kind`（table / venue）正交，**不要混用**。桌位 Agent 无商家类型。
 
 **A2A 对齐：** 查阅 [A2A AgentCard](https://a2a-protocol.org/latest/specification/#55-agentcard-object-structure) 后，官方字段里**没有**「商家类型 / 行业」专用项（`provider` 是服务提供方组织，不是餐厅/影院）。本包做法：
 
@@ -14,7 +14,41 @@
 2. 同时在 `capabilities.extensions` 声明扩展 URI `https://agent-code.local/extensions/business-type/v1`，`params.business_type` 同值
 3. 平台入口 `/.well-known/agent.json` 每个 Agent 带 `business_type`
 
-能力白名单**按商家类型分表**：餐厅能力不能对影院 Agent 调，反之亦然 → **404** 并记日志。Card 能力清单、网关白名单、后台凭证勾选三处都从同一份注册表生成。
+能力白名单**按商家类型分表**：餐厅能力不能对影院 / 商场 Agent 调，反之亦然 → **404** 并记日志。Card 能力清单、网关白名单、后台凭证勾选三处都从同一份注册表生成。
+
+## 商场发现链（Phase 6）
+
+私人助理不必先知道具体店名：先从平台入口找到商场，再用商场只读能力搜商家，再**跳转**到该商家自己的 Card 调订位/场次等能力。
+
+```mermaid
+flowchart LR
+  entry["入口 /.well-known/agent.json"] --> mall["商场 Agent Card"]
+  mall -->|"search_merchants"| merchants["可发现商家列表"]
+  merchants -->|"card_url 跳转"| restaurant["餐厅 Agent Card"]
+  merchants -->|"card_url 跳转"| cinema["影院 Agent Card"]
+  restaurant -->|"check_availability 等"| restSkills["餐厅能力"]
+  cinema -->|"list_showtimes 等"| cinemaSkills["影院能力"]
+  mall -->|"walking_minutes"| walk["楼层步行估算"]
+```
+
+### 商场能做什么 / 不能做什么
+
+| 能 | 不能 |
+|---|---|
+| `search_merchants` / `get_merchant` 发现本商场可发现商家 | 替商家订位、锁座、出票、下单 |
+| `walking_minutes` 估算两店步行分钟 | 返回价格、菜单、场次明细 |
+| `get_mall_info` 商场信息与楼层商家数 | 搜到 `discoverableInMall=false` 或不属于本商场的店 |
+| `ask`（只读工具集） | 跨类型调餐厅/影院写能力（凭证未勾选 → 403；能力名打错类型 → 404） |
+
+一键演示：`AGENTCODE_CLIENT_TOKEN=你的凭证 pnpm demo:mall`（只读建议方案，不建订位、不锁座）。
+
+### A2A 层级怎么表示
+
+A2A AgentCard **没有**官方 parent/child 字段。本包：
+
+1. 扩展 URI：`https://agent-code.local/extensions/agent-hierarchy/v1`（`capabilities.extensions`）
+2. 产品字段：商场 Card 带 `merchants[]`；下属商家 Card 带 `mall`（name + card）
+3. 商场是发现入口，**不代理**商家写操作；助理拿到 `card_url` 后直接调商家 Agent
 
 ### 加一种新商家要做哪几步
 
@@ -61,6 +95,16 @@ Card **实时**从数据库生成：后台改店名或营业开关，刷新 Card
 | `request_exchange` | 改签（先锁新座；真人确认后事务内换票） |
 | `ask` | 提问；模型只能用只读工具（不会锁座） |
 
+## 能力清单（白名单 · 商场）
+
+| 能力 | 说明 |
+|---|---|
+| `search_merchants` | 本商场可发现商家；可按 type / tags / keyword / at 过滤；无价格菜单场次 |
+| `get_merchant` | 按商家门店 Agent id 查详情；不可发现或不在本商场 → 404 |
+| `walking_minutes` | 两家可发现商家之间的步行分钟（同层固定 + 跨层） |
+| `get_mall_info` | 商场基本信息与各楼层可发现商家数量 |
+| `ask` | 提问；模型只能用商场只读工具（不会订位/锁座） |
+
 统一入口：
 
 ```http
@@ -73,7 +117,7 @@ Content-Type: application/json
 
 1. 打开商家后台 `http://localhost:3001/` →「对外接口」
 2. 输入管理员口令（`ADMIN_TOKEN`）
-3. 新建凭证：填名称、勾选允许的能力（按 **餐厅 / 影院** 分组；默认全选）
+3. 新建凭证：填名称、勾选允许的能力（按 **餐厅 / 影院 / 商场** 分组；默认全选）
 4. **明文只显示一次**，请立即复制；关闭后无法再看
 5. 可随时停用 / 启用；最近 50 条调用日志在同页
 
@@ -114,6 +158,9 @@ AGENTCODE_CLIENT_TOKEN=你的凭证 pnpm demo:agent
 
 # 影院：场次 → 座位图 → 锁座
 AGENTCODE_CLIENT_TOKEN=你的凭证 pnpm demo:cinema
+
+# 商场：发现约会餐厅 → 查空位 → 影院场次 → 步行 → 建议方案（不订不锁）
+AGENTCODE_CLIENT_TOKEN=你的凭证 pnpm demo:mall
 ```
 
 可选：`AGENTCODE_API_BASE`（默认 `http://localhost:4000`）。

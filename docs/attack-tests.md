@@ -41,6 +41,7 @@
 |---|---|
 | `pnpm demo:agent` | `apps/api/test/demo-agent.test.ts` · 读 Card → 建出 pending 订位 |
 | `pnpm demo:cinema` | `apps/api/test/demo-cinema.test.ts` · 读 Card → 锁出 pending_confirm 影票订单 |
+| `pnpm demo:mall` | `apps/api/test/demo-mall.test.ts` · 入口→商场→商家 discovery 链到建议方案（不建订位/影票） |
 
 ## Phase 5b（影院补完 C19）
 
@@ -55,3 +56,13 @@
 | 停售后锁座 → 400 | `apps/api/test/cinema-c19d.test.ts` | 停售后锁座被拒 |
 | 重复核销（拒） | `apps/api/test/cinema-c19e.test.ts` | 时间窗口正反例；重复核销 |
 | 改签中途失败（全回退） | `apps/api/test/cinema-c19f.test.ts` | 改签确认后…；中途失败全回退 |
+
+## Phase 6（商场发现 / 层级）
+
+| 场景 | 测试文件 | 测试名 |
+|---|---|---|
+| 商场越权调商家写能力 | `apps/api/test/mall-skills.test.ts` | 商场凭证调餐厅能力 → 403；餐厅能力名调商场 Agent → 404 |
+| 商场转调商家（源码无写能力 import） | `apps/api/test/mall-skills.test.ts` | mall-skills.ts 源码不转调商家写能力（无 holdSeats / createReservation import） |
+| 搜到不可被发现的商家 | `apps/api/test/mall-skills.test.ts` | 跨商场 / 不可发现 → 404 |
+| 跨类型调用 | `apps/api/test/mall-skills.test.ts` | 商场凭证调餐厅能力 → 403；餐厅能力名调商场 Agent → 404 |
+| 商场返回价格字段 | `apps/api/test/mall-skills.test.ts` | search_merchants：按类型 / 标签 / 关键词过滤；响应无价格菜单场次 |
