@@ -176,6 +176,13 @@
       "when": 1791456198005,
       "tag": "0024_optimal_eternals",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1791470000000,
+      "tag": "0025_strip_demo_suffix",
+      "breakpoints": true
     }
   ]
 }

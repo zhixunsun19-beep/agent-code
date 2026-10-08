@@ -70,7 +70,8 @@ export const RESTAURANT_SKILL_DEFINITIONS: ExternalSkillDefinition[] = [
   },
   {
     name: "recommend_items",
-    description: "按人数、预算、忌口推荐菜品组合；价格一律服务端核算，忽略外部价格。",
+    description:
+      "按人数、预算、忌口由店家服务端配好一整桌菜（凉菜/热菜/汤 + 按人数的主食与饮品）；价格一律服务端核算，忽略外部价格。勿传任何价格字段。",
     inputSchema: {
       type: "object",
       properties: {
@@ -78,13 +79,13 @@ export const RESTAURANT_SKILL_DEFINITIONS: ExternalSkillDefinition[] = [
           type: "integer",
           minimum: 1,
           maximum: 20,
-          description: "用餐人数",
+          description: "用餐人数（决定菜道数≈人数+1，以及主食/饮品份数）",
         },
         budget_cents: {
           type: "integer",
           minimum: 1,
           maximum: 100000000,
-          description: "预算（分）",
+          description: "预算（分）；尽量贴近不超，不够则减道数并返回 within_budget=false",
         },
         constraints: {
           type: "object",
@@ -100,7 +101,7 @@ export const RESTAURANT_SKILL_DEFINITIONS: ExternalSkillDefinition[] = [
       additionalProperties: false,
     },
     returns:
-      "{ items: [{ item_id, name, quantity, unit_price_cents, subtotal_cents, reason }], total_cents, ... }",
+      "{ party_size, budget_cents, within_budget, budget_shortfall_cents, total_cents, per_capita_cents, missing_categories, dish_count, highlights: [{ name, unit_price_cents, quantity, subtotal_cents, reason }], items: [{ item_id, name, quantity, unit_price_cents, subtotal_cents, reason, category, kind }], bill_text }",
   },
   {
     name: "ask",

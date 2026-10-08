@@ -477,7 +477,7 @@ const SUSHI_MENU_ITEM_SEEDS: Array<{
   {
     id: 'f3000000-0000-4000-8000-000000000001',
     categoryId: SUSHI_MENU_CATEGORY_IDS.nigiri,
-    name: '三文鱼握（演示）',
+    name: '三文鱼握',
     description: '虚构演示菜，非真实食材来源',
     priceCents: 2800,
     spicyLevel: 0,
@@ -487,7 +487,7 @@ const SUSHI_MENU_ITEM_SEEDS: Array<{
   {
     id: 'f3000000-0000-4000-8000-000000000002',
     categoryId: SUSHI_MENU_CATEGORY_IDS.nigiri,
-    name: '玉子烧握（演示）',
+    name: '玉子烧握',
     description: '甜口玉子，演示用',
     priceCents: 1800,
     spicyLevel: 0,
@@ -497,7 +497,7 @@ const SUSHI_MENU_ITEM_SEEDS: Array<{
   {
     id: 'f3000000-0000-4000-8000-000000000003',
     categoryId: SUSHI_MENU_CATEGORY_IDS.drink,
-    name: '大麦茶（演示）',
+    name: '大麦茶',
     description: '无酒精演示饮品',
     priceCents: 1200,
     spicyLevel: 0,
