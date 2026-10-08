@@ -45,6 +45,10 @@ export type BuildAppOptions = {
   assistantClientToken?: string | null;
   /** 仓库根目录（读 .local/assistant-token） */
   repoRoot?: string;
+  /** C21f：可注入私人助理超时（测试用） */
+  assistantModelTimeoutMs?: number;
+  assistantMerchantTimeoutMs?: number;
+  assistantTotalTimeoutMs?: number;
 };
 
 /**
@@ -141,6 +145,9 @@ export function buildApp(options: BuildAppOptions = {}) {
       clientTokenOverride: options.assistantClientToken,
       repoRoot: options.repoRoot,
       now: options.externalNow,
+      modelTimeoutMs: options.assistantModelTimeoutMs,
+      merchantTimeoutMs: options.assistantMerchantTimeoutMs,
+      totalTimeoutMs: options.assistantTotalTimeoutMs,
     });
     registerAssistantPlanRoutes(app, {
       db: options.db,

@@ -203,6 +203,8 @@ export function buildAssistantHttpClient(options: {
   clientToken: string;
   traceId: string;
   fetchImpl?: typeof fetch;
+  timeoutMs?: number;
+  onSkillCall?: (info: { skill: string; agentId: string; attempt: number }) => void;
 }): AssistantHttpClient {
   return createAssistantHttpClient(options);
 }
