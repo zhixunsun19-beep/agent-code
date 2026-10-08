@@ -4,7 +4,9 @@ import {
   assistantErrorMessage,
   buildAssistantChatBody,
   buildAssistantPlanBody,
+  mergePlanOptions,
   omitNullFields,
+  shouldShowWalkFilmLine,
 } from "../src/components/assistantRequest";
 
 describe("assistantRequest omit null", () => {
@@ -65,5 +67,36 @@ describe("assistantRequest omit null", () => {
         message: "刚才去问商家时卡住了，我再帮你试一次就好",
       }),
     ).toBe("刚才去问商家时卡住了，我再帮你试一次就好");
+  });
+
+  it("空 options 保留上一轮卡片；非空或 options_replaced 才替换", () => {
+    const prev = [{ id: "a" }, { id: "b" }];
+    expect(mergePlanOptions(prev, [])).toEqual(prev);
+    expect(mergePlanOptions(prev, undefined)).toEqual(prev);
+    expect(mergePlanOptions(prev, [{ id: "c" }])).toEqual([{ id: "c" }]);
+    expect(mergePlanOptions(prev, [], true)).toEqual([]);
+  });
+
+  it("只吃饭/只看电影不显示步行电影行", () => {
+    expect(
+      shouldShowWalkFilmLine({
+        activities: "eat_only",
+        restaurant_name: "川味小馆",
+        film_title: "",
+      }),
+    ).toBe(false);
+    expect(
+      shouldShowWalkFilmLine({
+        activities: "both",
+        restaurant_name: "川味小馆",
+        film_title: "星际穿越",
+      }),
+    ).toBe(true);
+    expect(
+      shouldShowWalkFilmLine({
+        restaurant_name: "川味小馆",
+        film_title: "",
+      }),
+    ).toBe(false);
   });
 });

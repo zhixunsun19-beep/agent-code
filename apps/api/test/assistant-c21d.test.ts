@@ -156,7 +156,7 @@ describe("C21d 幕后时间线", () => {
       requirements: Record<string, unknown>;
       trace_id: string;
     };
-    const book = await assistantApp.inject({
+    const created = await assistantApp.inject({
       method: "POST",
       url: "/api/assistant/plans",
       payload: {
@@ -167,9 +167,18 @@ describe("C21d 幕后时间线", () => {
         trace_id: chatBody.trace_id,
       },
     });
-    expect(book.statusCode).toBe(201);
-    const planId = (book.json() as { id: string }).id;
+    expect(created.statusCode).toBe(201);
+    const planId = (created.json() as { id: string }).id;
     createdPlanIds.push(planId);
+    const book = await assistantApp.inject({
+      method: "POST",
+      url: `/api/assistant/plans/${planId}/book`,
+      payload: {
+        contact_name: "阿测",
+        contact_phone: "13911112222",
+      },
+    });
+    expect(book.statusCode).toBe(200);
 
     const timeline = await assistantApp.inject({
       method: "GET",
