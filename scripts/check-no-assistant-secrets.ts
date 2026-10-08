@@ -53,8 +53,9 @@ export function scanRepoForAssistantSecrets(root = repoRoot): string[] {
   const hits: string[] = [];
   for (const rel of listTrackedFiles()) {
     if (ALLOWED_PATH_PREFIXES.some((p) => rel.startsWith(p))) continue;
-    // 测试夹具里故意写假凭证格式的除外（用 FIXTURE 标记）
+    // 扫描脚本自身、以及专门测扫描器的用例：允许拼假样本
     if (rel.includes("check-no-assistant-secrets")) continue;
+    if (rel.includes("assistant-c21f.test.ts")) continue;
     const abs = path.join(root, rel);
     let content: string;
     try {

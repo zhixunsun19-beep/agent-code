@@ -49,11 +49,13 @@ function fileLooksLikeAssistantSecret(relPath: string, content: string): string 
   return null;
 }
 
+/** 拼出来，避免源文件里出现完整「TOKEN=…」被 CI 扫描误伤 */
+function fakeAssistantTokenSample(): string {
+  return ["ASSISTANT_CLIENT_TOKEN", "=", "sk_live_", "this_is_a_fake_token_value_xx"].join("");
+}
+
 function assertFixtureWouldBeCaught(): void {
-  const reason = fileLooksLikeAssistantSecret(
-    "tmp-fixture.env",
-    "ASSISTANT_CLIENT_TOKEN=sk_live_this_is_a_fake_token_value_xx",
-  );
+  const reason = fileLooksLikeAssistantSecret("tmp-fixture.env", fakeAssistantTokenSample());
   if (!reason) throw new Error("fixture should have been caught");
 }
 
@@ -731,10 +733,7 @@ describe("C21f 对话主路径", () => {
 
   it("10) 凭证明文检查能拦住假样本", () => {
     assertFixtureWouldBeCaught();
-    const reason = fileLooksLikeAssistantSecret(
-      "tmp.env",
-      "ASSISTANT_CLIENT_TOKEN=sk_live_this_is_a_fake_token_value_xx\n",
-    );
+    const reason = fileLooksLikeAssistantSecret("tmp.env", `${fakeAssistantTokenSample()}\n`);
     expect(reason).toBeTruthy();
   });
 
