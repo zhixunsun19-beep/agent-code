@@ -10,9 +10,17 @@ import type { ChatModel } from "@agent-code/agent-core";
 
 import { formatBeijingNowForPrompt, beijingYmd } from "../beijing-time";
 import {
+  getConversationOptions,
   getConversationRequirements,
+  getConversationState,
+  setConversationOptions,
   setConversationRequirements,
 } from "./conversation-state";
+import {
+  formatMenuFollowUpReply,
+  looksLikeMenuFollowUp,
+  looksLikePlanConfirm,
+} from "./confirm-flow";
 import { buildAssistantHttpClient } from "./tools";
 import {
   buildDatePlansWithAlternatives,
@@ -52,17 +60,23 @@ export type DateChatResult = {
   conversationId: string;
   requirements: DateRequirements | null;
   options: DatePlanOption[];
+  /** 是否用新方案替换前端卡片；追问菜单时为 false */
+  options_replaced: boolean;
   ask_again: boolean;
   metrics: DateChatMetrics;
   /** 是否走了约会规划路径（false 时路由应回落到通用 chat） */
   handled: boolean;
+  /** 本轮未调商家（菜单追问等） */
+  skipped_merchant?: boolean;
 };
 
 function looksLikeDateRequest(message: string): boolean {
-  return /吃饭|看电影|约会|影院|餐厅|预算|开场|场次|订位|改成|换成|不吃辣|方案/.test(
+  return /吃饭|看电影|约会|影院|餐厅|预算|开场|场次|订位|改成|换成|不吃辣|方案|就吃饭|团聚/.test(
     message,
   );
 }
+
+export { looksLikeMenuFollowUp, looksLikePlanConfirm };
 
 function looksLikeShowtimeLookup(message: string): boolean {
   const normalized = message.replace(/：/g, ":");
@@ -330,19 +344,47 @@ export async function runDatePlanningChat(input: {
     totalMs: 0,
   };
 
-  const empty = (handled: boolean, reply = ""): DateChatResult => ({
+  const empty = (
+    handled: boolean,
+    reply = "",
+    extra?: Partial<DateChatResult>,
+  ): DateChatResult => ({
     reply,
     traceId,
     conversationId,
     requirements: getConversationRequirements(conversationId),
-    options: [],
+    options: getConversationOptions(conversationId),
+    options_replaced: false,
     ask_again: false,
     metrics: { ...metrics, totalMs: Date.now() - started },
     handled,
+    ...extra,
   });
 
   const previous =
     input.previousRequirements ?? getConversationRequirements(conversationId);
+  const priorOptions = getConversationOptions(conversationId);
+  const priorState = getConversationState(conversationId);
+
+  // C21h：追问菜单 —— 直接用存下的那份，不重新配、不调商家
+  if (looksLikeMenuFollowUp(input.message) && priorOptions.length > 0) {
+    const reply = formatMenuFollowUpReply(
+      priorOptions,
+      priorState?.recommendedOptionId ?? null,
+      input.message,
+    );
+    return empty(true, finalizeReply(reply), {
+      options: priorOptions,
+      options_replaced: false,
+      skipped_merchant: true,
+      requirements: previous,
+    });
+  }
+
+  // 「行/ok」由 routes 层优先处理（需写库生成方案页）；此处若误入则放行
+  if (looksLikePlanConfirm(input.message) && !looksLikeDateRequest(input.message)) {
+    return empty(false);
+  }
 
   const isLookup = looksLikeShowtimeLookup(input.message) || looksLikeHoursLookup(input.message);
   const isDate = looksLikeDateRequest(input.message) || (Boolean(previous) && isLookup);
@@ -419,7 +461,8 @@ export async function runDatePlanningChat(input: {
         traceId,
         conversationId,
         requirements: previous,
-        options: [],
+        options: priorOptions,
+        options_replaced: false,
         ask_again: true,
         metrics: { ...metrics, totalMs: Date.now() - started },
         handled: true,
@@ -454,7 +497,8 @@ export async function runDatePlanningChat(input: {
         traceId,
         conversationId,
         requirements,
-        options: lookup.options,
+        options: lookup.options.length > 0 ? lookup.options : priorOptions,
+        options_replaced: lookup.options.length > 0,
         ask_again: false,
         metrics: { ...metrics, totalMs: Date.now() - started },
         handled: true,
@@ -481,6 +525,17 @@ export async function runDatePlanningChat(input: {
       options = alt.primary.options;
     }
 
+    // 一家店一套；若只有 N 家能坐得下，补一句
+    if (
+      options.length > 0 &&
+      options.every((o) => o.activities === "eat_only") &&
+      alt.primary.only_one_note
+    ) {
+      if (!reply.includes(alt.primary.only_one_note)) {
+        reply = `${reply}\n\n（${alt.primary.only_one_note}）`;
+      }
+    }
+
     const notes: string[] = [];
     if (extracted.defaultedPartySize) {
       notes.push("先按 2 人算，不对告诉我");
@@ -492,13 +547,13 @@ export async function runDatePlanningChat(input: {
       reply = `${reply}\n\n（${notes.join("；")}）`;
     }
 
-    // 第二轮模型：只组织语气，不改数字（可失败）
+    // 第二轮模型：只组织语气，不改数字（可失败）；禁止表格
     if (options.length > 0 && metrics.modelCalls < 2 && Date.now() < deadline - 1000) {
       try {
         const explain = await callModelOnce(
           input.chatModel,
           {
-            system: `现在是 ${formatBeijingNowForPrompt(now)}。用一两句中文解释推荐取舍。不要复述或修改具体时间和价格数字。不要说「演示数据」「演示用」。不要说你没有时钟。不要问用户今天日期。一轮最多一个问句。先给结论。`,
+            system: `现在是 ${formatBeijingNowForPrompt(now)}。用一两句中文解释推荐取舍。不要复述或修改具体时间和价格数字。不要说「演示数据」「演示用」。不要说你没有时钟。不要问用户今天日期。不要输出 Markdown 表格或含 | 的表格行。一轮最多一个问句。先给结论。`,
             history: [],
             message: `用户说：${input.message}\n方案摘要：\n${reply}`,
           },
@@ -520,7 +575,7 @@ export async function runDatePlanningChat(input: {
         const retry = await callModelOnce(
           input.chatModel,
           {
-            system: `现在是 ${formatBeijingNowForPrompt(now)}。禁止询问日期。用中文简短确认方案。`,
+            system: `现在是 ${formatBeijingNowForPrompt(now)}。禁止询问日期。用中文简短确认方案。不要输出表格。`,
             history: [],
             message: reply,
           },
@@ -536,12 +591,17 @@ export async function runDatePlanningChat(input: {
       }
     }
 
+    if (options.length > 0) {
+      setConversationOptions(conversationId, options, options[0]?.id ?? null);
+    }
+
     return {
       reply: finalizeReply(reply),
       traceId,
       conversationId,
       requirements,
       options,
+      options_replaced: options.length > 0,
       ask_again: false,
       metrics: { ...metrics, totalMs: Date.now() - started },
       handled: true,

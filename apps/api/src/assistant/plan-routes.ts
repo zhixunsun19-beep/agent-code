@@ -1,5 +1,6 @@
 /**
- * 方案存取与发起/补救路由（C21c）。
+ * 方案存取与发起/补救路由（C21c / C21h）。
+ * C21h：POST /plans 只存草稿方案页，不向商家发写请求；订位/锁座走 POST /plans/:id/book。
  * 边界：本文件可读写 assistant_plans；调商家一律经 HTTP（book-flow / http-client）。
  */
 
@@ -107,10 +108,126 @@ export function registerAssistantPlanRoutes(
         typeof request.body.trace_id === "string" ? request.body.trace_id.trim() : "";
       const traceId = rawTrace || randomUUID();
       const option = request.body.option as DatePlanOption;
+
+      // C21h：生成方案页不算订位——此处不调商家写类技能
+      const [plan] = await db
+        .insert(assistantPlans)
+        .values({
+          traceId,
+          clientId: auth.client.id,
+          requirements: request.body.requirements,
+          options: request.body.options ?? [option],
+          selectedIndex: request.body.selected_index ?? 0,
+          selectedOption: option,
+          reservationId: null,
+          reservationConfirmUrl: null,
+          ticketOrderId: null,
+          ticketConfirmUrl: null,
+          status: "draft",
+          note: JSON.stringify({
+            contact_name: request.body.contact_name,
+            contact_phone: request.body.contact_phone,
+          }),
+          createdAt: now(),
+          updatedAt: now(),
+        })
+        .returning();
+
+      reply.code(201).send({
+        id: plan!.id,
+        status: plan!.status,
+        trace_id: plan!.traceId,
+        reservation_confirm_url: null,
+        ticket_confirm_url: null,
+        steps: [],
+        plan_url: `${options.webBaseUrl.replace(/\/$/, "")}/assistant/plan/${plan!.id}`,
+        message: "方案页已生成；请在方案页点「发起订位」后再去店家确认页确认",
+      });
+    },
+  );
+
+  /** C21h：在方案页发起订位/锁座（写类请求只在这里） */
+  app.post<{
+    Params: { id: string };
+    Body: { contact_name?: string; contact_phone?: string };
+  }>(
+    "/api/assistant/plans/:id/book",
+    {
+      schema: {
+        params: {
+          type: "object",
+          required: ["id"],
+          properties: { id: { type: "string", format: "uuid" } },
+        },
+        body: {
+          type: "object",
+          additionalProperties: true,
+          properties: {
+            contact_name: { type: "string", minLength: 1, maxLength: 40 },
+            contact_phone: { type: "string", minLength: 5, maxLength: 20 },
+          },
+        },
+      },
+    },
+    async (request, reply) => {
+      const token = resolveToken(options);
+      if (!token) {
+        reply.code(503).send({ error: "assistant_token_missing" });
+        return;
+      }
+      const auth = await resolveExternalClient(db, `Bearer ${token}`);
+      if (!auth.ok) {
+        reply.code(401).send({ error: "unauthorized" });
+        return;
+      }
+
+      const [plan] = await db
+        .select()
+        .from(assistantPlans)
+        .where(eq(assistantPlans.id, request.params.id))
+        .limit(1);
+      if (!plan || plan.clientId !== auth.client.id) {
+        reply.code(404).send({ error: "plan_not_found" });
+        return;
+      }
+
+      // 已发起过则原样返回，不重复写商家
+      if (plan.status !== "draft" && (plan.reservationId || plan.ticketOrderId)) {
+        reply.send({
+          id: plan.id,
+          status: plan.status,
+          reservation_confirm_url: plan.reservationConfirmUrl,
+          ticket_confirm_url: plan.ticketConfirmUrl,
+          steps: [],
+          already_booked: true,
+        });
+        return;
+      }
+
+      const option = plan.selectedOption as DatePlanOption;
+      let contactName = request.body?.contact_name;
+      let contactPhone = request.body?.contact_phone;
+      if ((!contactName || !contactPhone) && plan.note) {
+        try {
+          const parsed = JSON.parse(plan.note) as {
+            contact_name?: string;
+            contact_phone?: string;
+          };
+          contactName = contactName || parsed.contact_name;
+          contactPhone = contactPhone || parsed.contact_phone;
+        } catch {
+          // ignore
+        }
+      }
+      if (!contactName || !contactPhone) {
+        reply.code(400).send({ error: "contact_required", message: "需要称呼和电话才能订位" });
+        return;
+      }
+
       const client = buildAssistantHttpClient({
         apiBaseUrl: options.apiBaseUrl,
         clientToken: token,
-        traceId,
+        traceId: plan.traceId,
         fetchImpl: options.fetchImpl,
       });
 
@@ -118,8 +235,8 @@ export function registerAssistantPlanRoutes(
         client,
         option,
         contact: {
-          contact_name: request.body.contact_name,
-          contact_phone: request.body.contact_phone,
+          contact_name: contactName,
+          contact_phone: contactPhone,
         },
         fetchImpl: options.fetchImpl,
         apiBaseUrl: options.apiBaseUrl,
@@ -134,33 +251,26 @@ export function registerAssistantPlanRoutes(
         return;
       }
 
-      const [plan] = await db
-        .insert(assistantPlans)
-        .values({
-          traceId,
-          clientId: auth.client.id,
-          requirements: request.body.requirements,
-          options: request.body.options ?? [option],
-          selectedIndex: request.body.selected_index ?? 0,
-          selectedOption: option,
+      const [updated] = await db
+        .update(assistantPlans)
+        .set({
           reservationId: book.reservation_id,
           reservationConfirmUrl: book.reservation_confirm_url,
           ticketOrderId: book.ticket_order_id,
           ticketConfirmUrl: book.ticket_confirm_url,
           status: "pending_confirm",
-          createdAt: now(),
           updatedAt: now(),
         })
+        .where(eq(assistantPlans.id, plan.id))
         .returning();
 
-      reply.code(201).send({
-        id: plan!.id,
-        status: plan!.status,
-        trace_id: plan!.traceId,
-        reservation_confirm_url: plan!.reservationConfirmUrl,
-        ticket_confirm_url: plan!.ticketConfirmUrl,
+      reply.send({
+        id: updated!.id,
+        status: updated!.status,
+        reservation_confirm_url: updated!.reservationConfirmUrl,
+        ticket_confirm_url: updated!.ticketConfirmUrl,
         steps: book.steps,
-        plan_url: `${options.webBaseUrl.replace(/\/$/, "")}/assistant/plan/${plan!.id}`,
+        already_booked: false,
       });
     },
   );

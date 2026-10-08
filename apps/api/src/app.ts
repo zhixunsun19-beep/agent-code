@@ -141,6 +141,7 @@ export function buildApp(options: BuildAppOptions = {}) {
     registerAssistantRoutes(app, {
       chatModel: options.chatModel ?? createFakeChatModel(),
       apiBaseUrl: options.apiBaseUrl ?? DEFAULT_API_BASE_URL,
+      webBaseUrl: options.webBaseUrl ?? DEFAULT_WEB_BASE_URL,
       db: options.db,
       fetchImpl: options.assistantFetch,
       clientTokenOverride: options.assistantClientToken,

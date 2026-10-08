@@ -1,5 +1,6 @@
 /**
- * 私人助理回复兜底（C21f / C21g）：去掉「演示数据」、日期追问守卫、状态中文化。
+ * 私人助理回复兜底（C21f / C21g / C21h）：
+ * 去掉「演示数据」、日期追问守卫、状态中文化、Markdown 表格、菜名「（演示）」。
  */
 
 const DEMO_PHRASE = /演示数据|演示用/g;
@@ -39,6 +40,7 @@ export function replaceInternalStatusWords(text: string): string {
 export function stripDemoPhrases(text: string): string {
   return text
     .replace(DEMO_PHRASE, "")
+    .replace(/（演示）|\(演示\)/g, "")
     .replace(/（\s*）/g, "")
     .replace(/\(\s*\)/g, "")
     .replace(/[ \t]+\n/g, "\n")
@@ -48,6 +50,33 @@ export function stripDemoPhrases(text: string): string {
 /** 不渲染 Markdown 时去掉残留 ** */
 export function stripMarkdownArtifacts(text: string): string {
   return text.replace(/\*\*/g, "").replace(/__/g, "");
+}
+
+/**
+ * Markdown 表格行 → 短行文字（去掉 | 与分隔行）。
+ * 例：`| 菜 | 价 |` / `|---|---|` → `菜 价`
+ */
+export function stripMarkdownTables(text: string): string {
+  const lines = text.split("\n");
+  const out: string[] = [];
+  for (const line of lines) {
+    const trimmed = line.trim();
+    // 分隔行 |---|---|
+    if (/^\|?[\s:-]*\|[\s|:-]*$/.test(trimmed) && trimmed.includes("-")) {
+      continue;
+    }
+    if (trimmed.includes("|")) {
+      const cells = trimmed
+        .split("|")
+        .map((c) => c.trim())
+        .filter((c) => c.length > 0 && !/^-+$/.test(c));
+      if (cells.length === 0) continue;
+      out.push(cells.join(" "));
+      continue;
+    }
+    out.push(line);
+  }
+  return out.join("\n").replace(/\n{3,}/g, "\n\n").trim();
 }
 
 export function asksUserForDate(text: string): boolean {
@@ -71,8 +100,45 @@ export function limitToOneQuestion(text: string): string {
   });
 }
 
+/**
+ * 若模型编的金额与店家权威数字不一致，用店家数字替换常见「约 N 元」表述。
+ * 权威金额单位：分 → 展示元。
+ */
+export function alignReplyAmountsToAuthority(
+  text: string,
+  authority: { totalYuan?: number; perCapitaYuan?: number },
+): string {
+  let out = text;
+  if (authority.totalYuan != null && Number.isFinite(authority.totalYuan)) {
+    const y = authority.totalYuan;
+    // 粗替换明显离谱的「合计/总价 … 元」；保留店家数字时由调用方拼好正文更稳
+    out = out.replace(
+      /(合计|总价|一共|总共)[^\n]{0,12}?(\d+(?:\.\d+)?)\s*元/g,
+      (full, label, num) => {
+        const n = Number(num);
+        if (Math.abs(n - y) > 0.5) {
+          return `${label} ${y} 元`;
+        }
+        return full;
+      },
+    );
+  }
+  if (authority.perCapitaYuan != null && Number.isFinite(authority.perCapitaYuan)) {
+    const y = authority.perCapitaYuan;
+    out = out.replace(/人均[约]?[^\n]{0,8}?(\d+(?:\.\d+)?)\s*元/g, (full, num) => {
+      const n = Number(num);
+      if (Math.abs(n - y) > 0.5) {
+        return `人均约 ${y} 元`;
+      }
+      return full;
+    });
+  }
+  return out;
+}
+
 export function sanitizeAssistantReply(text: string, options?: { stripBold?: boolean }): string {
   let out = stripDemoPhrases(text);
+  out = stripMarkdownTables(out);
   out = replaceInternalStatusWords(out);
   if (options?.stripBold !== false) {
     // 前端会渲染 Markdown；服务端仍去掉多余 ** 对，避免双星号残留成噪音时可关
