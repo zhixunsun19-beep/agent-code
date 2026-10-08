@@ -4,9 +4,27 @@ import { FormEvent, useEffect, useState } from "react";
 
 type Bubble = { role: "user" | "assistant"; content: string };
 
+type PlanOptionCard = {
+  id: string;
+  summary_lines: string[];
+  total_cents: number;
+  within_budget: boolean;
+  over_budget_cents: number;
+  dinner_start: string;
+  show_start: string;
+  walk_minutes: number;
+  restaurant_name: string;
+  film_title: string;
+};
+
 const CONTACT_KEY = "assistant_contact_v1";
 
 type Contact = { name: string; phone: string };
+
+function formatYuan(cents: number): string {
+  const yuan = cents / 100;
+  return Number.isInteger(yuan) ? String(yuan) : yuan.toFixed(2);
+}
 
 function loadContact(): Contact | null {
   if (typeof window === "undefined") return null;
@@ -34,6 +52,7 @@ export function AssistantChatClient() {
   const [busy, setBusy] = useState(false);
   const [statusHint, setStatusHint] = useState<string | null>(null);
   const [traceId, setTraceId] = useState<string | null>(null);
+  const [planOptions, setPlanOptions] = useState<PlanOptionCard[]>([]);
 
   useEffect(() => {
     setContact(loadContact());
@@ -82,6 +101,7 @@ export function AssistantChatClient() {
         message?: string;
         trace_id?: string;
         error?: string;
+        options?: PlanOptionCard[];
       };
       if (!response.ok) {
         setBubbles((prev) => [
@@ -94,6 +114,7 @@ export function AssistantChatClient() {
         return;
       }
       if (body.trace_id) setTraceId(body.trace_id);
+      setPlanOptions(Array.isArray(body.options) ? body.options : []);
       setBubbles((prev) => [
         ...prev,
         { role: "assistant", content: body.reply ?? "（无回复）" },
@@ -168,6 +189,32 @@ export function AssistantChatClient() {
             <pre className="whitespace-pre-wrap font-sans">{bubble.content}</pre>
           </div>
         ))}
+        {planOptions.length > 0 ? (
+          <div className="space-y-2">
+            {planOptions.map((opt, index) => (
+              <div
+                key={opt.id}
+                className="rounded-xl border border-neutral-200 bg-white p-3 text-sm text-neutral-800"
+              >
+                <p className="font-medium">
+                  方案 {index + 1}
+                  {opt.within_budget
+                    ? " · 在预算内"
+                    : ` · 超出 ${formatYuan(opt.over_budget_cents)} 元`}
+                  {` · 合计 ${formatYuan(opt.total_cents)} 元`}
+                </p>
+                <ul className="mt-2 list-disc space-y-1 pl-5">
+                  {opt.summary_lines.map((line) => (
+                    <li key={line}>{line}</li>
+                  ))}
+                </ul>
+                <p className="mt-2 text-xs text-neutral-500">
+                  {opt.restaurant_name} → 步行 {opt.walk_minutes} 分钟 → 《{opt.film_title}》
+                </p>
+              </div>
+            ))}
+          </div>
+        ) : null}
       </div>
       <form onSubmit={onSend} className="flex gap-2">
         <input

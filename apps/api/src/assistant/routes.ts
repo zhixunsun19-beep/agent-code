@@ -1,5 +1,5 @@
 /**
- * 私人助理 HTTP 路由（C21a）。
+ * 私人助理 HTTP 路由（C21a/C21b）。
  * 调别的 Agent 一律经 http-client；本文件可读本地凭证，不 import 商家内部模块。
  */
 
@@ -9,6 +9,7 @@ import type { ChatModel } from "@agent-code/agent-core";
 import type { FastifyInstance } from "fastify";
 
 import { runAssistantChat } from "./chat";
+import { runDatePlanningChat } from "./date-chat";
 import { readAssistantToken } from "./token";
 
 export type AssistantRoutesOptions = {
@@ -20,11 +21,12 @@ export type AssistantRoutesOptions = {
   fetchImpl?: typeof fetch;
   /** 测试可直接注入凭证，跳过文件/环境 */
   clientTokenOverride?: string | null;
+  /** 可注入时钟（UTC+8 业务） */
+  now?: () => Date;
 };
 
 function resolveRepoRoot(explicit?: string): string {
   if (explicit) return explicit;
-  // apps/api 为 cwd 时上两级是仓库根
   return path.resolve(process.cwd(), "../..");
 }
 
@@ -33,6 +35,7 @@ export function registerAssistantRoutes(
   options: AssistantRoutesOptions,
 ): void {
   const repoRoot = resolveRepoRoot(options.repoRoot);
+  const now = options.now ?? (() => new Date());
 
   app.get("/api/assistant/status", async () => {
     if (options.clientTokenOverride) {
@@ -102,6 +105,49 @@ export function registerAssistantRoutes(
         return;
       }
 
+      // C21b：约会类请求走代码排程；时间价格以代码为准
+      const dated = await runDatePlanningChat({
+        message,
+        chatModel: options.chatModel,
+        apiBaseUrl: options.apiBaseUrl,
+        clientToken: token,
+        fetchImpl: options.fetchImpl,
+        now: now(),
+      });
+      if (dated.reply) {
+        reply.send({
+          reply: dated.reply,
+          model: options.chatModel.modelName,
+          trace_id: dated.traceId,
+          tool_rounds: 0,
+          ask_again: dated.ask_again,
+          requirements: dated.requirements,
+          options: dated.options.map((opt) => ({
+            id: opt.id,
+            summary_lines: opt.summary_lines,
+            dinner_start: opt.dinner_start,
+            dinner_end: opt.dinner_end,
+            show_start: opt.show_start,
+            show_end: opt.show_end,
+            walk_minutes: opt.walk_minutes,
+            total_cents: opt.total_cents,
+            menu_estimate_cents: opt.menu_estimate_cents,
+            ticket_total_cents: opt.ticket_total_cents,
+            within_budget: opt.within_budget,
+            over_budget_cents: opt.over_budget_cents,
+            restaurant_name: opt.restaurant_name,
+            film_title: opt.film_title,
+            restaurant_agent_id: opt.restaurant_agent_id,
+            cinema_agent_id: opt.cinema_agent_id,
+            showtime_id: opt.showtime_id,
+            seat_labels: opt.seat_labels,
+            restaurant_merchant_id: opt.restaurant_merchant_id,
+            cinema_merchant_id: opt.cinema_merchant_id,
+          })),
+        });
+        return;
+      }
+
       const contactHint =
         request.body.contact_name && request.body.contact_phone
           ? `用户称呼：${request.body.contact_name}；联系电话：${request.body.contact_phone}（订位/锁座时使用）。`
@@ -122,6 +168,7 @@ export function registerAssistantRoutes(
         model: result.model,
         trace_id: result.traceId,
         tool_rounds: result.toolRounds,
+        options: [],
       });
     },
   );

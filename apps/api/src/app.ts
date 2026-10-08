@@ -139,6 +139,7 @@ export function buildApp(options: BuildAppOptions = {}) {
       fetchImpl: options.assistantFetch,
       clientTokenOverride: options.assistantClientToken,
       repoRoot: options.repoRoot,
+      now: options.externalNow,
     });
   }
 
