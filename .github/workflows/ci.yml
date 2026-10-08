@@ -41,6 +41,8 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
+      - run: pnpm check:assistant-secrets
+
       - run: pnpm typecheck
 
       - run: pnpm db:migrate

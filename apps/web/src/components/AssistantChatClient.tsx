@@ -1,8 +1,16 @@
 "use client";
 
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 
-type Bubble = { role: "user" | "assistant"; content: string };
+import { SimpleMarkdown } from "./SimpleMarkdown";
+
+type Bubble = {
+  role: "user" | "assistant";
+  content: string;
+  elapsedSec?: number | null;
+  errorKind?: "busy" | "timeout" | "network" | null;
+  retryPayload?: string | null;
+};
 
 type PlanOptionCard = {
   id: string;
@@ -60,11 +68,14 @@ export function AssistantChatClient() {
   const [message, setMessage] = useState("");
   const [bubbles, setBubbles] = useState<Bubble[]>([]);
   const [busy, setBusy] = useState(false);
+  const [waitSec, setWaitSec] = useState(0);
   const [statusHint, setStatusHint] = useState<string | null>(null);
   const [traceId, setTraceId] = useState<string | null>(null);
+  const [conversationId, setConversationId] = useState<string | null>(null);
   const [planOptions, setPlanOptions] = useState<PlanOptionCard[]>([]);
   const [requirements, setRequirements] = useState<Record<string, unknown> | null>(null);
   const [selecting, setSelecting] = useState(false);
+  const waitTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   useEffect(() => {
     setContact(loadContact());
@@ -78,6 +89,12 @@ export function AssistantChatClient() {
       .catch(() => {
         setStatusHint("无法连接助手服务");
       });
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (waitTimerRef.current) clearInterval(waitTimerRef.current);
+    };
   }, []);
 
   function onSaveContact(event: FormEvent) {
@@ -105,7 +122,11 @@ export function AssistantChatClient() {
           trace_id: traceId,
         }),
       });
-      const body = (await response.json()) as { plan_url?: string; message?: string; error?: string };
+      const body = (await response.json()) as {
+        plan_url?: string;
+        message?: string;
+        error?: string;
+      };
       if (!response.ok) {
         setBubbles((prev) => [
           ...prev,
@@ -123,15 +144,21 @@ export function AssistantChatClient() {
     }
   }
 
-    async function onSend(event: FormEvent) {
-    event.preventDefault();
-    const text = message.trim();
+  async function sendText(text: string, opts?: { isRetry?: boolean }) {
     if (!text || busy) return;
     setBusy(true);
-    setMessage("");
-    const history = bubbles.map((b) => ({ role: b.role, content: b.content }));
-    setBubbles((prev) => [...prev, { role: "user", content: text }]);
+    setWaitSec(0);
+    if (waitTimerRef.current) clearInterval(waitTimerRef.current);
+    waitTimerRef.current = setInterval(() => {
+      setWaitSec((s) => s + 1);
+    }, 1000);
 
+    const history = bubbles.map((b) => ({ role: b.role, content: b.content }));
+    if (!opts?.isRetry) {
+      setBubbles((prev) => [...prev, { role: "user", content: text }]);
+    }
+
+    const started = Date.now();
     try {
       const response = await fetch("/api/assistant/chat", {
         method: "POST",
@@ -141,47 +168,117 @@ export function AssistantChatClient() {
           history,
           contact_name: contact?.name,
           contact_phone: contact?.phone,
+          conversation_id: conversationId,
+          requirements,
+          trace_id: traceId,
         }),
       });
-      const body = (await response.json()) as {
+
+      const rawText = await response.text();
+      type ChatResponseBody = {
         reply?: string;
         message?: string;
         trace_id?: string;
+        conversation_id?: string;
         error?: string;
         options?: PlanOptionCard[];
         requirements?: Record<string, unknown> | null;
+        elapsed_ms?: number;
       };
-      if (!response.ok) {
+      let body: ChatResponseBody | null = null;
+      try {
+        body = rawText ? (JSON.parse(rawText) as ChatResponseBody) : null;
+      } catch {
+        body = null;
+      }
+
+      const elapsedSec = Math.max(
+        1,
+        Math.round((body?.elapsed_ms ?? Date.now() - started) / 1000),
+      );
+
+      if (!body) {
         setBubbles((prev) => [
           ...prev,
           {
             role: "assistant",
-            content: body.message ?? body.error ?? "请求失败，请稍后再试",
+            content: "这次想得太久被打断了，点重试",
+            elapsedSec,
+            errorKind: "timeout",
+            retryPayload: text,
           },
         ]);
         return;
       }
+
+      if (!response.ok) {
+        const kind = body.error === "assistant_busy" ? "busy" : "network";
+        setBubbles((prev) => [
+          ...prev,
+          {
+            role: "assistant",
+            content:
+              body.message ??
+              (kind === "busy"
+                ? "刚才去问商家时卡住了，我再帮你试一次就好"
+                : "请求失败，请稍后再试"),
+            elapsedSec,
+            errorKind: kind,
+            retryPayload: text,
+          },
+        ]);
+        return;
+      }
+
       if (body.trace_id) setTraceId(body.trace_id);
+      if (body.conversation_id) setConversationId(body.conversation_id);
       setPlanOptions(Array.isArray(body.options) ? body.options : []);
       setRequirements(body.requirements ?? null);
       setBubbles((prev) => [
         ...prev,
-        { role: "assistant", content: body.reply ?? "（无回复）" },
+        {
+          role: "assistant",
+          content: body.reply ?? "（无回复）",
+          elapsedSec,
+          errorKind: null,
+          retryPayload: null,
+        },
       ]);
     } catch {
       setBubbles((prev) => [
         ...prev,
-        { role: "assistant", content: "网络异常，请稍后再试" },
+        {
+          role: "assistant",
+          content: "刚才去问商家时卡住了，我再帮你试一次就好",
+          elapsedSec: Math.max(1, Math.round((Date.now() - started) / 1000)),
+          errorKind: "busy",
+          retryPayload: text,
+        },
       ]);
     } finally {
+      if (waitTimerRef.current) {
+        clearInterval(waitTimerRef.current);
+        waitTimerRef.current = null;
+      }
       setBusy(false);
+      setWaitSec(0);
     }
+  }
+
+  async function onSend(event: FormEvent) {
+    event.preventDefault();
+    const text = message.trim();
+    if (!text || busy) return;
+    setMessage("");
+    await sendText(text);
   }
 
   if (!contact) {
     return (
       <form onSubmit={onSaveContact} className="space-y-3 rounded-xl border border-neutral-200 p-4">
-        <p className="text-sm text-neutral-700">首次使用请填称呼和电话（订位、锁座要用，存在本机浏览器）。</p>
+        <p className="text-sm text-neutral-700">
+          首次使用请填称呼和电话（订位、锁座要用，存在本机浏览器）。
+        </p>
         {statusHint ? <p className="text-sm text-amber-700">{statusHint}</p> : null}
         <label className="block text-sm">
           称呼
@@ -203,10 +300,7 @@ export function AssistantChatClient() {
             required
           />
         </label>
-        <button
-          type="submit"
-          className="rounded bg-neutral-900 px-4 py-2 text-sm text-white"
-        >
+        <button type="submit" className="rounded bg-neutral-900 px-4 py-2 text-sm text-white">
           开始
         </button>
       </form>
@@ -235,9 +329,30 @@ export function AssistantChatClient() {
                 : "mr-auto max-w-[85%] rounded-2xl bg-white px-3 py-2 text-sm text-neutral-800 shadow-sm"
             }
           >
-            <pre className="whitespace-pre-wrap font-sans">{bubble.content}</pre>
+            {bubble.role === "assistant" ? (
+              <SimpleMarkdown text={bubble.content} />
+            ) : (
+              <pre className="whitespace-pre-wrap font-sans">{bubble.content}</pre>
+            )}
+            {bubble.role === "assistant" && bubble.elapsedSec != null ? (
+              <p className="mt-1 text-[11px] text-neutral-400">用时 {bubble.elapsedSec} 秒</p>
+            ) : null}
+            {bubble.role === "assistant" && bubble.retryPayload ? (
+              <button
+                type="button"
+                className="mt-2 text-xs text-neutral-600 underline"
+                onClick={() => void sendText(bubble.retryPayload!, { isRetry: true })}
+              >
+                重试
+              </button>
+            ) : null}
           </div>
         ))}
+        {busy ? (
+          <p className="text-xs text-neutral-500">
+            正在帮你问商场、餐厅、影院…（已等 {waitSec} 秒）
+          </p>
+        ) : null}
         {planOptions.length > 0 ? (
           <div className="space-y-2">
             {planOptions.map((opt, index) => (
