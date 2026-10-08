@@ -114,6 +114,7 @@ export function buildApp(options: BuildAppOptions = {}) {
       db: options.db,
       chatModel: options.chatModel ?? createFakeChatModel(),
       webBaseUrl: options.webBaseUrl ?? DEFAULT_WEB_BASE_URL,
+      apiBaseUrl: options.apiBaseUrl ?? DEFAULT_API_BASE_URL,
       rateLimiter: options.externalRateLimiter,
       now: options.externalNow,
     });

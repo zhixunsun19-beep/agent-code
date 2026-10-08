@@ -20,6 +20,13 @@ import {
   registerExternalSkillHandler,
   type ExternalSkillContext,
 } from "./external-skills";
+import {
+  handleGetMallInfo,
+  handleGetMerchant,
+  handleMallAsk,
+  handleSearchMerchants,
+  handleWalkingMinutes,
+} from "./mall-skills";
 import { getRestaurantMenu } from "./menu";
 import {
   createReservationRequest,
@@ -135,6 +142,9 @@ export async function handleAsk(
 ): Promise<{ status: number; body: Record<string, unknown> }> {
   if (context.businessType === "cinema") {
     return handleCinemaAsk(args, context);
+  }
+  if (context.businessType === "mall") {
+    return handleMallAsk(args, context);
   }
 
   const restaurantId = requireRestaurantId(context);
@@ -294,9 +304,10 @@ export async function handleRequestExchange(
 }
 
 export type ActiveVenueAgent = {
-  businessType: "restaurant" | "cinema";
+  businessType: "restaurant" | "cinema" | "mall";
   restaurantId: string | null;
   cinemaId: string | null;
+  mallId: string | null;
 };
 
 /**
@@ -311,6 +322,7 @@ export async function loadActiveVenueAgent(
     .select({
       restaurantId: agents.restaurantId,
       cinemaId: agents.cinemaId,
+      mallId: agents.mallId,
       kind: agents.kind,
       status: agents.status,
       businessType: agents.businessType,
@@ -327,6 +339,7 @@ export async function loadActiveVenueAgent(
     businessType: row.businessType,
     restaurantId: row.restaurantId,
     cinemaId: row.cinemaId,
+    mallId: row.mallId,
   };
 }
 
@@ -360,4 +373,9 @@ export function ensureBuiltinExternalSkillsRegistered(): void {
   registerExternalSkillHandler("get_ticket_status", handleGetTicketStatus);
   registerExternalSkillHandler("request_refund", handleRequestRefund);
   registerExternalSkillHandler("request_exchange", handleRequestExchange);
+
+  registerExternalSkillHandler("search_merchants", handleSearchMerchants);
+  registerExternalSkillHandler("get_merchant", handleGetMerchant);
+  registerExternalSkillHandler("walking_minutes", handleWalkingMinutes);
+  registerExternalSkillHandler("get_mall_info", handleGetMallInfo);
 }

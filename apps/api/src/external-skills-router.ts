@@ -20,6 +20,8 @@ export type ExternalSkillsRouterOptions = {
   db: Db;
   chatModel: ChatModel;
   webBaseUrl: string;
+  /** Agent Card / 商场 ask 拼 card_url 用的 API 根 */
+  apiBaseUrl: string;
   /** 可注入限流器（测试用） */
   rateLimiter?: RateLimiter;
   /** 可注入时钟 */
@@ -35,7 +37,7 @@ export function registerExternalSkillsRoutes(
 ): void {
   ensureBuiltinExternalSkillsRegistered();
 
-  const { db, chatModel, webBaseUrl } = options;
+  const { db, chatModel, webBaseUrl, apiBaseUrl } = options;
   const rateLimiter = options.rateLimiter ?? createRateLimiter();
   const now = options.now ?? (() => new Date());
 
@@ -184,9 +186,11 @@ export function registerExternalSkillsRoutes(
           businessType: venue.businessType,
           restaurantId: venue.restaurantId,
           cinemaId: venue.cinemaId,
+          mallId: venue.mallId,
           clientId: client.id,
           chatModel,
           webBaseUrl,
+          apiBaseUrl,
           now: now(),
         });
 
