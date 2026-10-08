@@ -662,9 +662,14 @@ export const externalCalls = pgTable(
     result: externalCallResultEnum('result').notNull(),
     rejectReason: text('reject_reason'),
     durationMs: integer('duration_ms'),
+    /** 调用方传入的追踪编号（C21a）；可空，不带也照常工作 */
+    traceId: text('trace_id'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
-  (table) => [index('external_calls_created_at_idx').on(table.createdAt)],
+  (table) => [
+    index('external_calls_created_at_idx').on(table.createdAt),
+    index('external_calls_trace_id_idx').on(table.traceId),
+  ],
 );
 
 export type ExternalClient = typeof externalClients.$inferSelect;

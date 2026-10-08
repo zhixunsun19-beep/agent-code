@@ -28,6 +28,20 @@ export type ExternalSkillsRouterOptions = {
   now?: () => Date;
 };
 
+
+/** 从请求头取 X-Trace-Id；空白或过长视为未提供 */
+function readTraceId(headers: Record<string, unknown>): string | null {
+  const raw = headers["x-trace-id"];
+  if (typeof raw !== "string") {
+    return null;
+  }
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 128) {
+    return null;
+  }
+  return trimmed;
+}
+
 const bodyAjv = new Ajv({ coerceTypes: false, removeAdditional: false, useDefaults: true });
 addFormats(bodyAjv);
 
@@ -64,6 +78,7 @@ export function registerExternalSkillsRoutes(
       const started = Date.now();
       const { agentId, skill } = request.params;
       const args = (request.body ?? {}) as Record<string, unknown>;
+      const traceId = readTraceId(request.headers as Record<string, unknown>);
 
       const venue = await loadActiveVenueAgent(db, agentId);
       if (!venue) {
@@ -77,6 +92,7 @@ export function registerExternalSkillsRoutes(
           result: "rejected",
           rejectReason: "agent_not_found",
           durationMs: Date.now() - started,
+          traceId,
         });
         reply.code(404).send({ error: "agent_not_found" });
         return;
@@ -98,6 +114,7 @@ export function registerExternalSkillsRoutes(
           result: "rejected",
           rejectReason: reason,
           durationMs: Date.now() - started,
+          traceId,
         });
         reply.code(401).send({ error: "unauthorized" });
         return;
@@ -114,6 +131,7 @@ export function registerExternalSkillsRoutes(
           result: "rejected",
           rejectReason: "rate_limited",
           durationMs: Date.now() - started,
+          traceId,
         });
         reply.code(429).send({ error: "rate_limited" });
         return;
@@ -130,6 +148,7 @@ export function registerExternalSkillsRoutes(
           result: "rejected",
           rejectReason: "skill_not_found",
           durationMs: Date.now() - started,
+          traceId,
         });
         reply.code(404).send({ error: "skill_not_found" });
         return;
@@ -144,6 +163,7 @@ export function registerExternalSkillsRoutes(
           result: "rejected",
           rejectReason: "skill_forbidden",
           durationMs: Date.now() - started,
+          traceId,
         });
         reply.code(403).send({ error: "skill_forbidden" });
         return;
@@ -159,6 +179,7 @@ export function registerExternalSkillsRoutes(
           result: "rejected",
           rejectReason: "invalid_arguments",
           durationMs: Date.now() - started,
+          traceId,
         });
         reply.code(400).send({ error: "invalid_arguments" });
         return;
@@ -174,6 +195,7 @@ export function registerExternalSkillsRoutes(
           result: "error",
           rejectReason: "handler_missing",
           durationMs: Date.now() - started,
+          traceId,
         });
         reply.code(500).send({ error: "internal_error" });
         return;
@@ -208,6 +230,7 @@ export function registerExternalSkillsRoutes(
                 ? outcome.body.error
                 : "rejected",
           durationMs: Date.now() - started,
+          traceId,
         });
 
         reply.code(outcome.status).send(outcome.body);
@@ -221,6 +244,7 @@ export function registerExternalSkillsRoutes(
           result: "error",
           rejectReason: "internal_error",
           durationMs: Date.now() - started,
+          traceId,
         });
         reply.code(500).send({ error: "internal_error" });
       }

@@ -6,6 +6,7 @@ import Fastify from "fastify";
 
 import { registerAdminRoutes } from "./admin";
 import { registerAgentCardRoutes } from "./agent-card";
+import { registerAssistantRoutes } from "./assistant/routes";
 import { registerCodeRoutes } from "./codes";
 import { registerConversationRoutes } from "./conversation";
 import type { RateLimiter } from "./external-rate-limit";
@@ -37,6 +38,12 @@ export type BuildAppOptions = {
   externalRateLimiter?: RateLimiter;
   /** 外部能力可注入时钟 */
   externalNow?: () => Date;
+  /** 私人助理对外 HTTP 的 fetch（测试用 inject 模拟） */
+  assistantFetch?: typeof fetch;
+  /** 私人助理凭证覆盖（测试用） */
+  assistantClientToken?: string | null;
+  /** 仓库根目录（读 .local/assistant-token） */
+  repoRoot?: string;
 };
 
 /**
@@ -125,6 +132,13 @@ export function buildApp(options: BuildAppOptions = {}) {
     registerTicketConfirmRoutes(app, {
       db: options.db,
       now: options.externalNow,
+    });
+    registerAssistantRoutes(app, {
+      chatModel: options.chatModel ?? createFakeChatModel(),
+      apiBaseUrl: options.apiBaseUrl ?? DEFAULT_API_BASE_URL,
+      fetchImpl: options.assistantFetch,
+      clientTokenOverride: options.assistantClientToken,
+      repoRoot: options.repoRoot,
     });
   }
 

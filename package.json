@@ -16,7 +16,8 @@
     "db:seed": "tsx database/seeds/seed.ts",
     "demo:agent": "tsx scripts/demo-agent.ts",
     "demo:cinema": "tsx scripts/demo-cinema.ts",
-    "demo:mall": "tsx scripts/demo-mall.ts"
+    "demo:mall": "tsx scripts/demo-mall.ts",
+    "assistant:init": "tsx scripts/assistant-init.ts"
   },
   "devDependencies": {
     "@agent-code/db": "workspace:*",
