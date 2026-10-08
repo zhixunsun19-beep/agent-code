@@ -324,11 +324,12 @@ export const agents = pgTable(
     ),
     check(
       'agents_business_type_check',
+      // mall 用 ::text：与迁移一致，避免 ADD VALUE 同事务未提交时不能写 enum 字面量
       sql`(
         (${table.kind} = 'table' AND ${table.businessType} IS NULL AND ${table.cinemaId} IS NULL AND ${table.restaurantId} IS NOT NULL AND ${table.mallId} IS NULL)
         OR (${table.kind} = 'venue' AND ${table.businessType} = 'restaurant' AND ${table.restaurantId} IS NOT NULL AND ${table.cinemaId} IS NULL)
         OR (${table.kind} = 'venue' AND ${table.businessType} = 'cinema' AND ${table.cinemaId} IS NOT NULL AND ${table.restaurantId} IS NULL)
-        OR (${table.kind} = 'venue' AND ${table.businessType} = 'mall' AND ${table.mallId} IS NOT NULL AND ${table.restaurantId} IS NULL AND ${table.cinemaId} IS NULL)
+        OR (${table.kind} = 'venue' AND ${table.businessType}::text = 'mall' AND ${table.mallId} IS NOT NULL AND ${table.restaurantId} IS NULL AND ${table.cinemaId} IS NULL)
       )`,
     ),
   ],
