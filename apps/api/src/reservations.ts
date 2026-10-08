@@ -281,6 +281,8 @@ export async function createReservationRequest(
 
   const token = generateConfirmToken();
   const tokenHash = hashConfirmToken(token);
+  const phone = contactPhone.trim();
+  const name = contactName.trim();
 
   try {
     const created = await db.transaction(async (tx) => {
@@ -290,6 +292,31 @@ export async function createReservationRequest(
       );
 
       await expirePendingReservations(tx as unknown as Db, { restaurantId }, now);
+
+      // C21g 判重：同一调用方、同一家店、同一时间、同一电话，已有「等确认」则返回原条
+      // 字段：sourceClientId + restaurantId + reservedFor + contactPhone + status=pending_confirm
+      const [existing] = await tx
+        .select()
+        .from(reservations)
+        .where(
+          and(
+            eq(reservations.restaurantId, restaurantId),
+            eq(reservations.reservedFor, reservedFor),
+            eq(reservations.contactPhone, phone),
+            eq(reservations.status, "pending_confirm"),
+            eq(reservations.sourceClientId, clientId),
+          ),
+        )
+        .limit(1);
+
+      if (existing) {
+        // 库中只存哈希，无法还原原确认链接明文；换发令牌并更新哈希，编号不变
+        await tx
+          .update(reservations)
+          .set({ confirmTokenHash: tokenHash, updatedAt: now })
+          .where(eq(reservations.id, existing.id));
+        return { row: { ...existing, confirmTokenHash: tokenHash }, deduped: true as const };
+      }
 
       const [restaurant] = await tx
         .select()
@@ -320,8 +347,8 @@ export async function createReservationRequest(
           restaurantId,
           partySize,
           reservedFor,
-          contactName: contactName.trim(),
-          contactPhone: contactPhone.trim(),
+          contactName: name,
+          contactPhone: phone,
           note: note?.trim() || null,
           status: "pending_confirm",
           confirmTokenHash: tokenHash,
@@ -331,7 +358,7 @@ export async function createReservationRequest(
         })
         .returning();
 
-      return { row };
+      return { row, deduped: false as const };
     });
 
     if ("error" in created) {
@@ -339,7 +366,7 @@ export async function createReservationRequest(
     }
 
     return {
-      status: 201,
+      status: created.deduped ? 200 : 201,
       body: {
         reservation_id: created.row!.id,
         status: "pending_confirm",
@@ -347,6 +374,7 @@ export async function createReservationRequest(
         reserved_for: created.row!.reservedFor.toISOString(),
         party_size: created.row!.partySize,
         expires_in_seconds: expiresInSeconds(RESERVATION_PENDING_TTL_MS),
+        ...(created.deduped ? { deduped: true } : {}),
       },
     };
   } catch (error) {

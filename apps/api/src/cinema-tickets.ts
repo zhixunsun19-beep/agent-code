@@ -233,6 +233,9 @@ export async function holdSeats(
 
   const token = generateConfirmToken();
   const tokenHash = hashConfirmToken(token);
+  const phone = input.contactPhone.trim();
+  const name = input.contactName.trim();
+  const seatsKey = [...seats].sort().join(",");
 
   try {
     const created = await db.transaction(async (tx) => {
@@ -240,6 +243,34 @@ export async function holdSeats(
       await tx.execute(sql`select id from showtimes where id = ${input.showtimeId} for update`);
 
       await expirePendingTicketOrders(tx as unknown as Db, { showtimeId: input.showtimeId }, now);
+
+      // C21g 判重：同一调用方、同一场次、同样座位、未过期 pending → 返回原条
+      // 字段：sourceClientId + showtimeId + seats（集合相等）+ status=pending_confirm
+      const pendingSameShow = await tx
+        .select()
+        .from(ticketOrders)
+        .where(
+          and(
+            eq(ticketOrders.showtimeId, input.showtimeId),
+            eq(ticketOrders.sourceClientId, input.clientId),
+            eq(ticketOrders.status, "pending_confirm"),
+          ),
+        );
+      const existing = pendingSameShow.find((row) => {
+        const key = [...(row.seats ?? [])].map((s) => s.toUpperCase()).sort().join(",");
+        return key === seatsKey;
+      });
+      if (existing) {
+        await tx
+          .update(ticketOrders)
+          .set({ confirmTokenHash: tokenHash, updatedAt: now })
+          .where(eq(ticketOrders.id, existing.id));
+        return {
+          ok: true as const,
+          row: { ...existing, confirmTokenHash: tokenHash },
+          deduped: true as const,
+        };
+      }
 
       const [show] = await tx
         .select({
@@ -341,8 +372,8 @@ export async function holdSeats(
           seatCount: seats.length,
           totalCents,
           lineItems,
-          contactName: input.contactName.trim(),
-          contactPhone: input.contactPhone.trim(),
+          contactName: name,
+          contactPhone: phone,
           status: "pending_confirm",
           confirmTokenHash: tokenHash,
           sourceClientId: input.clientId,
@@ -351,7 +382,7 @@ export async function holdSeats(
         })
         .returning();
 
-      return { ok: true as const, row: row! };
+      return { ok: true as const, row: row!, deduped: false as const };
     });
 
     if (!created.ok) {
@@ -402,7 +433,7 @@ export async function holdSeats(
     }
 
     return {
-      status: 201,
+      status: created.deduped ? 200 : 201,
       body: {
         order_id: created.row.id,
         status: "pending_confirm",
@@ -415,6 +446,7 @@ export async function holdSeats(
         note: "演示用，不收费",
         id_notes: notes,
         accessible_notes: accessibleNotes,
+        ...(created.deduped ? { deduped: true } : {}),
       },
     };
   } catch (error) {

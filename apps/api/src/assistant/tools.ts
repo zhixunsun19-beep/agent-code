@@ -10,7 +10,10 @@ import {
   wrapMerchantDataPayload,
   type AssistantHttpClient,
 } from "./http-client";
-import { isAssistantAllowedSkill } from "./whitelist";
+import {
+  isAssistantChatSkill,
+  isAssistantPlanActionSkill,
+} from "./whitelist";
 
 export const ASSISTANT_TOOL_DEFINITIONS: ToolDefinition[] = [
   {
@@ -171,12 +174,16 @@ export async function runAssistantTool(
 
   if (name === "call_skill") {
     const skill = String(args.skill ?? "");
-    if (!isAssistantAllowedSkill(skill)) {
+    // C21g：聊天只读；写类能力本地拦下，不发 HTTP
+    if (isAssistantPlanActionSkill(skill) || !isAssistantChatSkill(skill)) {
+      const writeBlocked = isAssistantPlanActionSkill(skill);
       return {
         content: JSON.stringify({
-          error: "skill_not_allowed_locally",
+          error: writeBlocked ? "skill_write_blocked_in_chat" : "skill_not_allowed_locally",
           skill,
-          message: "该能力不在私人助理白名单，未发 HTTP",
+          message: writeBlocked
+            ? "聊天里不能订位、锁座、取消或退票；要订位请在方案页点按钮。未发 HTTP"
+            : "该能力不在私人助理聊天白名单，未发 HTTP",
         }),
         blockedLocally: true,
       };

@@ -12,6 +12,9 @@ import {
 
 export type DateOrder = "eat_then_watch" | "watch_then_eat";
 
+/** 要做的事：只吃饭 / 只看电影 / 都要（C21g） */
+export type DateActivities = "eat_only" | "watch_only" | "both";
+
 export type DateRequirements = {
   date: string; // YYYY-MM-DD UTC+8
   party_size: number;
@@ -26,6 +29,8 @@ export type DateRequirements = {
   order: DateOrder;
   /** 吃饭默认分钟数 */
   dinner_minutes: number;
+  /** 只吃饭 / 只看电影 / 都要；说不清时默认 both */
+  activities: DateActivities;
 };
 
 export type RequirementsParseResult =
@@ -103,6 +108,36 @@ export function inferPartySize(message: string): number | null {
   const four = message.match(/我们四个|四个人|四位/);
   if (four) return 4;
   if (COUPLE_PARTY.test(message)) return 2;
+  return null;
+}
+
+const EAT_ONLY =
+  /就吃饭就行|只吃饭|吃个饭|就吃个饭|只用餐|只订餐|只要吃饭|吃饭就行|就吃饭/;
+const WATCH_ONLY = /只看电影|看个电影|就看电影|只要电影|只看个电影|就看个电影/;
+
+/**
+ * 从用户话推断要做的事。
+ * 「就吃饭就行」「只吃饭」「吃个饭」→ 只吃饭；
+ * 「看个电影」「只看电影」→ 只看电影；
+ * 两样都提到或说「约会」→ 都要；说不清时默认都要。
+ */
+export function inferActivities(message: string): DateActivities {
+  if (EAT_ONLY.test(message)) return "eat_only";
+  if (WATCH_ONLY.test(message)) return "watch_only";
+  const mentionsEat = /吃饭|用餐|订位|餐厅|聚餐|吃个|吃顿/.test(message);
+  const mentionsWatch = /电影|影院|场次|开场|看片/.test(message);
+  if (/约会/.test(message) || (mentionsEat && mentionsWatch)) return "both";
+  if (mentionsEat && !mentionsWatch) return "eat_only";
+  if (mentionsWatch && !mentionsEat) return "watch_only";
+  return "both";
+}
+
+function parseActivitiesRaw(raw: unknown): DateActivities | null {
+  if (raw === "eat_only" || raw === "只吃饭" || raw === "eat-only") return "eat_only";
+  if (raw === "watch_only" || raw === "只看电影" || raw === "watch-only") {
+    return "watch_only";
+  }
+  if (raw === "both" || raw === "都要" || raw === "eat_and_watch") return "both";
   return null;
 }
 
@@ -193,6 +228,11 @@ export function parseDateRequirements(
       ? Math.floor(obj.dinner_minutes)
       : defaultDinnerMinutes();
 
+  const activities =
+    parseActivitiesRaw(obj.activities) ??
+    parseActivitiesRaw(obj.activity) ??
+    "both";
+
   return {
     ok: true,
     requirements: {
@@ -211,6 +251,7 @@ export function parseDateRequirements(
       earliest_show_start: earliest,
       order,
       dinner_minutes,
+      activities,
     },
   };
 }
@@ -247,6 +288,10 @@ export function applyRequirementDefaults(
     defaultedBudget = true;
   }
 
+  if (out.activities == null && out.activity == null) {
+    out.activities = inferActivities(message);
+  }
+
   return { raw: out, defaultedPartySize, defaultedBudget };
 }
 
@@ -277,6 +322,7 @@ export function mergeDateRequirements(
         : previous.earliest_show_start,
     order: next.order ?? previous.order,
     dinner_minutes: next.dinner_minutes || previous.dinner_minutes,
+    activities: next.activities ?? previous.activities ?? "both",
   };
 }
 
@@ -291,6 +337,10 @@ export function extractRequirementPatch(
   const patch: Partial<DateRequirements> = {};
   const party = inferPartySize(message);
   if (party != null) patch.party_size = party;
+
+  if (EAT_ONLY.test(message) || WATCH_ONLY.test(message) || /约会/.test(message)) {
+    patch.activities = inferActivities(message);
+  }
 
   if (/不吃辣|不要辣|忌辣|她不吃辣|他不吃辣/.test(message)) patch.no_spicy = true;
   if (/素食|不吃肉/.test(message)) patch.vegetarian = true;
@@ -355,7 +405,11 @@ export function heuristicExtractRequirements(
   message: string,
   now: Date = new Date(),
 ): Record<string, unknown> {
-  const out: Record<string, unknown> = { date: "今晚", order: "eat_then_watch" };
+  const out: Record<string, unknown> = {
+    date: "今晚",
+    order: "eat_then_watch",
+    activities: inferActivities(message),
+  };
 
   const party = inferPartySize(message);
   if (party != null) out.party_size = party;
@@ -402,7 +456,13 @@ export function applyPatchToRequirements(
 ): RequirementsParseResult {
   const base: Record<string, unknown> = previous
     ? { ...previous }
-    : { date: "今晚", party_size: 2, budget_yuan: 0, order: "eat_then_watch" };
+    : {
+        date: "今晚",
+        party_size: 2,
+        budget_yuan: 0,
+        order: "eat_then_watch",
+        activities: "both",
+      };
   for (const [key, value] of Object.entries(patch)) {
     if (value !== undefined) base[key] = value;
   }

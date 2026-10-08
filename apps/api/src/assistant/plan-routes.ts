@@ -225,17 +225,21 @@ export function registerAssistantPlanRoutes(
       }
 
       let status = plan.status;
-      if (
-        reservation_status === "confirmed" &&
-        ticket_status === "issued" &&
-        status !== "arranged"
-      ) {
+      const activities = (selected as DatePlanOption | null)?.activities ?? "both";
+      const fullyArranged =
+        activities === "eat_only"
+          ? reservation_status === "confirmed"
+          : activities === "watch_only"
+            ? ticket_status === "issued"
+            : reservation_status === "confirmed" && ticket_status === "issued";
+      if (fullyArranged && status !== "arranged") {
         status = "arranged";
         await db
           .update(assistantPlans)
           .set({ status: "arranged", updatedAt: now(), note: null })
           .where(eq(assistantPlans.id, plan.id));
       } else if (
+        activities === "both" &&
         status === "pending_confirm" &&
         ((reservation_status &&
           ["cancelled", "expired"].includes(reservation_status) &&
@@ -430,7 +434,7 @@ export function registerAssistantPlanRoutes(
         return;
       }
 
-      if (needTicket) {
+      if (needTicket && alt.cinema_agent_id && alt.showtime_id) {
         const hold = await client.callSkill(alt.cinema_agent_id, "hold_seats", {
           showtime_id: alt.showtime_id,
           seats: alt.seat_labels,
@@ -455,7 +459,7 @@ export function registerAssistantPlanRoutes(
           .where(eq(assistantPlans.id, plan.id));
       }
 
-      if (needReservation) {
+      if (needReservation && alt.restaurant_agent_id && alt.dinner_start) {
         const reserve = await client.callSkill(
           alt.restaurant_agent_id,
           "create_reservation_request",
@@ -538,7 +542,11 @@ export function registerAssistantPlanRoutes(
         ticketOrderId: plan.ticketOrderId,
       });
 
-      if (refreshed.reservation_status === "confirmed" && plan.reservationId) {
+      if (
+        refreshed.reservation_status === "confirmed" &&
+        plan.reservationId &&
+        selected.restaurant_agent_id
+      ) {
         const cancel = await client.callSkill(
           selected.restaurant_agent_id,
           "request_reservation_cancel",
@@ -567,7 +575,11 @@ export function registerAssistantPlanRoutes(
         }
       }
 
-      if (refreshed.ticket_status === "issued" && plan.ticketOrderId) {
+      if (
+        refreshed.ticket_status === "issued" &&
+        plan.ticketOrderId &&
+        selected.cinema_agent_id
+      ) {
         const refund = await client.callSkill(selected.cinema_agent_id, "request_refund", {
           order_id: plan.ticketOrderId,
         });

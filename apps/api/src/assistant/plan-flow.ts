@@ -1,11 +1,11 @@
 /**
- * 约会方案编排（C21b / C21f）：经 HTTP 查商场/餐厅/影院，代码排时间算钱。
- * C21f：商家请求并行；忌口按标签过滤；排不出时自动放宽并说清原因。
+ * 约会方案编排（C21b / C21f / C21g）：经 HTTP 查商场/餐厅/影院，代码排时间算钱。
+ * C21g：按「只吃饭 / 只看电影 / 都要」组方案；人数进空位与算价；三套尽量换店或时段。
  */
 
 import { addBeijingDays, beijingHm, beijingYmd } from "../beijing-time";
 import type { AssistantHttpClient } from "./http-client";
-import type { DateRequirements } from "./requirements";
+import type { DateActivities, DateRequirements } from "./requirements";
 import {
   buildEatThenWatchTimeline,
   buildWatchThenEatTimeline,
@@ -18,24 +18,29 @@ import {
 
 export type DatePlanOption = {
   id: string;
-  restaurant_agent_id: string;
-  restaurant_merchant_id: string;
-  restaurant_name: string;
+  activities: DateActivities;
+  party_size: number;
+  restaurant_agent_id: string | null;
+  restaurant_merchant_id: string | null;
+  restaurant_name: string | null;
   restaurant_floor: number | null;
-  dinner_start: string;
-  dinner_end: string;
+  dinner_start: string | null;
+  dinner_end: string | null;
+  /** 人均（分） */
+  menu_per_capita_cents: number;
   menu_estimate_cents: number;
+  /** 展示用：人均×人数 + 参考菜名（不带 ×1） */
   menu_summary: string;
-  cinema_agent_id: string;
-  cinema_merchant_id: string;
-  cinema_name: string;
+  cinema_agent_id: string | null;
+  cinema_merchant_id: string | null;
+  cinema_name: string | null;
   cinema_floor: number | null;
   walk_minutes: number;
-  showtime_id: string;
-  film_title: string;
+  showtime_id: string | null;
+  film_title: string | null;
   show_format: string | null;
-  show_start: string;
-  show_end: string;
+  show_start: string | null;
+  show_end: string | null;
   ticket_unit_cents: number;
   ticket_total_cents: number;
   seat_labels: string[];
@@ -43,7 +48,7 @@ export type DatePlanOption = {
   budget_cents: number;
   within_budget: boolean;
   over_budget_cents: number;
-  timeline: DateTimeline;
+  timeline: DateTimeline | null;
   /** 界面展示用大白话摘要（代码生成，不采用模型编造的时间价格） */
   summary_lines: string[];
   /** 本方案相对原条件放宽了什么 */
@@ -59,6 +64,8 @@ export type PlanFlowResult = {
   suggestions: string[];
   /** 并行查询中跳过的商家说明 */
   skipped_notes?: string[];
+  /** 只有一家合适时的说明 */
+  only_one_note?: string | null;
   /** 诊断：为何原条件排不出（给双路方案用） */
   diagnosis?: {
     latest_already_passed?: boolean;
@@ -107,10 +114,6 @@ export function isSpicyMerchant(merchant: { name: string; tags?: string[] }): bo
 }
 
 function buildSummary(option: DatePlanOption): string[] {
-  const floor =
-    option.restaurant_floor != null ? `${option.restaurant_floor} 楼` : "商场内";
-  const cinemaFloor =
-    option.cinema_floor != null ? `${option.cinema_floor} 楼` : "商场内";
   const budgetLine =
     option.budget_cents <= 0
       ? `总价约 ${formatYuanFromCents(option.total_cents)} 元（未设预算，未做比对）`
@@ -118,21 +121,50 @@ function buildSummary(option: DatePlanOption): string[] {
         ? `总价约 ${formatYuanFromCents(option.total_cents)} 元，在预算内`
         : `总价约 ${formatYuanFromCents(option.total_cents)} 元，超出预算 ${formatYuanFromCents(option.over_budget_cents)} 元`;
 
-  const lines =
-    option.timeline.order === "eat_then_watch"
-      ? [
-          `${beijingHmLabel(option.dinner_start)} 到「${option.restaurant_name}」（${floor}）吃饭，大概 ${option.menu_summary}，约 ${formatYuanFromCents(option.menu_estimate_cents)} 元`,
-          `${beijingHmLabel(option.timeline.leaveAtIso)} 出发，步行约 ${option.walk_minutes} 分钟到影院`,
-          `${beijingHmLabel(option.show_start)}–${beijingHmLabel(option.show_end)} 看《${option.film_title}》${option.show_format ? `（${option.show_format}）` : ""}，票价约 ${formatYuanFromCents(option.ticket_total_cents)} 元`,
-          budgetLine,
-        ]
-      : [
-          `${beijingHmLabel(option.show_start)}–${beijingHmLabel(option.show_end)} 在「${option.cinema_name}」（${cinemaFloor}）看《${option.film_title}》，票价约 ${formatYuanFromCents(option.ticket_total_cents)} 元`,
-          `${beijingHmLabel(option.timeline.leaveAtIso)} 出发，步行约 ${option.walk_minutes} 分钟到餐厅`,
-          `${beijingHmLabel(option.dinner_start)} 到「${option.restaurant_name}」吃饭，大概 ${option.menu_summary}，约 ${formatYuanFromCents(option.menu_estimate_cents)} 元`,
-          budgetLine,
-        ];
+  const lines: string[] = [];
 
+  if (option.activities !== "watch_only" && option.dinner_start && option.restaurant_name) {
+    const floor =
+      option.restaurant_floor != null ? `${option.restaurant_floor} 楼` : "商场内";
+    lines.push(
+      `${beijingHmLabel(option.dinner_start)} 到「${option.restaurant_name}」（${floor}）吃饭，${option.menu_summary}`,
+    );
+  }
+
+  if (option.activities === "both" && option.timeline && option.show_start && option.show_end) {
+    if (option.timeline.order === "eat_then_watch") {
+      lines.push(
+        `${beijingHmLabel(option.timeline.leaveAtIso)} 出发，步行约 ${option.walk_minutes} 分钟到影院`,
+      );
+      lines.push(
+        `${beijingHmLabel(option.show_start)}–${beijingHmLabel(option.show_end)} 看《${option.film_title}》${option.show_format ? `（${option.show_format}）` : ""}，单价 ${formatYuanFromCents(option.ticket_unit_cents)} 元 × ${option.party_size} 人 ≈ ${formatYuanFromCents(option.ticket_total_cents)} 元`,
+      );
+    } else {
+      const cinemaFloor =
+        option.cinema_floor != null ? `${option.cinema_floor} 楼` : "商场内";
+      lines.unshift(
+        `${beijingHmLabel(option.show_start)}–${beijingHmLabel(option.show_end)} 在「${option.cinema_name}」（${cinemaFloor}）看《${option.film_title}》，单价 ${formatYuanFromCents(option.ticket_unit_cents)} 元 × ${option.party_size} 人 ≈ ${formatYuanFromCents(option.ticket_total_cents)} 元`,
+      );
+      lines.splice(
+        1,
+        0,
+        `${beijingHmLabel(option.timeline.leaveAtIso)} 出发，步行约 ${option.walk_minutes} 分钟到餐厅`,
+      );
+    }
+  } else if (
+    option.activities === "watch_only" &&
+    option.show_start &&
+    option.show_end &&
+    option.cinema_name
+  ) {
+    const cinemaFloor =
+      option.cinema_floor != null ? `${option.cinema_floor} 楼` : "商场内";
+    lines.push(
+      `${beijingHmLabel(option.show_start)}–${beijingHmLabel(option.show_end)} 在「${option.cinema_name}」（${cinemaFloor}）看《${option.film_title}》，单价 ${formatYuanFromCents(option.ticket_unit_cents)} 元 × ${option.party_size} 人 ≈ ${formatYuanFromCents(option.ticket_total_cents)} 元`,
+    );
+  }
+
+  lines.push(budgetLine);
   if (option.reason_note) lines.push(option.reason_note);
   if (option.relaxed) lines.push(`（已放宽：${option.relaxed}）`);
   return lines;
@@ -162,16 +194,43 @@ type RestaurantBundle = {
   restaurant: Merchant;
   restaurantAgentId: string;
   slots: string[];
-  menuCents: number;
+  perCapitaCents: number;
+  menuEstimateCents: number;
   menuSummary: string;
   walkMinutes: number;
   skipped?: string;
 };
 
+/** 以 2 人一桌估人均，再 × 实际人数；菜名作参考不带 ×1 */
+function buildMenuPricing(
+  recommendBody: {
+    items?: Array<{ name: string; quantity?: number }>;
+    total_cents?: number;
+  } | null,
+  partySize: number,
+): { perCapitaCents: number; menuEstimateCents: number; menuSummary: string } {
+  const baselineParty = 2;
+  const total = Number(recommendBody?.total_cents ?? 0);
+  const perCapitaCents =
+    total > 0 ? Math.round(total / baselineParty) : 0;
+  const menuEstimateCents = perCapitaCents * partySize;
+  const names = (recommendBody?.items ?? [])
+    .map((i) => i.name)
+    .filter(Boolean)
+    .slice(0, 5);
+  const pricePart =
+    perCapitaCents > 0
+      ? `人均约 ${formatYuanFromCents(perCapitaCents)} 元 × ${partySize} 人 ≈ ${formatYuanFromCents(menuEstimateCents)} 元`
+      : "按店内推荐估价";
+  const menuSummary =
+    names.length > 0 ? `${pricePart}（参考：${names.join("、")}）` : pricePart;
+  return { perCapitaCents, menuEstimateCents, menuSummary };
+}
+
 async function loadRestaurantBundle(
   client: AssistantHttpClient,
   mallAgentId: string,
-  cinema: Merchant,
+  cinema: Merchant | null,
   restaurant: Merchant,
   req: DateRequirements,
   budgetCents: number,
@@ -179,35 +238,47 @@ async function loadRestaurantBundle(
   const restaurantAgentId = parseAgentId(restaurant.card_url);
   if (!restaurantAgentId) return null;
 
-  const [availSettled, recommendSettled, walkSettled] = await Promise.allSettled([
+  const tasks: Array<Promise<unknown>> = [
     client.callSkill(restaurantAgentId, "check_availability", {
       date: req.date,
       party_size: req.party_size,
     }),
+    // 用 2 人一桌估人均，避免推荐清单仍按「每样 ×1」低估大桌
     client.callSkill(restaurantAgentId, "recommend_items", {
-      party_size: req.party_size,
-      ...(budgetCents > 0 ? { budget_cents: budgetCents } : {}),
+      party_size: 2,
+      ...(budgetCents > 0
+        ? { budget_cents: Math.round(budgetCents / Math.max(req.party_size, 1)) * 2 }
+        : {}),
       constraints: {
         ...(req.no_spicy ? { no_spicy: true } : {}),
         ...(req.vegetarian ? { vegetarian: true } : {}),
       },
     }),
-    client.walkingMinutes(mallAgentId, {
-      from_merchant_id: restaurant.id,
-      to_merchant_id: cinema.id,
-    }),
-  ]);
+  ];
+  if (cinema) {
+    tasks.push(
+      client.walkingMinutes(mallAgentId, {
+        from_merchant_id: restaurant.id,
+        to_merchant_id: cinema.id,
+      }),
+    );
+  }
 
-  const avail = availSettled.status === "fulfilled" ? availSettled.value : null;
-  const recommend = recommendSettled.status === "fulfilled" ? recommendSettled.value : null;
-  const walkRes = walkSettled.status === "fulfilled" ? walkSettled.value : null;
+  const settled = await Promise.allSettled(tasks);
+  const avail = settled[0]?.status === "fulfilled" ? (settled[0].value as Awaited<ReturnType<AssistantHttpClient["callSkill"]>>) : null;
+  const recommend = settled[1]?.status === "fulfilled" ? (settled[1].value as Awaited<ReturnType<AssistantHttpClient["callSkill"]>>) : null;
+  const walkRes =
+    cinema && settled[2]?.status === "fulfilled"
+      ? (settled[2].value as Awaited<ReturnType<AssistantHttpClient["walkingMinutes"]>>)
+      : null;
 
   if (!avail || avail.status !== 200) {
     return {
       restaurant,
       restaurantAgentId,
       slots: [],
-      menuCents: 0,
+      perCapitaCents: 0,
+      menuEstimateCents: 0,
       menuSummary: "",
       walkMinutes: 3,
       skipped: `「${restaurant.name}」空位没查到，已跳过`,
@@ -215,18 +286,28 @@ async function loadRestaurantBundle(
   }
 
   const slots = (avail.body as { slots?: string[] }).slots ?? [];
-  const menuItems =
+  if (slots.length === 0) {
+    return {
+      restaurant,
+      restaurantAgentId,
+      slots: [],
+      perCapitaCents: 0,
+      menuEstimateCents: 0,
+      menuSummary: "",
+      walkMinutes: 3,
+      skipped: `「${restaurant.name}」${req.date} 坐不下 ${req.party_size} 人`,
+    };
+  }
+
+  const pricing = buildMenuPricing(
     recommend && recommend.status === 200
-      ? ((recommend.body as { items?: Array<{ name: string; quantity: number }> }).items ?? [])
-      : [];
-  const menuCents =
-    recommend && recommend.status === 200
-      ? Number((recommend.body as { total_cents?: number }).total_cents ?? 0)
-      : 0;
-  const menuSummary =
-    menuItems.length > 0
-      ? menuItems.map((i) => `${i.name}×${i.quantity}`).join("、")
-      : "按店内推荐";
+      ? (recommend.body as {
+          items?: Array<{ name: string; quantity?: number }>;
+          total_cents?: number;
+        })
+      : null,
+    req.party_size,
+  );
   const walkMinutes =
     walkRes && walkRes.status === 200
       ? Number((walkRes.body as { minutes?: number }).minutes ?? 3)
@@ -236,13 +317,381 @@ async function loadRestaurantBundle(
     restaurant,
     restaurantAgentId,
     slots,
-    menuCents,
-    menuSummary,
+    perCapitaCents: pricing.perCapitaCents,
+    menuEstimateCents: pricing.menuEstimateCents,
+    menuSummary: pricing.menuSummary,
     walkMinutes,
   };
 }
 
-async function tryBuildOptions(input: {
+/** 三套方案尽量换店，店不够再换时段；去重键 */
+function diversifyOptions(
+  options: DatePlanOption[],
+  maxOptions: number,
+): { selected: DatePlanOption[]; onlyOneNote: string | null } {
+  if (options.length === 0) return { selected: [], onlyOneNote: null };
+
+  const selected: DatePlanOption[] = [];
+  const usedRestaurants = new Set<string>();
+  const usedCombo = new Set<string>();
+
+  const comboKey = (o: DatePlanOption) =>
+    `${o.restaurant_merchant_id ?? "none"}|${o.dinner_start ?? "none"}|${o.showtime_id ?? "none"}`;
+
+  // 先按店去重
+  for (const opt of options) {
+    if (selected.length >= maxOptions) break;
+    const restKey = opt.restaurant_merchant_id ?? opt.cinema_merchant_id ?? opt.id;
+    if (usedRestaurants.has(restKey)) continue;
+    usedRestaurants.add(restKey);
+    usedCombo.add(comboKey(opt));
+    selected.push(opt);
+  }
+
+  // 店不够再换时段（不同 dinner_start / showtime）
+  for (const opt of options) {
+    if (selected.length >= maxOptions) break;
+    const key = comboKey(opt);
+    if (usedCombo.has(key)) continue;
+    // 同一店不同时段可以
+    const sameRestSameTime = selected.some(
+      (s) =>
+        s.restaurant_merchant_id === opt.restaurant_merchant_id &&
+        s.dinner_start === opt.dinner_start &&
+        s.showtime_id === opt.showtime_id,
+    );
+    if (sameRestSameTime) continue;
+    usedCombo.add(key);
+    selected.push(opt);
+  }
+
+  const uniqueCombos = new Set(options.map(comboKey));
+  const onlyOneNote =
+    selected.length === 1 && uniqueCombos.size === 1
+      ? "只有这一家合适"
+      : null;
+
+  return { selected, onlyOneNote };
+}
+
+async function discoverMall(
+  client: AssistantHttpClient,
+): Promise<{ mallAgentId: string | null; failure: string | null }> {
+  const discovery = await client.discover();
+  if (discovery.status !== 200) {
+    return { mallAgentId: null, failure: "无法读取平台入口" };
+  }
+  const agents =
+    (
+      discovery.body as {
+        agents?: Array<{ name: string; card: string; business_type?: string }>;
+      }
+    ).agents ?? [];
+  const mallEntry = agents.find((a) => a.business_type === "mall");
+  const mallAgentId = mallEntry ? parseAgentId(mallEntry.card) : null;
+  if (!mallAgentId) {
+    return { mallAgentId: null, failure: "入口列表里没有商场 Agent" };
+  }
+  return { mallAgentId, failure: null };
+}
+
+async function tryBuildEatOnly(input: {
+  client: AssistantHttpClient;
+  requirements: DateRequirements;
+  now: Date;
+  maxOptions: number;
+  relaxed?: string | null;
+}): Promise<PlanFlowResult> {
+  const req = input.requirements;
+  const budgetCents = Math.round(req.budget_yuan * 100);
+  const skipped_notes: string[] = [];
+  const suggestions: string[] = [];
+
+  const { mallAgentId, failure } = await discoverMall(input.client);
+  if (!mallAgentId) {
+    return {
+      requirements: req,
+      options: [],
+      failure_reason: failure,
+      suggestions: failure === "无法读取平台入口" ? ["确认 API 已启动"] : [],
+      skipped_notes,
+    };
+  }
+
+  const atIso = `${req.date}T18:00:00+08:00`;
+  const restResult = await loadMerchants(input.client, mallAgentId, "restaurant", atIso);
+  if (restResult.error) skipped_notes.push(restResult.error);
+
+  let restaurants = restResult.merchants;
+  if (req.no_spicy) {
+    const filtered = restaurants.filter((m) => !isSpicyMerchant(m));
+    if (filtered.length > 0) restaurants = filtered;
+  }
+  if (restaurants.length === 0) {
+    return {
+      requirements: req,
+      options: [],
+      failure_reason: "商场里没有营业中的餐厅",
+      suggestions: ["换一天或放宽时间"],
+      skipped_notes,
+    };
+  }
+
+  const bundles = await Promise.all(
+    restaurants.map((r) =>
+      loadRestaurantBundle(input.client, mallAgentId, null, r, req, budgetCents),
+    ),
+  );
+
+  const candidates: DatePlanOption[] = [];
+  for (const bundle of bundles) {
+    if (!bundle) continue;
+    if (bundle.skipped) skipped_notes.push(bundle.skipped);
+    if (bundle.slots.length === 0) continue;
+
+    const futureSlots = bundle.slots
+      .filter((s) => Date.parse(s) > input.now.getTime())
+      .sort((a, b) => Date.parse(a) - Date.parse(b));
+
+    for (const slot of futureSlots) {
+      const dinnerEnd = new Date(
+        Date.parse(slot) + req.dinner_minutes * 60_000,
+      ).toISOString();
+      const hasBudget = budgetCents > 0;
+      const total = bundle.menuEstimateCents;
+      const within = !hasBudget || total <= budgetCents;
+      const hm = beijingHmLabel(slot);
+      const option: DatePlanOption = {
+        id: `${bundle.restaurant.id}:eat:${slot}`,
+        activities: "eat_only",
+        party_size: req.party_size,
+        restaurant_agent_id: bundle.restaurantAgentId,
+        restaurant_merchant_id: bundle.restaurant.id,
+        restaurant_name: bundle.restaurant.name,
+        restaurant_floor: bundle.restaurant.floor,
+        dinner_start: slot,
+        dinner_end: dinnerEnd,
+        menu_per_capita_cents: bundle.perCapitaCents,
+        menu_estimate_cents: bundle.menuEstimateCents,
+        menu_summary: bundle.menuSummary,
+        cinema_agent_id: null,
+        cinema_merchant_id: null,
+        cinema_name: null,
+        cinema_floor: null,
+        walk_minutes: 0,
+        showtime_id: null,
+        film_title: null,
+        show_format: null,
+        show_start: null,
+        show_end: null,
+        ticket_unit_cents: 0,
+        ticket_total_cents: 0,
+        seat_labels: [],
+        total_cents: total,
+        budget_cents: budgetCents,
+        within_budget: within,
+        over_budget_cents: within || !hasBudget ? 0 : total - budgetCents,
+        timeline: null,
+        summary_lines: [],
+        relaxed: input.relaxed ?? null,
+        reason_note: req.no_spicy
+          ? `推荐「${bundle.restaurant.name}」：避开偏辣的店（你说了不吃辣）`
+          : null,
+      };
+      // 坐不下特定时段的说明已在 slots 为空时写入；此处标记常用晚餐点
+      void hm;
+      option.summary_lines = buildSummary(option);
+      candidates.push(option);
+    }
+  }
+
+  candidates.sort((a, b) => {
+    if (a.within_budget !== b.within_budget) return a.within_budget ? -1 : 1;
+    return Date.parse(a.dinner_start!) - Date.parse(b.dinner_start!);
+  });
+
+  const { selected, onlyOneNote } = diversifyOptions(candidates, input.maxOptions);
+  if (selected.length === 0) {
+    if (skipped_notes.some((n) => /坐不下/.test(n))) {
+      suggestions.push("换一家餐厅或换个时段");
+    }
+    return {
+      requirements: req,
+      options: [],
+      failure_reason: "排不出合适的用餐方案",
+      suggestions: suggestions.length > 0 ? suggestions : ["换一家餐厅或换个时段"],
+      skipped_notes,
+    };
+  }
+
+  return {
+    requirements: req,
+    options: selected,
+    failure_reason: null,
+    suggestions: [],
+    skipped_notes,
+    only_one_note: onlyOneNote,
+  };
+}
+
+async function tryBuildWatchOnly(input: {
+  client: AssistantHttpClient;
+  requirements: DateRequirements;
+  now: Date;
+  maxOptions: number;
+  relaxed?: string | null;
+}): Promise<PlanFlowResult> {
+  const req = input.requirements;
+  const budgetCents = Math.round(req.budget_yuan * 100);
+  const skipped_notes: string[] = [];
+
+  const { mallAgentId, failure } = await discoverMall(input.client);
+  if (!mallAgentId) {
+    return {
+      requirements: req,
+      options: [],
+      failure_reason: failure,
+      suggestions: [],
+      skipped_notes,
+    };
+  }
+
+  const atIso = `${req.date}T18:00:00+08:00`;
+  const cinemaResult = await loadMerchants(input.client, mallAgentId, "cinema", atIso);
+  if (cinemaResult.error) skipped_notes.push(cinemaResult.error);
+  const cinemas = cinemaResult.merchants;
+  if (cinemas.length === 0) {
+    return {
+      requirements: req,
+      options: [],
+      failure_reason: "商场里没有营业中的影院",
+      suggestions: ["换一天"],
+      skipped_notes,
+    };
+  }
+
+  const cinema = cinemas[0]!;
+  const cinemaAgentId = parseAgentId(cinema.card_url);
+  if (!cinemaAgentId) {
+    return {
+      requirements: req,
+      options: [],
+      failure_reason: "无法解析影院 Agent",
+      suggestions: [],
+      skipped_notes,
+    };
+  }
+
+  const showtimesRes = await input.client.callSkill(cinemaAgentId, "list_showtimes", {
+    date: req.date,
+  });
+  if (showtimesRes.status !== 200) {
+    return {
+      requirements: req,
+      options: [],
+      failure_reason: "查不到场次",
+      suggestions: ["换一天看看"],
+      skipped_notes,
+    };
+  }
+
+  let showtimes = ((showtimesRes.body as { showtimes?: Showtime[] }).showtimes ?? []).filter(
+    (s) =>
+      withinShowWindow(s.starts_at, req.earliest_show_start, req.latest_show_start) &&
+      (s.remaining_seats == null || s.remaining_seats >= req.party_size) &&
+      Date.parse(s.starts_at) > input.now.getTime(),
+  );
+  if (req.film_keyword) {
+    showtimes = showtimes.filter((s) => s.film_title.includes(req.film_keyword!));
+  }
+
+  const seatMaps = await Promise.all(
+    showtimes.map(async (show) => {
+      const seatMap = await input.client.callSkill(cinemaAgentId, "get_seat_map", {
+        showtime_id: show.id,
+      });
+      return { show, seatMap };
+    }),
+  );
+
+  const candidates: DatePlanOption[] = [];
+  for (const { show, seatMap } of seatMaps) {
+    if (seatMap.status !== 200) continue;
+    const seats =
+      (seatMap.body as { seats?: Array<{ label: string; status: string }> }).seats ?? [];
+    const picked = pickContiguousSeats(seats, req.party_size);
+    if (!picked) continue;
+
+    const ticketUnit = Number(show.price_cents ?? 0);
+    const ticketTotal = ticketUnit * req.party_size;
+    const hasBudget = budgetCents > 0;
+    const within = !hasBudget || ticketTotal <= budgetCents;
+    const option: DatePlanOption = {
+      id: `watch:${show.id}`,
+      activities: "watch_only",
+      party_size: req.party_size,
+      restaurant_agent_id: null,
+      restaurant_merchant_id: null,
+      restaurant_name: null,
+      restaurant_floor: null,
+      dinner_start: null,
+      dinner_end: null,
+      menu_per_capita_cents: 0,
+      menu_estimate_cents: 0,
+      menu_summary: "",
+      cinema_agent_id: cinemaAgentId,
+      cinema_merchant_id: cinema.id,
+      cinema_name: cinema.name,
+      cinema_floor: cinema.floor,
+      walk_minutes: 0,
+      showtime_id: show.id,
+      film_title: show.film_title,
+      show_format: show.format ?? null,
+      show_start: show.starts_at,
+      show_end: show.ends_at,
+      ticket_unit_cents: ticketUnit,
+      ticket_total_cents: ticketTotal,
+      seat_labels: picked,
+      total_cents: ticketTotal,
+      budget_cents: budgetCents,
+      within_budget: within,
+      over_budget_cents: within || !hasBudget ? 0 : ticketTotal - budgetCents,
+      timeline: null,
+      summary_lines: [],
+      relaxed: input.relaxed ?? null,
+      reason_note: null,
+    };
+    option.summary_lines = buildSummary(option);
+    candidates.push(option);
+  }
+
+  candidates.sort((a, b) => {
+    if (a.within_budget !== b.within_budget) return a.within_budget ? -1 : 1;
+    return Date.parse(a.show_start!) - Date.parse(b.show_start!);
+  });
+
+  const { selected, onlyOneNote } = diversifyOptions(candidates, input.maxOptions);
+  if (selected.length === 0) {
+    return {
+      requirements: req,
+      options: [],
+      failure_reason: "没有符合开场时间/人数的场次",
+      suggestions: ["换一天或换片"],
+      skipped_notes,
+    };
+  }
+
+  return {
+    requirements: req,
+    options: selected,
+    failure_reason: null,
+    suggestions: [],
+    skipped_notes,
+    only_one_note: onlyOneNote,
+  };
+}
+
+async function tryBuildBoth(input: {
   client: AssistantHttpClient;
   requirements: DateRequirements;
   now: Date;
@@ -256,36 +705,18 @@ async function tryBuildOptions(input: {
   const suggestions: string[] = [];
   const skipped_notes: string[] = [];
 
-  const discovery = await input.client.discover();
-  if (discovery.status !== 200) {
-    return {
-      requirements: req,
-      options: [],
-      failure_reason: "无法读取平台入口",
-      suggestions: ["确认 API 已启动"],
-      skipped_notes,
-    };
-  }
-  const agents =
-    (
-      discovery.body as {
-        agents?: Array<{ name: string; card: string; business_type?: string }>;
-      }
-    ).agents ?? [];
-  const mallEntry = agents.find((a) => a.business_type === "mall");
-  const mallAgentId = mallEntry ? parseAgentId(mallEntry.card) : null;
+  const { mallAgentId, failure } = await discoverMall(input.client);
   if (!mallAgentId) {
     return {
       requirements: req,
       options: [],
-      failure_reason: "入口列表里没有商场 Agent",
-      suggestions: [],
+      failure_reason: failure,
+      suggestions: failure === "无法读取平台入口" ? ["确认 API 已启动"] : [],
       skipped_notes,
     };
   }
 
   const atIso = `${req.date}T18:00:00+08:00`;
-  // 餐厅与影院并行查
   const [restResult, cinemaResult] = await Promise.all([
     loadMerchants(input.client, mallAgentId, "restaurant", atIso),
     loadMerchants(input.client, mallAgentId, "cinema", atIso),
@@ -382,7 +813,6 @@ async function tryBuildOptions(input: {
     };
   }
 
-  // 各餐厅并行拉空位 / 推荐 / 步行
   const bundles = await Promise.all(
     restaurants.map((r) =>
       loadRestaurantBundle(input.client, mallAgentId, cinema, r, req, budgetCents),
@@ -394,7 +824,6 @@ async function tryBuildOptions(input: {
     if (b.skipped) skipped_notes.push(b.skipped);
   }
 
-  // 场次座位图并行
   const seatMaps = await Promise.all(
     showtimes.map(async (show) => {
       const seatMap = await input.client.callSkill(cinemaAgentId, "get_seat_map", {
@@ -404,20 +833,18 @@ async function tryBuildOptions(input: {
     }),
   );
 
-  const options: DatePlanOption[] = [];
+  const candidates: DatePlanOption[] = [];
   let noSeatCount = 0;
   let noSlotCount = 0;
   let timelineFailCount = 0;
 
   for (const bundle of usable) {
-    if (options.length >= maxOptions) break;
     if (bundle.slots.length === 0) {
       noSlotCount += 1;
       continue;
     }
 
     for (const { show, seatMap } of seatMaps) {
-      if (options.length >= maxOptions) break;
       if (seatMap.status !== 200) {
         noSeatCount += 1;
         continue;
@@ -434,8 +861,8 @@ async function tryBuildOptions(input: {
       let timeline: DateTimeline | null = null;
 
       if (req.order === "eat_then_watch") {
-        const candidates = [...bundle.slots].sort((a, b) => Date.parse(b) - Date.parse(a));
-        for (const slot of candidates) {
+        const slotList = [...bundle.slots].sort((a, b) => Date.parse(b) - Date.parse(a));
+        for (const slot of slotList) {
           const tl = buildEatThenWatchTimeline({
             dinnerStartIso: slot,
             dinnerMinutes: req.dinner_minutes,
@@ -473,7 +900,7 @@ async function tryBuildOptions(input: {
 
       const ticketUnit = Number(show.price_cents ?? 0);
       const ticketTotal = ticketUnit * req.party_size;
-      const total = bundle.menuCents + ticketTotal;
+      const total = bundle.menuEstimateCents + ticketTotal;
       const hasBudget = budgetCents > 0;
       const within = !hasBudget || total <= budgetCents;
       const reasonNote = req.no_spicy
@@ -481,13 +908,16 @@ async function tryBuildOptions(input: {
         : null;
       const option: DatePlanOption = {
         id: `${bundle.restaurant.id}:${show.id}:${dinnerStart}`,
+        activities: "both",
+        party_size: req.party_size,
         restaurant_agent_id: bundle.restaurantAgentId,
         restaurant_merchant_id: bundle.restaurant.id,
         restaurant_name: bundle.restaurant.name,
         restaurant_floor: bundle.restaurant.floor,
         dinner_start: dinnerStart,
         dinner_end: timeline.dinnerEndIso,
-        menu_estimate_cents: bundle.menuCents,
+        menu_per_capita_cents: bundle.perCapitaCents,
+        menu_estimate_cents: bundle.menuEstimateCents,
         menu_summary: bundle.menuSummary,
         cinema_agent_id: cinemaAgentId,
         cinema_merchant_id: cinema.id,
@@ -512,17 +942,17 @@ async function tryBuildOptions(input: {
         reason_note: reasonNote,
       };
       option.summary_lines = buildSummary(option);
-      options.push(option);
+      candidates.push(option);
     }
   }
 
-  options.sort((a, b) => {
+  candidates.sort((a, b) => {
     if (a.within_budget !== b.within_budget) return a.within_budget ? -1 : 1;
-    return Date.parse(a.show_start) - Date.parse(b.show_start);
+    return Date.parse(a.show_start!) - Date.parse(b.show_start!);
   });
 
-  const trimmed = options.slice(0, maxOptions);
-  if (trimmed.length === 0) {
+  const { selected, onlyOneNote } = diversifyOptions(candidates, maxOptions);
+  if (selected.length === 0) {
     if (noSlotCount > 0) suggestions.push("换一家餐厅或换个时段");
     if (noSeatCount > 0) suggestions.push("换一场电影（连座不足）");
     if (timelineFailCount > 0) suggestions.push("放宽开场时间或改成先看后吃/先吃后看");
@@ -545,11 +975,29 @@ async function tryBuildOptions(input: {
 
   return {
     requirements: req,
-    options: trimmed,
+    options: selected,
     failure_reason: null,
     suggestions: [],
     skipped_notes,
+    only_one_note: onlyOneNote,
   };
+}
+
+async function tryBuildOptions(input: {
+  client: AssistantHttpClient;
+  requirements: DateRequirements;
+  now: Date;
+  maxOptions: number;
+  relaxed?: string | null;
+}): Promise<PlanFlowResult> {
+  const activities = input.requirements.activities ?? "both";
+  if (activities === "eat_only") {
+    return tryBuildEatOnly(input);
+  }
+  if (activities === "watch_only") {
+    return tryBuildWatchOnly(input);
+  }
+  return tryBuildBoth(input);
 }
 
 export async function buildDatePlans(input: {
@@ -569,6 +1017,7 @@ export async function buildDatePlans(input: {
 /**
  * 原条件排不出时：同时尝试「今晚更晚」与「明天同一要求」，各取 1 套。
  * 顺序兜底：换场次 → 换餐厅（已在单次编排里）→ 明天。
+ * 只吃饭 / 只看电影不走双路影院逻辑。
  */
 export async function buildDatePlansWithAlternatives(input: {
   client: AssistantHttpClient;
@@ -591,11 +1040,89 @@ export async function buildDatePlansWithAlternatives(input: {
     return { primary, paths: [], reply_prefix: "" };
   }
 
+  if (input.requirements.activities === "eat_only") {
+    // 只吃饭：试明天
+    const tomorrow: DateRequirements = {
+      ...input.requirements,
+      date: addBeijingDays(beijingYmd(now), 1),
+    };
+    const pathTomorrow = await tryBuildOptions({
+      client: input.client,
+      requirements: tomorrow,
+      now,
+      maxOptions: 1,
+      relaxed: "改到明天",
+    });
+    if (pathTomorrow.options.length > 0) {
+      return {
+        primary,
+        paths: [
+          {
+            label: "路二：明天用餐",
+            relaxed: "改到明天",
+            result: pathTomorrow,
+          },
+        ],
+        reply_prefix: primary.failure_reason ? `${primary.failure_reason}。` : "",
+      };
+    }
+    return { primary, paths: [], reply_prefix: "" };
+  }
+
+  if (input.requirements.activities === "watch_only") {
+    const tonightLater: DateRequirements = {
+      ...input.requirements,
+      date: beijingYmd(now),
+      latest_show_start: null,
+      earliest_show_start:
+        input.requirements.earliest_show_start ??
+        input.requirements.latest_show_start ??
+        null,
+    };
+    const pathTonight = await tryBuildOptions({
+      client: input.client,
+      requirements: tonightLater,
+      now,
+      maxOptions: 1,
+      relaxed: "今晚更晚的场次（不再要求最晚开场）",
+    });
+    const paths: Array<{ label: string; relaxed: string; result: PlanFlowResult }> = [];
+    if (pathTonight.options.length > 0) {
+      paths.push({
+        label: "路一：今晚更晚的场次",
+        relaxed: "保住今晚，放宽开场时间",
+        result: pathTonight,
+      });
+    }
+    const tomorrow: DateRequirements = {
+      ...input.requirements,
+      date: addBeijingDays(beijingYmd(now), 1),
+    };
+    const pathTomorrow = await tryBuildOptions({
+      client: input.client,
+      requirements: tomorrow,
+      now,
+      maxOptions: 1,
+      relaxed: "改到明天，保留原来的开场时间要求",
+    });
+    if (pathTomorrow.options.length > 0) {
+      paths.push({
+        label: "路二：明天同一时间要求的场次",
+        relaxed: "保住开场时间要求，改到明天",
+        result: pathTomorrow,
+      });
+    }
+    return {
+      primary,
+      paths,
+      reply_prefix: primary.failure_reason ? `${primary.failure_reason}。` : "",
+    };
+  }
+
   const paths: Array<{ label: string; relaxed: string; result: PlanFlowResult }> = [];
   const nowHm = beijingHm(now);
   const latestPassed = Boolean(primary.diagnosis?.latest_already_passed);
 
-  // 路一：今晚更晚（去掉最晚开场，保留最早若有）
   const tonightLater: DateRequirements = {
     ...input.requirements,
     date: beijingYmd(now),
@@ -620,7 +1147,6 @@ export async function buildDatePlansWithAlternatives(input: {
     });
   }
 
-  // 路二：明天同一时间要求
   const tomorrow: DateRequirements = {
     ...input.requirements,
     date: addBeijingDays(beijingYmd(now), 1),
@@ -648,7 +1174,6 @@ export async function buildDatePlansWithAlternatives(input: {
   }
 
   if (paths.length === 0) {
-    // 再兜一次：明天 + 放宽开场
     const tomorrowLoose: DateRequirements = {
       ...input.requirements,
       date: addBeijingDays(beijingYmd(now), 1),
@@ -708,8 +1233,12 @@ export function formatPlansForReply(result: PlanFlowResult): string {
     ].join("\n");
   });
   const skipped =
-    skippedNotes.length > 0 ? `\n\n另：${skippedNotes.slice(0, 2).join("；")}` : "";
-  return `先说结论：下面几套方案可以直接选。时间和价格都按公开接口查完、用代码算好了。\n\n${blocks.join("\n\n")}${skipped}`;
+    skippedNotes.length > 0 ? `\n\n另：${skippedNotes.slice(0, 3).join("；")}` : "";
+  const onlyOne =
+    result.only_one_note && result.options.length === 1
+      ? `\n\n（${result.only_one_note}）`
+      : "";
+  return `先说结论：下面几套方案可以直接选。时间和价格都按公开接口查完、用代码算好了。\n\n${blocks.join("\n\n")}${onlyOne}${skipped}`;
 }
 
 /** 双路方案回复 */

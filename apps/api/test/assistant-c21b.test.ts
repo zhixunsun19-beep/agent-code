@@ -194,12 +194,15 @@ describe("C21b 排时间 / 算钱纯函数", () => {
       options: [
         {
           id: "x",
+          activities: "both",
+          party_size: 2,
           restaurant_agent_id: "a",
           restaurant_merchant_id: "m",
           restaurant_name: "店",
           restaurant_floor: 1,
           dinner_start: "2026-10-08T10:00:00.000Z",
           dinner_end: "2026-10-08T11:15:00.000Z",
+          menu_per_capita_cents: 10000,
           menu_estimate_cents: 20000,
           menu_summary: "菜",
           cinema_agent_id: "c",
