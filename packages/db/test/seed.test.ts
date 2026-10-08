@@ -13,6 +13,7 @@ import {
   createDb,
   films,
   halls,
+  malls,
   menuCategories,
   menuItems,
   restaurants,
@@ -38,19 +39,20 @@ if (!databaseUrl) {
 const db = createDb(databaseUrl);
 
 const expectedCounts = {
-  restaurants: 1,
+  malls: 1,
+  restaurants: 2,
   cinemas: 1,
   films: 3,
   halls: 2,
-  showtimes: 24,
-  tables: 10,
-  agents: 12,
-  agentCodes: 11,
-  activeCodes: 10,
+  showtimes: 32,
+  tables: 14,
+  agents: 18,
+  agentCodes: 15,
+  activeCodes: 14,
   disabledCodes: 1,
-  menuCategories: 5,
-  menuItems: 22,
-  availableMenuItems: 20,
+  menuCategories: 7,
+  menuItems: 25,
+  availableMenuItems: 23,
   unavailableMenuItems: 2,
 };
 
@@ -94,6 +96,7 @@ async function countAvailableTagged(tag: MenuTag): Promise<number> {
 
 async function readCounts() {
   return {
+    malls: await countRows(malls),
     restaurants: await countRows(restaurants),
     cinemas: await countRows(cinemas),
     films: await countRows(films),

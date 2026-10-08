@@ -32,9 +32,22 @@ export const codeStatusEnum = pgEnum('code_status', ['active', 'disabled']);
 export const agentKindEnum = pgEnum('agent_kind', ['table', 'venue']);
 /**
  * 门店 Agent 的商家类型（与 kind 正交：kind=venue 才有值）。
- * restaurant = 餐厅；cinema = 影院。桌位 Agent 为 null。
+ * restaurant = 餐厅；cinema = 影院；mall = 商场导览。桌位 Agent 为 null。
  */
-export const businessTypeEnum = pgEnum('business_type', ['restaurant', 'cinema']);
+export const businessTypeEnum = pgEnum('business_type', ['restaurant', 'cinema', 'mall']);
+
+/** 商场内步行时间规则（不接地图） */
+export type MallWalkingConfig = {
+  /** 同层两家店默认分钟数 */
+  same_floor_minutes: number;
+  /** 每跨一层额外分钟数 */
+  per_floor_minutes: number;
+};
+
+export const DEFAULT_MALL_WALKING_CONFIG: MallWalkingConfig = {
+  same_floor_minutes: 3,
+  per_floor_minutes: 2,
+};
 export const messageRoleEnum = pgEnum('message_role', ['user', 'assistant']);
 export const toolCallStatusEnum = pgEnum('tool_call_status', [
   'ok',
@@ -80,6 +93,8 @@ export const restaurants = pgTable('restaurants', {
     .references(() => organizations.id, { onDelete: 'restrict' }),
   name: text('name').notNull(),
   address: text('address').notNull(),
+  /** 一句简介（商场发现用；演示文案） */
+  description: text('description').notNull().default(''),
   openingHours: jsonb('opening_hours').$type<Record<string, string>>(),
   isOpen: boolean('is_open').notNull().default(true),
   ...timestamps,
@@ -112,6 +127,8 @@ export const cinemas = pgTable(
       .references(() => organizations.id, { onDelete: 'restrict' }),
     name: text('name').notNull(),
     address: text('address').notNull(),
+    /** 一句简介（商场发现用；演示文案） */
+    description: text('description').notNull().default(''),
     openingHours: jsonb('opening_hours').$type<Record<string, string>>(),
     isOpen: boolean('is_open').notNull().default(true),
     /** 映前广告时长（分钟）；散场 = 开场 + 广告 + 片长 */
@@ -244,6 +261,25 @@ export const showtimes = pgTable(
   ],
 );
 
+/**
+ * 商场（导览台实体，演示用）。
+ * 只存商场自身信息与步行规则；商家营业状态从 restaurants/cinemas 实时读，不存副本。
+ */
+export const malls = pgTable('malls', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  name: text('name').notNull(),
+  address: text('address').notNull(),
+  openingHours: jsonb('opening_hours').$type<Record<string, string>>(),
+  description: text('description').notNull().default(''),
+  isEnabled: boolean('is_enabled').notNull().default(true),
+  /** 步行时间规则：同层 N 分钟，每跨一层 +M 分钟 */
+  walkingConfig: jsonb('walking_config')
+    .$type<MallWalkingConfig>()
+    .notNull()
+    .default(sql`'{"same_floor_minutes":3,"per_floor_minutes":2}'::jsonb`),
+  ...timestamps,
+});
+
 /** Agent 身份，可挂在某张桌上（table_id 可空；门店 Agent 不绑桌） */
 export const agents = pgTable(
   'agents',
@@ -253,16 +289,32 @@ export const agents = pgTable(
       onDelete: 'restrict',
     }),
     cinemaId: uuid('cinema_id').references(() => cinemas.id, { onDelete: 'restrict' }),
+    /** 所属商场：商场 Agent 必填；餐厅/影院门店 Agent 可选；桌位 Agent 为空 */
+    mallId: uuid('mall_id').references(() => malls.id, { onDelete: 'restrict' }),
     tableId: uuid('table_id').references(() => tables.id, { onDelete: 'restrict' }),
     name: text('name').notNull(),
     status: agentStatusEnum('status').notNull().default('active'),
     /** table = 桌位扫码；venue = 门店对外（Agent Card） */
     kind: agentKindEnum('kind').notNull().default('table'),
     /**
-     * 商家类型：仅 venue 有值（restaurant / cinema）。
+     * 商家类型：仅 venue 有值（restaurant / cinema / mall）。
      * 与 kind 分列，不要混用。桌位 Agent 为 null。
      */
     businessType: businessTypeEnum('business_type'),
+    /** 楼层（挂到商场的门店 Agent；桌位 Agent 为空） */
+    floor: integer('floor'),
+    /** 铺位号 */
+    unitNumber: text('unit_number'),
+    /** 发现标签，如「川菜」「适合约会」 */
+    tags: text('tags')
+      .array()
+      .notNull()
+      .default(sql`'{}'::text[]`),
+    /**
+     * 是否在商场可被发现（默认 true）。
+     * 关掉后商场 Card / 搜索不出现，但商家自己的 Card 与能力仍可用。
+     */
+    discoverableInMall: boolean('discoverable_in_mall').notNull().default(true),
     ...timestamps,
   },
   (table) => [
@@ -273,9 +325,10 @@ export const agents = pgTable(
     check(
       'agents_business_type_check',
       sql`(
-        (${table.kind} = 'table' AND ${table.businessType} IS NULL AND ${table.cinemaId} IS NULL AND ${table.restaurantId} IS NOT NULL)
+        (${table.kind} = 'table' AND ${table.businessType} IS NULL AND ${table.cinemaId} IS NULL AND ${table.restaurantId} IS NOT NULL AND ${table.mallId} IS NULL)
         OR (${table.kind} = 'venue' AND ${table.businessType} = 'restaurant' AND ${table.restaurantId} IS NOT NULL AND ${table.cinemaId} IS NULL)
         OR (${table.kind} = 'venue' AND ${table.businessType} = 'cinema' AND ${table.cinemaId} IS NOT NULL AND ${table.restaurantId} IS NULL)
+        OR (${table.kind} = 'venue' AND ${table.businessType} = 'mall' AND ${table.mallId} IS NOT NULL AND ${table.restaurantId} IS NULL AND ${table.cinemaId} IS NULL)
       )`,
     ),
   ],
