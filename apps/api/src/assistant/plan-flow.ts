@@ -1,6 +1,7 @@
 /**
- * 约会方案编排（C21b / C21f / C21g）：经 HTTP 查商场/餐厅/影院，代码排时间算钱。
- * C21g：按「只吃饭 / 只看电影 / 都要」组方案；人数进空位与算价；三套尽量换店或时段。
+ * 约会方案编排（C21b / C21f / C21g / C21h）：经 HTTP 查商场/餐厅/影院，代码排时间算钱。
+ * C21g：按「只吃饭 / 只看电影 / 都要」组方案；人数进空位与算价。
+ * C21h：一家店一套方案；饭钱/人均/代表菜原样用店家 recommend_items 返回值，助理不重算。
  */
 
 import { addBeijingDays, beijingHm, beijingYmd } from "../beijing-time";
@@ -16,6 +17,26 @@ import {
   type DateTimeline,
 } from "./schedule";
 
+/** 店家配好的一桌菜（原样存进方案，追问菜单时直接展示） */
+export type StoredMenuItem = {
+  item_id: string;
+  name: string;
+  quantity: number;
+  unit_price_cents: number;
+  subtotal_cents: number;
+  reason?: string;
+  category?: string;
+  kind?: string;
+};
+
+export type StoredHighlight = {
+  name: string;
+  unit_price_cents: number;
+  quantity: number;
+  subtotal_cents: number;
+  reason?: string;
+};
+
 export type DatePlanOption = {
   id: string;
   activities: DateActivities;
@@ -26,11 +47,20 @@ export type DatePlanOption = {
   restaurant_floor: number | null;
   dinner_start: string | null;
   dinner_end: string | null;
-  /** 人均（分） */
+  /** 人均（分）——来自店家 per_capita_cents */
   menu_per_capita_cents: number;
+  /** 饭钱总价（分）——来自店家 total_cents */
   menu_estimate_cents: number;
-  /** 展示用：人均×人数 + 参考菜名（不带 ×1） */
+  /** 展示用：人均×人数 + 代表菜 */
   menu_summary: string;
+  /** 店家完整菜单（C21h） */
+  menu_items?: StoredMenuItem[];
+  /** 4–6 道代表菜（C21h） */
+  menu_highlights?: StoredHighlight[];
+  /** 店家是否报在预算内 */
+  menu_within_budget?: boolean | null;
+  /** 同店其他可订时段一句话 */
+  other_slots_note?: string | null;
   cinema_agent_id: string | null;
   cinema_merchant_id: string | null;
   cinema_name: string | null;
@@ -190,6 +220,30 @@ async function loadMerchants(
   }
 }
 
+type RecommendBody = {
+  items?: Array<{
+    item_id?: string;
+    name: string;
+    quantity?: number;
+    unit_price_cents?: number;
+    subtotal_cents?: number;
+    reason?: string;
+    category?: string;
+    kind?: string;
+  }>;
+  highlights?: Array<{
+    name: string;
+    unit_price_cents?: number;
+    quantity?: number;
+    subtotal_cents?: number;
+    reason?: string;
+  }>;
+  total_cents?: number;
+  per_capita_cents?: number;
+  within_budget?: boolean | null;
+  budget_shortfall_cents?: number;
+};
+
 type RestaurantBundle = {
   restaurant: Merchant;
   restaurantAgentId: string;
@@ -197,34 +251,116 @@ type RestaurantBundle = {
   perCapitaCents: number;
   menuEstimateCents: number;
   menuSummary: string;
+  menuItems: StoredMenuItem[];
+  menuHighlights: StoredHighlight[];
+  menuWithinBudget: boolean | null;
   walkMinutes: number;
   skipped?: string;
 };
 
-/** 以 2 人一桌估人均，再 × 实际人数；菜名作参考不带 ×1 */
-function buildMenuPricing(
-  recommendBody: {
-    items?: Array<{ name: string; quantity?: number }>;
-    total_cents?: number;
-  } | null,
+/** 原样转述店家 recommend_items：总价、人均、代表菜，助理不重算 */
+export function buildMenuPricing(
+  recommendBody: RecommendBody | null,
   partySize: number,
-): { perCapitaCents: number; menuEstimateCents: number; menuSummary: string } {
-  const baselineParty = 2;
+): {
+  perCapitaCents: number;
+  menuEstimateCents: number;
+  menuSummary: string;
+  menuItems: StoredMenuItem[];
+  menuHighlights: StoredHighlight[];
+  menuWithinBudget: boolean | null;
+} {
   const total = Number(recommendBody?.total_cents ?? 0);
   const perCapitaCents =
-    total > 0 ? Math.round(total / baselineParty) : 0;
-  const menuEstimateCents = perCapitaCents * partySize;
-  const names = (recommendBody?.items ?? [])
-    .map((i) => i.name)
-    .filter(Boolean)
-    .slice(0, 5);
+    typeof recommendBody?.per_capita_cents === "number" &&
+    Number.isFinite(recommendBody.per_capita_cents)
+      ? Math.round(recommendBody.per_capita_cents)
+      : total > 0 && partySize > 0
+        ? Math.round(total / partySize)
+        : 0;
+  const menuEstimateCents = total > 0 ? total : perCapitaCents * partySize;
+  const menuItems: StoredMenuItem[] = (recommendBody?.items ?? []).map((i) => ({
+    item_id: String(i.item_id ?? ""),
+    name: i.name,
+    quantity: Number(i.quantity ?? 1),
+    unit_price_cents: Number(i.unit_price_cents ?? 0),
+    subtotal_cents: Number(
+      i.subtotal_cents ?? Number(i.unit_price_cents ?? 0) * Number(i.quantity ?? 1),
+    ),
+    reason: i.reason,
+    category: i.category,
+    kind: i.kind,
+  }));
+  const rawHighlights = recommendBody?.highlights ?? [];
+  const menuHighlights: StoredHighlight[] =
+    rawHighlights.length > 0
+      ? rawHighlights.slice(0, 6).map((h) => ({
+          name: h.name,
+          unit_price_cents: Number(h.unit_price_cents ?? 0),
+          quantity: Number(h.quantity ?? 1),
+          subtotal_cents: Number(h.subtotal_cents ?? 0),
+          reason: h.reason,
+        }))
+      : menuItems
+          .filter((i) => i.kind !== "staple" && i.kind !== "drink")
+          .slice(0, 6)
+          .map((i) => ({
+            name: i.name,
+            unit_price_cents: i.unit_price_cents,
+            quantity: i.quantity,
+            subtotal_cents: i.subtotal_cents,
+            reason: i.reason,
+          }));
+  const names = menuHighlights.map((h) => h.name).filter(Boolean);
   const pricePart =
     perCapitaCents > 0
       ? `人均约 ${formatYuanFromCents(perCapitaCents)} 元 × ${partySize} 人 ≈ ${formatYuanFromCents(menuEstimateCents)} 元`
       : "按店内推荐估价";
   const menuSummary =
-    names.length > 0 ? `${pricePart}（参考：${names.join("、")}）` : pricePart;
-  return { perCapitaCents, menuEstimateCents, menuSummary };
+    names.length > 0 ? `${pricePart}（代表菜：${names.join("、")}）` : pricePart;
+  return {
+    perCapitaCents,
+    menuEstimateCents,
+    menuSummary,
+    menuItems,
+    menuHighlights,
+    menuWithinBudget:
+      recommendBody?.within_budget === undefined ? null : recommendBody.within_budget,
+  };
+}
+
+/** 把完整菜单格式化成聊天用短行（无表格） */
+export function formatStoredMenuForReply(option: DatePlanOption): string {
+  const items = option.menu_items ?? [];
+  if (items.length === 0) {
+    return "这套方案还没有存下具体菜单，再说一下需求我重新帮你配。";
+  }
+  const lines = items.map(
+    (i) =>
+      `· ${i.name} ×${i.quantity}｜小计 ${formatYuanFromCents(i.subtotal_cents)} 元`,
+  );
+  lines.push(
+    `合计 ${formatYuanFromCents(option.menu_estimate_cents)} 元（人均约 ${formatYuanFromCents(option.menu_per_capita_cents)} 元 × ${option.party_size} 人）`,
+  );
+  const title = option.restaurant_name ? `「${option.restaurant_name}」` : "本套";
+  return `${title}完整菜单（与第一轮同一份）：\n${lines.join("\n")}`;
+}
+
+function formatOtherSlotsNote(
+  restaurantName: string,
+  slots: string[],
+  chosen: string,
+): string | null {
+  const others = slots.filter((s) => s !== chosen);
+  if (others.length === 0) return null;
+  const hms = slots
+    .map((s) => beijingHmLabel(s))
+    .sort();
+  const first = hms[0];
+  const last = hms[hms.length - 1];
+  if (!first || !last) return null;
+  if (first === last) return null;
+  return `「${restaurantName}」${first}–${last} 每半小时都能订，本方案先按 ${beijingHmLabel(chosen)}`;
 }
 
 async function loadRestaurantBundle(
@@ -243,12 +379,10 @@ async function loadRestaurantBundle(
       date: req.date,
       party_size: req.party_size,
     }),
-    // 用 2 人一桌估人均，避免推荐清单仍按「每样 ×1」低估大桌
+    // C21h：按真实人数与总预算让店家配一桌
     client.callSkill(restaurantAgentId, "recommend_items", {
-      party_size: 2,
-      ...(budgetCents > 0
-        ? { budget_cents: Math.round(budgetCents / Math.max(req.party_size, 1)) * 2 }
-        : {}),
+      party_size: req.party_size,
+      ...(budgetCents > 0 ? { budget_cents: budgetCents } : {}),
       constraints: {
         ...(req.no_spicy ? { no_spicy: true } : {}),
         ...(req.vegetarian ? { vegetarian: true } : {}),
@@ -272,14 +406,21 @@ async function loadRestaurantBundle(
       ? (settled[2].value as Awaited<ReturnType<AssistantHttpClient["walkingMinutes"]>>)
       : null;
 
+  const emptyMenu = {
+    perCapitaCents: 0,
+    menuEstimateCents: 0,
+    menuSummary: "",
+    menuItems: [] as StoredMenuItem[],
+    menuHighlights: [] as StoredHighlight[],
+    menuWithinBudget: null as boolean | null,
+  };
+
   if (!avail || avail.status !== 200) {
     return {
       restaurant,
       restaurantAgentId,
       slots: [],
-      perCapitaCents: 0,
-      menuEstimateCents: 0,
-      menuSummary: "",
+      ...emptyMenu,
       walkMinutes: 3,
       skipped: `「${restaurant.name}」空位没查到，已跳过`,
     };
@@ -291,21 +432,14 @@ async function loadRestaurantBundle(
       restaurant,
       restaurantAgentId,
       slots: [],
-      perCapitaCents: 0,
-      menuEstimateCents: 0,
-      menuSummary: "",
+      ...emptyMenu,
       walkMinutes: 3,
       skipped: `「${restaurant.name}」${req.date} 坐不下 ${req.party_size} 人`,
     };
   }
 
   const pricing = buildMenuPricing(
-    recommend && recommend.status === 200
-      ? (recommend.body as {
-          items?: Array<{ name: string; quantity?: number }>;
-          total_cents?: number;
-        })
-      : null,
+    recommend && recommend.status === 200 ? (recommend.body as RecommendBody) : null,
     req.party_size,
   );
   const walkMinutes =
@@ -320,56 +454,64 @@ async function loadRestaurantBundle(
     perCapitaCents: pricing.perCapitaCents,
     menuEstimateCents: pricing.menuEstimateCents,
     menuSummary: pricing.menuSummary,
+    menuItems: pricing.menuItems,
+    menuHighlights: pricing.menuHighlights,
+    menuWithinBudget: pricing.menuWithinBudget,
     walkMinutes,
   };
 }
 
-/** 三套方案尽量换店，店不够再换时段；去重键 */
+/**
+ * C21h：一家店只出一套方案（选最合适的时段）；同店不凑第二套。
+ * 影院方案按 showtime 去重。
+ */
 function diversifyOptions(
   options: DatePlanOption[],
   maxOptions: number,
+  partySize: number,
 ): { selected: DatePlanOption[]; onlyOneNote: string | null } {
   if (options.length === 0) return { selected: [], onlyOneNote: null };
 
   const selected: DatePlanOption[] = [];
   const usedRestaurants = new Set<string>();
-  const usedCombo = new Set<string>();
+  const usedShowtimes = new Set<string>();
 
-  const comboKey = (o: DatePlanOption) =>
-    `${o.restaurant_merchant_id ?? "none"}|${o.dinner_start ?? "none"}|${o.showtime_id ?? "none"}`;
-
-  // 先按店去重
   for (const opt of options) {
     if (selected.length >= maxOptions) break;
-    const restKey = opt.restaurant_merchant_id ?? opt.cinema_merchant_id ?? opt.id;
+    if (opt.activities === "watch_only") {
+      const showKey = opt.showtime_id ?? opt.id;
+      if (usedShowtimes.has(showKey)) continue;
+      usedShowtimes.add(showKey);
+      selected.push(opt);
+      continue;
+    }
+    const restKey = opt.restaurant_merchant_id ?? opt.id;
     if (usedRestaurants.has(restKey)) continue;
     usedRestaurants.add(restKey);
-    usedCombo.add(comboKey(opt));
     selected.push(opt);
   }
 
-  // 店不够再换时段（不同 dinner_start / showtime）
-  for (const opt of options) {
-    if (selected.length >= maxOptions) break;
-    const key = comboKey(opt);
-    if (usedCombo.has(key)) continue;
-    // 同一店不同时段可以
-    const sameRestSameTime = selected.some(
-      (s) =>
-        s.restaurant_merchant_id === opt.restaurant_merchant_id &&
-        s.dinner_start === opt.dinner_start &&
-        s.showtime_id === opt.showtime_id,
-    );
-    if (sameRestSameTime) continue;
-    usedCombo.add(key);
-    selected.push(opt);
+  const uniqueRestaurants = new Set(
+    options
+      .map((o) => o.restaurant_merchant_id)
+      .filter((id): id is string => Boolean(id)),
+  );
+  let onlyOneNote: string | null = null;
+  if (selected.length === 1 && uniqueRestaurants.size <= 1) {
+    onlyOneNote = "只有这一家合适";
+  } else if (
+    selected.length > 0 &&
+    selected.length === uniqueRestaurants.size &&
+    uniqueRestaurants.size <= maxOptions &&
+    options.every((o) => o.activities === "eat_only" || o.restaurant_merchant_id)
+  ) {
+    // 能坐下的店刚好就这些
+    if (uniqueRestaurants.size === selected.length && selected.length < maxOptions) {
+      onlyOneNote = `能坐下 ${partySize} 人的只有这 ${selected.length} 家`;
+    } else if (uniqueRestaurants.size === selected.length) {
+      onlyOneNote = `能坐下 ${partySize} 人的只有这 ${selected.length} 家`;
+    }
   }
-
-  const uniqueCombos = new Set(options.map(comboKey));
-  const onlyOneNote =
-    selected.length === 1 && uniqueCombos.size === 1
-      ? "只有这一家合适"
-      : null;
 
   return { selected, onlyOneNote };
 }
@@ -452,57 +594,68 @@ async function tryBuildEatOnly(input: {
     const futureSlots = bundle.slots
       .filter((s) => Date.parse(s) > input.now.getTime())
       .sort((a, b) => Date.parse(a) - Date.parse(b));
+    // 一家店只出一套：选最早可订时段，其他时段一句话带过
+    const slot = futureSlots[0];
+    if (!slot) continue;
 
-    for (const slot of futureSlots) {
-      const dinnerEnd = new Date(
-        Date.parse(slot) + req.dinner_minutes * 60_000,
-      ).toISOString();
-      const hasBudget = budgetCents > 0;
-      const total = bundle.menuEstimateCents;
-      const within = !hasBudget || total <= budgetCents;
-      const hm = beijingHmLabel(slot);
-      const option: DatePlanOption = {
-        id: `${bundle.restaurant.id}:eat:${slot}`,
-        activities: "eat_only",
-        party_size: req.party_size,
-        restaurant_agent_id: bundle.restaurantAgentId,
-        restaurant_merchant_id: bundle.restaurant.id,
-        restaurant_name: bundle.restaurant.name,
-        restaurant_floor: bundle.restaurant.floor,
-        dinner_start: slot,
-        dinner_end: dinnerEnd,
-        menu_per_capita_cents: bundle.perCapitaCents,
-        menu_estimate_cents: bundle.menuEstimateCents,
-        menu_summary: bundle.menuSummary,
-        cinema_agent_id: null,
-        cinema_merchant_id: null,
-        cinema_name: null,
-        cinema_floor: null,
-        walk_minutes: 0,
-        showtime_id: null,
-        film_title: null,
-        show_format: null,
-        show_start: null,
-        show_end: null,
-        ticket_unit_cents: 0,
-        ticket_total_cents: 0,
-        seat_labels: [],
-        total_cents: total,
-        budget_cents: budgetCents,
-        within_budget: within,
-        over_budget_cents: within || !hasBudget ? 0 : total - budgetCents,
-        timeline: null,
-        summary_lines: [],
-        relaxed: input.relaxed ?? null,
-        reason_note: req.no_spicy
-          ? `推荐「${bundle.restaurant.name}」：避开偏辣的店（你说了不吃辣）`
-          : null,
-      };
-      // 坐不下特定时段的说明已在 slots 为空时写入；此处标记常用晚餐点
-      void hm;
-      option.summary_lines = buildSummary(option);
-      candidates.push(option);
-    }
+    const dinnerEnd = new Date(
+      Date.parse(slot) + req.dinner_minutes * 60_000,
+    ).toISOString();
+    const hasBudget = budgetCents > 0;
+    const total = bundle.menuEstimateCents;
+    const within =
+      bundle.menuWithinBudget != null
+        ? bundle.menuWithinBudget
+        : !hasBudget || total <= budgetCents;
+    const otherNote = formatOtherSlotsNote(
+      bundle.restaurant.name,
+      futureSlots,
+      slot,
+    );
+    const option: DatePlanOption = {
+      id: `${bundle.restaurant.id}:eat:${slot}`,
+      activities: "eat_only",
+      party_size: req.party_size,
+      restaurant_agent_id: bundle.restaurantAgentId,
+      restaurant_merchant_id: bundle.restaurant.id,
+      restaurant_name: bundle.restaurant.name,
+      restaurant_floor: bundle.restaurant.floor,
+      dinner_start: slot,
+      dinner_end: dinnerEnd,
+      menu_per_capita_cents: bundle.perCapitaCents,
+      menu_estimate_cents: bundle.menuEstimateCents,
+      menu_summary: bundle.menuSummary,
+      menu_items: bundle.menuItems,
+      menu_highlights: bundle.menuHighlights,
+      menu_within_budget: bundle.menuWithinBudget,
+      other_slots_note: otherNote,
+      cinema_agent_id: null,
+      cinema_merchant_id: null,
+      cinema_name: null,
+      cinema_floor: null,
+      walk_minutes: 0,
+      showtime_id: null,
+      film_title: null,
+      show_format: null,
+      show_start: null,
+      show_end: null,
+      ticket_unit_cents: 0,
+      ticket_total_cents: 0,
+      seat_labels: [],
+      total_cents: total,
+      budget_cents: budgetCents,
+      within_budget: within,
+      over_budget_cents: within || !hasBudget ? 0 : total - budgetCents,
+      timeline: null,
+      summary_lines: [],
+      relaxed: input.relaxed ?? null,
+      reason_note: req.no_spicy
+        ? `推荐「${bundle.restaurant.name}」：避开偏辣的店（你说了不吃辣）`
+        : null,
+    };
+    option.summary_lines = buildSummary(option);
+    if (otherNote) option.summary_lines.push(otherNote);
+    candidates.push(option);
   }
 
   candidates.sort((a, b) => {
@@ -510,7 +663,11 @@ async function tryBuildEatOnly(input: {
     return Date.parse(a.dinner_start!) - Date.parse(b.dinner_start!);
   });
 
-  const { selected, onlyOneNote } = diversifyOptions(candidates, input.maxOptions);
+  const { selected, onlyOneNote } = diversifyOptions(
+    candidates,
+    input.maxOptions,
+    req.party_size,
+  );
   if (selected.length === 0) {
     if (skipped_notes.some((n) => /坐不下/.test(n))) {
       suggestions.push("换一家餐厅或换个时段");
@@ -670,7 +827,11 @@ async function tryBuildWatchOnly(input: {
     return Date.parse(a.show_start!) - Date.parse(b.show_start!);
   });
 
-  const { selected, onlyOneNote } = diversifyOptions(candidates, input.maxOptions);
+  const { selected, onlyOneNote } = diversifyOptions(
+    candidates,
+    input.maxOptions,
+    req.party_size,
+  );
   if (selected.length === 0) {
     return {
       requirements: req,
@@ -919,6 +1080,9 @@ async function tryBuildBoth(input: {
         menu_per_capita_cents: bundle.perCapitaCents,
         menu_estimate_cents: bundle.menuEstimateCents,
         menu_summary: bundle.menuSummary,
+        menu_items: bundle.menuItems,
+        menu_highlights: bundle.menuHighlights,
+        menu_within_budget: bundle.menuWithinBudget,
         cinema_agent_id: cinemaAgentId,
         cinema_merchant_id: cinema.id,
         cinema_name: cinema.name,
@@ -951,7 +1115,7 @@ async function tryBuildBoth(input: {
     return Date.parse(a.show_start!) - Date.parse(b.show_start!);
   });
 
-  const { selected, onlyOneNote } = diversifyOptions(candidates, maxOptions);
+  const { selected, onlyOneNote } = diversifyOptions(candidates, maxOptions, req.party_size);
   if (selected.length === 0) {
     if (noSlotCount > 0) suggestions.push("换一家餐厅或换个时段");
     if (noSeatCount > 0) suggestions.push("换一场电影（连座不足）");

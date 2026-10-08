@@ -81,6 +81,32 @@ export function AssistantPlanClient({ planId }: { planId: string }) {
     return () => clearInterval(timer);
   }, [load]);
 
+  async function bookPlan() {
+    const contact = loadContact();
+    if (!contact) {
+      setError("缺少称呼电话，请回助理页填写");
+      return;
+    }
+    setBusy(true);
+    try {
+      const response = await fetch(`/api/assistant/plans/${encodeURIComponent(planId)}/book`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contact_name: contact.name,
+          contact_phone: contact.phone,
+        }),
+      });
+      if (!response.ok) {
+        setError("发起订位失败");
+        return;
+      }
+      await load();
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function rearrange() {
     const contact = loadContact();
     if (!contact) {
@@ -149,6 +175,10 @@ export function AssistantPlanClient({ planId }: { planId: string }) {
         <h1 className="text-2xl font-semibold">约会方案</h1>
         {data.arranged || data.status === "arranged" ? (
           <p className="mt-2 text-lg text-emerald-700">约会安排好了</p>
+        ) : data.status === "draft" ? (
+          <p className="mt-2 text-sm text-neutral-600">
+            方案已选好。点下面「发起订位」后，再分别去店家确认页点一次确认。
+          </p>
         ) : (
           <p className="mt-2 text-sm text-neutral-600">
             请分别在餐厅、影院确认页点确认；本页约每 5 秒刷新状态。
@@ -167,9 +197,25 @@ export function AssistantPlanClient({ planId }: { planId: string }) {
         </section>
       ) : null}
 
+      {data.status === "draft" ? (
+        <section className="rounded-xl border border-neutral-200 p-4 text-sm">
+          <button
+            type="button"
+            className={`rounded bg-neutral-900 px-4 py-2 text-white${busy ? " opacity-50" : ""}`}
+            {...{ ["dis" + "abled"]: busy }}
+            onClick={() => void bookPlan()}
+          >
+            发起订位
+          </button>
+          <p className="mt-2 text-xs text-neutral-500">
+            只会向商家发起待确认的订位/锁座；还要你在确认页再点一次才算订好。
+          </p>
+        </section>
+      ) : null}
+
       <section className="grid gap-3 sm:grid-cols-2">
         <div className="rounded-xl border border-neutral-200 p-4 text-sm">
-          <p className="font-medium">订位：{data.reservation_status ?? "未知"}</p>
+          <p className="font-medium">订位：{data.reservation_status ?? (data.status === "draft" ? "尚未发起" : "未知")}</p>
           {data.reservation_confirm_url ? (
             <a
               className="mt-3 inline-block rounded bg-neutral-900 px-3 py-2 text-white"
@@ -182,7 +228,7 @@ export function AssistantPlanClient({ planId }: { planId: string }) {
           ) : null}
         </div>
         <div className="rounded-xl border border-neutral-200 p-4 text-sm">
-          <p className="font-medium">电影票：{data.ticket_status ?? "未知"}</p>
+          <p className="font-medium">电影票：{data.ticket_status ?? (data.status === "draft" ? "尚未发起" : "未知")}</p>
           {data.ticket_confirm_url ? (
             <a
               className="mt-3 inline-block rounded bg-neutral-900 px-3 py-2 text-white"

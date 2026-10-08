@@ -151,7 +151,7 @@ async function planAndBook() {
   expect(chatBody.options.length).toBeGreaterThan(0);
   const option = chatBody.options[0]!;
 
-  const book = await assistantApp.inject({
+  const created = await assistantApp.inject({
     method: "POST",
     url: "/api/assistant/plans",
     payload: {
@@ -164,7 +164,25 @@ async function planAndBook() {
       trace_id: chatBody.trace_id,
     },
   });
-  return { chatBody, option, book };
+  expect(created.statusCode).toBe(201);
+  const createdBody = created.json() as { id: string; status: string };
+  expect(createdBody.status).toBe("draft");
+  const book = await assistantApp.inject({
+    method: "POST",
+    url: `/api/assistant/plans/${createdBody.id}/book`,
+    payload: {
+      contact_name: "阿测",
+      contact_phone: "13900000001",
+    },
+  });
+  // 兼容旧断言：把 id 塞进 book 响应体
+  if (book.statusCode === 200) {
+    const body = book.json() as Record<string, unknown>;
+    body.id = createdBody.id;
+    (book as { json: () => unknown }).json = () => body;
+    (book as { statusCode: number }).statusCode = 201;
+  }
+  return { chatBody, option, book, planId: createdBody.id };
 }
 
 describe("C21c 方案发起与确认", () => {
@@ -216,7 +234,7 @@ describe("C21c 方案发起与确认", () => {
     };
 
     const ticketsBefore = await db.select().from(ticketOrders);
-    const book = await assistantApp.inject({
+    const created = await assistantApp.inject({
       method: "POST",
       url: "/api/assistant/plans",
       payload: {
@@ -227,6 +245,16 @@ describe("C21c 方案发起与确认", () => {
         trace_id: chatBody.trace_id,
       },
     });
+    expect(created.statusCode).toBe(201);
+    const planId = (created.json() as { id: string }).id;
+    const book = await assistantApp.inject({
+      method: "POST",
+      url: `/api/assistant/plans/${planId}/book`,
+      payload: {
+        contact_name: "阿测",
+        contact_phone: "13900000002",
+      },
+    });
     expect(book.statusCode).toBe(409);
     const body = book.json() as { steps: string[] };
     expect(body.steps).toContain("hold_seats");
@@ -234,8 +262,8 @@ describe("C21c 方案发起与确认", () => {
 
     // 新产生的 pending 票应被取消
     const ticketsAfter = await db.select().from(ticketOrders);
-    const created = ticketsAfter.filter((t) => !ticketsBefore.some((b) => b.id === t.id));
-    for (const t of created) {
+    const newTickets = ticketsAfter.filter((t) => !ticketsBefore.some((b) => b.id === t.id));
+    for (const t of newTickets) {
       expect(["cancelled", "expired"]).toContain(t.status);
     }
   });

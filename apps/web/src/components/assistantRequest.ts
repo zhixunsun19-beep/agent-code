@@ -1,5 +1,5 @@
 /**
- * 私人助理请求体组装（C21f2）：值为 null 的字段不放进 JSON，避免 Ajv 报 invalid_request。
+ * 私人助理请求体组装（C21f2 / C21h）：值为 null 的字段不放进 JSON，避免 Ajv 报 invalid_request。
  */
 
 export type AssistantChatRequestInput = {
@@ -60,6 +60,38 @@ export function buildAssistantPlanBody(
     contact_phone: input.contact_phone,
     trace_id: input.trace_id,
   });
+}
+
+/**
+ * C21h：只有服务端返回了新的非空方案时才替换卡片；
+ * 空数组且未声明 options_replaced 时保留上一轮。
+ */
+export function mergePlanOptions<T>(
+  previous: T[],
+  next: T[] | undefined | null,
+  optionsReplaced?: boolean | null,
+): T[] {
+  if (optionsReplaced === true && Array.isArray(next)) {
+    return next;
+  }
+  if (Array.isArray(next) && next.length > 0) {
+    return next;
+  }
+  return previous;
+}
+
+/** 只吃饭 / 只看电影时是否隐藏「步行 → 电影/餐厅」那一行 */
+export function shouldShowWalkFilmLine(opt: {
+  activities?: string | null;
+  restaurant_name?: string | null;
+  film_title?: string | null;
+}): boolean {
+  if (opt.activities === "eat_only" || opt.activities === "watch_only") {
+    return false;
+  }
+  const hasRest = Boolean(opt.restaurant_name && String(opt.restaurant_name).trim());
+  const hasFilm = Boolean(opt.film_title && String(opt.film_title).trim());
+  return hasRest && hasFilm;
 }
 
 export function assistantErrorMessage(body: {

@@ -622,7 +622,7 @@ describe("C21g 查状态不用报单号", () => {
     const [resBefore] = await db.select({ value: count() }).from(reservations);
     const beforeCount = Number(resBefore?.value ?? 0);
 
-    const book = await assistantApp.inject({
+    const created = await assistantApp.inject({
       method: "POST",
       url: "/api/assistant/plans",
       payload: {
@@ -635,8 +635,22 @@ describe("C21g 查状态不用报单号", () => {
         trace_id: chatBody.conversation_id,
       },
     });
-    expect(book.statusCode).toBe(201);
-    const bookBody = book.json() as { id: string; reservation_confirm_url: string };
+    expect(created.statusCode).toBe(201);
+    const createdBody = created.json() as { id: string; status: string };
+    expect(createdBody.status).toBe("draft");
+    const book = await assistantApp.inject({
+      method: "POST",
+      url: `/api/assistant/plans/${createdBody.id}/book`,
+      payload: {
+        contact_name: "状态测",
+        contact_phone: "13600002222",
+      },
+    });
+    expect(book.statusCode).toBe(200);
+    const bookBody = {
+      ...(book.json() as { reservation_confirm_url: string }),
+      id: createdBody.id,
+    };
     createdPlanIds.push(bookBody.id);
 
     skillCallLog.length = 0;

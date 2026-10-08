@@ -1,5 +1,5 @@
 /**
- * 私人助理 HTTP 路由（C21a/C21b/C21f/C21g）。
+ * 私人助理 HTTP 路由（C21a/C21b/C21f/C21g/C21h）。
  * 调别的 Agent 一律经 http-client；本文件可读本地凭证与助理方案表，不 import 商家内部模块。
  */
 
@@ -7,12 +7,33 @@ import { randomUUID } from "node:crypto";
 import path from "node:path";
 
 import type { ChatModel } from "@agent-code/agent-core";
-import type { Db } from "@agent-code/db";
+import { assistantPlans, type Db } from "@agent-code/db";
 import type { FastifyInstance } from "fastify";
 
 import { resolveExternalClient } from "../external-auth";
 import { runAssistantChat } from "./chat";
+import {
+  formatConfirmPlanReply,
+  formatNoPlanYetReply,
+  GUIDE_NEED_REQUIREMENTS,
+  GUIDE_SELECT_CARD,
+  looksLikeMenuFollowUp,
+  looksLikePlanConfirm,
+  QUERY_ONLY_LIMIT_ONCE,
+  resolveSelectedOption,
+} from "./confirm-flow";
+import {
+  ensureConversationState,
+  getConversationOptions,
+  getConversationRequirements,
+  getConversationState,
+  hasSaidQueryOnlyLimit,
+  markSaidQueryOnlyLimit,
+  setConversationContact,
+  setConversationDraftPlan,
+} from "./conversation-state";
 import { runDatePlanningChat } from "./date-chat";
+import type { DatePlanOption } from "./plan-flow";
 import type { DateRequirements } from "./requirements";
 import { sanitizeAssistantReply } from "./reply-sanitize";
 import { checkPlanStatusForChat, looksLikeStatusCheck } from "./status-flow";
@@ -27,8 +48,9 @@ import {
 export type AssistantRoutesOptions = {
   chatModel: ChatModel;
   apiBaseUrl: string;
-  /** 用于查方案存档的订位/锁座编号（C21g） */
+  /** 用于查方案存档的订位/锁座编号（C21g）；C21h 生成草稿方案页也要 */
   db?: Db;
+  webBaseUrl?: string;
   /** 仓库根目录，用于读 .local/assistant-token */
   repoRoot?: string;
   /** 测试可注入：用 app.inject 模拟对外 HTTP */
@@ -47,12 +69,52 @@ function resolveRepoRoot(explicit?: string): string {
   return path.resolve(process.cwd(), "../..");
 }
 
+function serializeOption(opt: DatePlanOption) {
+  return {
+    id: opt.id,
+    activities: opt.activities,
+    party_size: opt.party_size,
+    summary_lines: opt.summary_lines,
+    dinner_start: opt.dinner_start,
+    dinner_end: opt.dinner_end,
+    show_start: opt.show_start,
+    show_end: opt.show_end,
+    walk_minutes: opt.walk_minutes,
+    total_cents: opt.total_cents,
+    menu_summary: opt.menu_summary,
+    menu_estimate_cents: opt.menu_estimate_cents,
+    menu_per_capita_cents: opt.menu_per_capita_cents,
+    menu_items: opt.menu_items ?? [],
+    menu_highlights: opt.menu_highlights ?? [],
+    menu_within_budget: opt.menu_within_budget ?? null,
+    other_slots_note: opt.other_slots_note ?? null,
+    ticket_unit_cents: opt.ticket_unit_cents,
+    ticket_total_cents: opt.ticket_total_cents,
+    within_budget: opt.within_budget,
+    over_budget_cents: opt.over_budget_cents,
+    restaurant_name: opt.restaurant_name,
+    film_title: opt.film_title,
+    restaurant_agent_id: opt.restaurant_agent_id,
+    cinema_agent_id: opt.cinema_agent_id,
+    showtime_id: opt.showtime_id,
+    seat_labels: opt.seat_labels,
+    restaurant_merchant_id: opt.restaurant_merchant_id,
+    cinema_merchant_id: opt.cinema_merchant_id,
+    restaurant_floor: opt.restaurant_floor,
+    cinema_floor: opt.cinema_floor,
+    cinema_name: opt.cinema_name,
+    relaxed: opt.relaxed ?? null,
+    reason_note: opt.reason_note ?? null,
+  };
+}
+
 export function registerAssistantRoutes(
   app: FastifyInstance,
   options: AssistantRoutesOptions,
 ): void {
   const repoRoot = resolveRepoRoot(options.repoRoot);
   const now = options.now ?? (() => new Date());
+  const webBaseUrl = (options.webBaseUrl ?? "http://localhost:3000").replace(/\/$/, "");
 
   app.get("/api/assistant/status", async () => {
     if (options.clientTokenOverride) {
@@ -149,6 +211,178 @@ export function registerAssistantRoutes(
           options.merchantTimeoutMs ?? ASSISTANT_MERCHANT_TIMEOUT_MS;
         const totalTimeoutMs = options.totalTimeoutMs ?? ASSISTANT_TOTAL_TIMEOUT_MS;
 
+        const convId = conversationId ?? traceId;
+        ensureConversationState(convId);
+        if (request.body.contact_name && request.body.contact_phone) {
+          setConversationContact(convId, {
+            name: request.body.contact_name,
+            phone: request.body.contact_phone,
+          });
+        }
+
+        // C21h：说「行/ok」→ 代码生成草稿方案页（不调模型、不调商家写类）
+        if (looksLikePlanConfirm(message) && !looksLikeMenuFollowUp(message)) {
+          const state = getConversationState(convId);
+          const optionsList =
+            state?.options?.length ? state.options : getConversationOptions(convId);
+          const requirements =
+            state?.requirements ??
+            request.body.requirements ??
+            getConversationRequirements(convId);
+
+          if (!optionsList || optionsList.length === 0 || !requirements) {
+            const totalMs = Date.now() - started;
+            reply.send({
+              reply: sanitizeAssistantReply(formatNoPlanYetReply()),
+              model: options.chatModel.modelName,
+              trace_id: traceId,
+              conversation_id: convId,
+              tool_rounds: 0,
+              options: [],
+              options_replaced: false,
+              elapsed_ms: totalMs,
+              timing: {
+                total_ms: totalMs,
+                model_ms: 0,
+                merchant_ms: 0,
+                model_calls: 0,
+                merchant_calls: 0,
+              },
+            });
+            return;
+          }
+
+          const selected = resolveSelectedOption(
+            message,
+            optionsList,
+            state?.recommendedOptionId ?? null,
+          );
+          if (!selected) {
+            const totalMs = Date.now() - started;
+            reply.send({
+              reply: sanitizeAssistantReply(formatNoPlanYetReply()),
+              model: options.chatModel.modelName,
+              trace_id: traceId,
+              conversation_id: convId,
+              tool_rounds: 0,
+              options: optionsList.map(serializeOption),
+              options_replaced: false,
+              elapsed_ms: totalMs,
+              timing: {
+                total_ms: totalMs,
+                model_ms: 0,
+                merchant_ms: 0,
+                model_calls: 0,
+                merchant_calls: 0,
+              },
+            });
+            return;
+          }
+
+          // 同一对话同一套方案重复「行」→ 同一链接
+          if (
+            state?.draftPlanUrl &&
+            state.draftPlanOptionId === selected.id &&
+            state.draftPlanId
+          ) {
+            const totalMs = Date.now() - started;
+            reply.send({
+              reply: sanitizeAssistantReply(formatConfirmPlanReply(state.draftPlanUrl)),
+              model: options.chatModel.modelName,
+              trace_id: traceId,
+              conversation_id: convId,
+              tool_rounds: 0,
+              options: optionsList.map(serializeOption),
+              options_replaced: false,
+              plan_url: state.draftPlanUrl,
+              elapsed_ms: totalMs,
+              timing: {
+                total_ms: totalMs,
+                model_ms: 0,
+                merchant_ms: 0,
+                model_calls: 0,
+                merchant_calls: 0,
+              },
+            });
+            return;
+          }
+
+          if (!options.db) {
+            reply.code(503).send({
+              error: "assistant_db_missing",
+              message: "无法生成方案页",
+              trace_id: traceId,
+            });
+            return;
+          }
+
+          const auth = await resolveExternalClient(options.db, `Bearer ${token}`);
+          if (!auth.ok) {
+            reply.code(401).send({ error: "unauthorized", trace_id: traceId });
+            return;
+          }
+
+          const contactName =
+            request.body.contact_name ?? state?.contact?.name ?? "访客";
+          const contactPhone =
+            request.body.contact_phone ?? state?.contact?.phone ?? "00000000000";
+
+          const selectedIndex = Math.max(
+            0,
+            optionsList.findIndex((o) => o.id === selected.id),
+          );
+          const [plan] = await options.db
+            .insert(assistantPlans)
+            .values({
+              traceId,
+              clientId: auth.client.id,
+              requirements,
+              options: optionsList,
+              selectedIndex,
+              selectedOption: selected,
+              reservationId: null,
+              reservationConfirmUrl: null,
+              ticketOrderId: null,
+              ticketConfirmUrl: null,
+              status: "draft",
+              note: JSON.stringify({
+                contact_name: contactName,
+                contact_phone: contactPhone,
+              }),
+              createdAt: clock,
+              updatedAt: clock,
+            })
+            .returning();
+
+          const planUrl = `${webBaseUrl}/assistant/plan/${plan!.id}`;
+          setConversationDraftPlan(convId, {
+            planId: plan!.id,
+            planUrl,
+            optionId: selected.id,
+          });
+
+          const totalMs = Date.now() - started;
+          reply.send({
+            reply: sanitizeAssistantReply(formatConfirmPlanReply(planUrl)),
+            model: options.chatModel.modelName,
+            trace_id: traceId,
+            conversation_id: convId,
+            tool_rounds: 0,
+            options: optionsList.map(serializeOption),
+            options_replaced: false,
+            plan_url: planUrl,
+            elapsed_ms: totalMs,
+            timing: {
+              total_ms: totalMs,
+              model_ms: 0,
+              merchant_ms: 0,
+              model_calls: 0,
+              merchant_calls: 0,
+            },
+          });
+          return;
+        }
+
         // C21g：查状态走方案里存的编号，不要求用户报单号，不新建订位
         if (looksLikeStatusCheck(message) && options.db) {
           const auth = await resolveExternalClient(options.db, `Bearer ${token}`);
@@ -167,7 +401,7 @@ export function registerAssistantRoutes(
             db: options.db,
             client,
             clientId: auth.client.id,
-            conversationId: conversationId ?? traceId,
+            conversationId: convId,
             traceId,
           });
           const totalMs = Date.now() - started;
@@ -176,9 +410,10 @@ export function registerAssistantRoutes(
             reply: sanitizeAssistantReply(statusResult.reply),
             model: options.chatModel.modelName,
             trace_id: traceId,
-            conversation_id: conversationId ?? traceId,
+            conversation_id: convId,
             tool_rounds: 0,
-            options: [],
+            options: getConversationOptions(convId).map(serializeOption),
+            options_replaced: false,
             elapsed_ms: totalMs,
             timing: {
               total_ms: totalMs,
@@ -204,7 +439,7 @@ export function registerAssistantRoutes(
           fetchImpl: options.fetchImpl,
           now: clock,
           traceId,
-          conversationId,
+          conversationId: convId,
           previousRequirements: request.body.requirements ?? null,
           modelTimeoutMs,
           merchantTimeoutMs,
@@ -232,35 +467,8 @@ export function registerAssistantRoutes(
             tool_rounds: 0,
             ask_again: dated.ask_again,
             requirements: dated.requirements,
-            options: dated.options.map((opt) => ({
-              id: opt.id,
-              activities: opt.activities,
-              party_size: opt.party_size,
-              summary_lines: opt.summary_lines,
-              dinner_start: opt.dinner_start,
-              dinner_end: opt.dinner_end,
-              show_start: opt.show_start,
-              show_end: opt.show_end,
-              walk_minutes: opt.walk_minutes,
-              total_cents: opt.total_cents,
-              menu_summary: opt.menu_summary,
-              menu_estimate_cents: opt.menu_estimate_cents,
-              menu_per_capita_cents: opt.menu_per_capita_cents,
-              ticket_unit_cents: opt.ticket_unit_cents,
-              ticket_total_cents: opt.ticket_total_cents,
-              within_budget: opt.within_budget,
-              over_budget_cents: opt.over_budget_cents,
-              restaurant_name: opt.restaurant_name,
-              film_title: opt.film_title,
-              restaurant_agent_id: opt.restaurant_agent_id,
-              cinema_agent_id: opt.cinema_agent_id,
-              showtime_id: opt.showtime_id,
-              seat_labels: opt.seat_labels,
-              restaurant_merchant_id: opt.restaurant_merchant_id,
-              cinema_merchant_id: opt.cinema_merchant_id,
-              relaxed: opt.relaxed ?? null,
-              reason_note: opt.reason_note ?? null,
-            })),
+            options: dated.options.map(serializeOption),
+            options_replaced: dated.options_replaced,
             elapsed_ms: totalMs,
             timing: {
               total_ms: totalMs,
@@ -273,10 +481,23 @@ export function registerAssistantRoutes(
           return;
         }
 
-        const contactHint =
-          request.body.contact_name && request.body.contact_phone
-            ? `用户称呼：${request.body.contact_name}；联系电话：${request.body.contact_phone}。聊天里只能查询；要订位请引导用户去方案页点按钮。`
-            : "用户尚未提供称呼和电话。聊天里只能查询，不能订位或锁座；要订位请引导去方案页。";
+        const hasOptions = getConversationOptions(convId).length > 0;
+        const alreadySaidLimit = hasSaidQueryOnlyLimit(convId);
+        let contactHint = hasOptions
+          ? `用户要订位时：${GUIDE_SELECT_CARD}不要说「去方案页点订位」这种在没选方案时会迷路的话。`
+          : `当前还没有方案。用户要订位时：${GUIDE_NEED_REQUIREMENTS}不要引导去不存在的方案页。`;
+        if (request.body.contact_name && request.body.contact_phone) {
+          contactHint = `用户称呼：${request.body.contact_name}；联系电话：${request.body.contact_phone}。${contactHint}`;
+        } else {
+          contactHint = `用户尚未提供称呼和电话。${contactHint}`;
+        }
+        contactHint +=
+          " 聊天里只能查询，不能订位或锁座。不要输出 Markdown 表格。";
+        if (!alreadySaidLimit) {
+          contactHint += ` 若需说明权限，可说一次：${QUERY_ONLY_LIMIT_ONCE}`;
+        } else {
+          contactHint += " 不要再重复「我只能查、不能替你订」这类说明。";
+        }
 
         const result = await runAssistantChat({
           chatModel: options.chatModel,
@@ -291,6 +512,13 @@ export function registerAssistantRoutes(
           merchantTimeoutMs,
           traceId,
         });
+
+        if (
+          !alreadySaidLimit &&
+          /只能查|不能替你订|不能订/.test(result.reply)
+        ) {
+          markSaidQueryOnlyLimit(convId);
+        }
 
         const totalMs = Date.now() - started;
         request.log.info(
@@ -309,10 +537,11 @@ export function registerAssistantRoutes(
           reply: sanitizeAssistantReply(result.reply),
           model: result.model,
           trace_id: result.traceId,
-          conversation_id: conversationId ?? result.traceId,
+          conversation_id: convId,
           tool_rounds: result.toolRounds,
           blocked_skills: result.blockedSkills,
-          options: [],
+          options: getConversationOptions(convId).map(serializeOption),
+          options_replaced: false,
           elapsed_ms: totalMs,
           timing: {
             total_ms: totalMs,

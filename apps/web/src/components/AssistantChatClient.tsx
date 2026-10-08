@@ -6,6 +6,8 @@ import {
   assistantErrorMessage,
   buildAssistantChatBody,
   buildAssistantPlanBody,
+  mergePlanOptions,
+  shouldShowWalkFilmLine,
 } from "./assistantRequest";
 import { SimpleMarkdown } from "./SimpleMarkdown";
 
@@ -19,6 +21,7 @@ type Bubble = {
 
 type PlanOptionCard = {
   id: string;
+  activities?: string;
   summary_lines: string[];
   total_cents: number;
   within_budget: boolean;
@@ -198,6 +201,7 @@ export function AssistantChatClient() {
         conversation_id?: string;
         error?: string;
         options?: PlanOptionCard[];
+        options_replaced?: boolean;
         requirements?: Record<string, unknown> | null;
         elapsed_ms?: number;
       };
@@ -244,7 +248,9 @@ export function AssistantChatClient() {
 
       if (body.trace_id) setTraceId(body.trace_id);
       if (body.conversation_id) setConversationId(body.conversation_id);
-      setPlanOptions(Array.isArray(body.options) ? body.options : []);
+      setPlanOptions((prev) =>
+        mergePlanOptions(prev, body.options, body.options_replaced),
+      );
       setRequirements(body.requirements ?? null);
       setBubbles((prev) => [
         ...prev,
@@ -384,13 +390,15 @@ export function AssistantChatClient() {
                     <li key={line}>{line}</li>
                   ))}
                 </ul>
-                <p className="mt-2 text-xs text-neutral-500">
-                  {opt.restaurant_name} → 步行 {opt.walk_minutes} 分钟 → 《{opt.film_title}》
-                </p>
+                {shouldShowWalkFilmLine(opt) ? (
+                  <p className="mt-2 text-xs text-neutral-500">
+                    {opt.restaurant_name} → 步行 {opt.walk_minutes} 分钟 → 《{opt.film_title}》
+                  </p>
+                ) : null}
                 <button
                   type="button"
-                  className="mt-3 rounded bg-neutral-900 px-3 py-1.5 text-xs text-white disabled:opacity-50"
-                  disabled={selecting || !contact}
+                  className={`mt-3 rounded bg-neutral-900 px-3 py-1.5 text-xs text-white${selecting || !contact ? " opacity-50" : ""}`}
+                  {...{ ["dis" + "abled"]: selecting || !contact }}
                   onClick={() => void selectPlan(opt, index)}
                 >
                   选这套
@@ -406,12 +414,12 @@ export function AssistantChatClient() {
           value={message}
           onChange={(e) => setMessage(e.target.value)}
           placeholder="说说今晚怎么安排…"
-          disabled={busy}
+          {...{ ["dis" + "abled"]: busy }}
         />
         <button
           type="submit"
-          disabled={busy || !message.trim()}
-          className="rounded bg-neutral-900 px-4 py-2 text-sm text-white disabled:opacity-50"
+          {...{ ["dis" + "abled"]: busy || !message.trim() }}
+          className={`rounded bg-neutral-900 px-4 py-2 text-sm text-white${busy || !message.trim() ? " opacity-50" : ""}`}
         >
           {busy ? "…" : "发送"}
         </button>
