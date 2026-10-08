@@ -8,6 +8,7 @@ import { extractBearerToken, isAdminTokenValid } from "./auth";
 import { registerAdminCinemaOnScope } from "./admin-cinema";
 import { registerAdminExternalOnScope } from "./admin-external";
 import { registerAdminHistoryRoutes } from "./admin-history";
+import { registerAdminMallOnScope } from "./admin-mall";
 import { DEFAULT_SEED_RESTAURANT_ID, registerAdminMenuRoutes } from "./admin-menu";
 import { registerAdminReservationOnScope } from "./admin-reservations";
 import { registerAdminRestaurantRoutes } from "./admin-restaurant";
@@ -461,6 +462,9 @@ export function registerAdminRoutes(app: FastifyInstance, options: AdminOptions)
 
       // C18e：影院场次 / 影票订单
       registerAdminCinemaOnScope(scope, db);
+
+      // C20d：商场信息与入驻商家
+      registerAdminMallOnScope(scope, db);
 
       scope.get<{ Querystring: { restaurantId?: string } }>(
         "/orders",

@@ -66,7 +66,7 @@ afterAll(async () => {
 });
 
 describe("C18a：商家类型抽象", () => {
-  for (const businessType of ["restaurant", "cinema"] as BusinessType[]) {
+  for (const businessType of ["restaurant", "cinema", "mall"] as BusinessType[]) {
     it(`注册表 = Card = 网关白名单（${businessType}）`, async () => {
       const registryNames = SKILL_DEFINITIONS_BY_TYPE[businessType].map((s) => s.name);
       const cardNames = listExternalSkillsForCard(businessType).map((s) => s.name);

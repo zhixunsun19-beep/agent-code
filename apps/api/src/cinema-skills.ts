@@ -277,9 +277,11 @@ export function createCinemaReadonlyToolRegistry(
       businessType: "cinema",
       restaurantId: null,
       cinemaId,
+      mallId: null,
       clientId: "",
       chatModel: null as unknown as ChatModel,
       webBaseUrl: "",
+      apiBaseUrl: "",
       now: now ?? new Date(),
     };
     const outcome = await handler(args, fakeContext);

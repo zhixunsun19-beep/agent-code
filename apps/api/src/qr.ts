@@ -49,13 +49,19 @@ export function registerQrRoutes(scope: FastifyInstance, options: QrRouteOptions
   );
 
   scope.get("/qr/batch.zip", async (_request, reply) => {
-    // 只取「码 active 且助手也 active」的码，左连 tables 拿桌号
+    // 只取默认演示餐厅「码 active 且助手也 active」的码（与单张下载范围一致）
     const rows = await db
       .select({ codeId: agentCodes.codeId, tableLabel: tables.label })
       .from(agentCodes)
       .innerJoin(agents, eq(agents.id, agentCodes.agentId))
       .leftJoin(tables, eq(tables.id, agents.tableId))
-      .where(and(eq(agentCodes.status, "active"), eq(agents.status, "active")))
+      .where(
+        and(
+          eq(agentCodes.status, "active"),
+          eq(agents.status, "active"),
+          eq(agents.restaurantId, DEFAULT_SEED_RESTAURANT_ID),
+        ),
+      )
       .orderBy(asc(agentCodes.codeId));
 
     const files: Array<{ name: string; png: Buffer }> = [];

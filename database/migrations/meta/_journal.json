@@ -141,6 +141,27 @@
       "when": 1791386581809,
       "tag": "0019_fixed_switch",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1791450830219,
+      "tag": "0020_demonic_otto_octavius",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1791450831000,
+      "tag": "0021_mall_tables",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1791452731370,
+      "tag": "0022_low_mongu",
+      "breakpoints": true
     }
   ]
 }

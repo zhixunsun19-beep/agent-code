@@ -16,6 +16,7 @@ import { afterAll, describe, expect, it } from "vitest";
 
 import { buildApp } from "../src/app";
 import { DEMO_PRICING_CONFIG, parsePricingConfig } from "../src/cinema-pricing";
+import { validateCoupleSeats, wouldLeaveOrphanSeats } from "../src/cinema-seat-rules";
 import { buildSeatMap } from "../src/cinema-seats";
 import { createRateLimiter } from "../src/external-rate-limit";
 
@@ -97,6 +98,44 @@ async function pickNormalShowtime() {
   return normal!;
 }
 
+/** 旧测试改输入：挑不拆情侣、不留孤座的单座（与 admin-cinema 一致） */
+async function pickAvailableSeat(showtimeId: string): Promise<string> {
+  const map = await buildSeatMap(db, showtimeId, frozenNow);
+  expect(map.status).toBe(200);
+  const cells = map.body.seats as Array<{ label: string; status: string; kind?: string }>;
+  const [hallRow] = await db
+    .select({
+      rowCount: halls.rowCount,
+      seatsPerRow: halls.seatsPerRow,
+      blockedSeats: halls.blockedSeats,
+      couplePairs: halls.couplePairs,
+      accessibleSeats: halls.accessibleSeats,
+    })
+    .from(showtimes)
+    .innerJoin(halls, eq(halls.id, showtimes.hallId))
+    .where(eq(showtimes.id, showtimeId))
+    .limit(1);
+  const meta = {
+    rowCount: hallRow!.rowCount,
+    seatsPerRow: hallRow!.seatsPerRow,
+    blockedSeats: hallRow!.blockedSeats ?? [],
+    couplePairs: (hallRow!.couplePairs as string[][]) ?? [],
+    accessibleSeats: hallRow!.accessibleSeats ?? [],
+  };
+  const occupied = new Set(
+    cells.filter((s) => s.status === "sold" || s.status === "held").map((s) => s.label),
+  );
+  const seat = cells.find((s) => {
+    if (s.status !== "available") return false;
+    if (s.kind === "couple") return false;
+    if (!validateCoupleSeats([s.label], meta.couplePairs).ok) return false;
+    if (wouldLeaveOrphanSeats(meta, occupied, [s.label]).orphan) return false;
+    return true;
+  });
+  expect(seat).toBeTruthy();
+  return seat!.label;
+}
+
 describe("C19c：hold_seats 票种与改规则", () => {
   it("不带票种按普通票；未知票种 400；外部塞价格被忽略", async () => {
     const client = await createClient();
@@ -151,10 +190,7 @@ describe("C19c：hold_seats 票种与改规则", () => {
   it("改规则不影响已出票订单价格", async () => {
     const client = await createClient();
     const show = await pickNormalShowtime();
-    const map = await buildSeatMap(db, show.id, frozenNow);
-    const seat = (map.body.seats as Array<{ label: string; status: string }>).find(
-      (s) => s.status === "available",
-    )!.label;
+    const seat = await pickAvailableSeat(show.id);
 
     const held = await app.inject({
       method: "POST",

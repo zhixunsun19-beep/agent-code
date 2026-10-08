@@ -18,14 +18,17 @@ import {
   agents,
   cinemas,
   createDb,
+  DEFAULT_MALL_WALKING_CONFIG,
   films,
   halls,
+  malls,
   menuCategories,
   menuItems,
   organizations,
   restaurants,
   showtimes,
   tables,
+  ticketOrders,
   type Db,
   type MenuTag,
 } from '@agent-code/db';
@@ -95,6 +98,42 @@ const DISABLED_CODE_OWNER_AGENT_ID = 'c0000000-0000-4000-8000-000000000001';
 
 /** 门店级 Agent：不绑桌，对外暴露 Agent Card */
 const VENUE_AGENT_ID = 'c0000000-0000-4000-8000-000000000099';
+
+// ---------------------------------------------------------------- 商场（C20a · 演示用）
+
+const MALL_ID = 'a2000000-0000-4000-8000-000000000001';
+const MALL_AGENT_ID = 'c2000000-0000-4000-8000-000000000099';
+
+/** 第二家餐厅「示例日料」 */
+const SUSHI_RESTAURANT_ID = 'a0000000-0000-4000-8000-000000000003';
+const SUSHI_VENUE_AGENT_ID = 'c0000000-0000-4000-8000-000000000098';
+const SUSHI_SEATS = [
+  {
+    tableId: 'b3000000-0000-4000-8000-000000000001',
+    agentId: 'c3000000-0000-4000-8000-000000000001',
+    codeRowId: 'd3000000-0000-4000-8000-000000000001',
+  },
+  {
+    tableId: 'b3000000-0000-4000-8000-000000000002',
+    agentId: 'c3000000-0000-4000-8000-000000000002',
+    codeRowId: 'd3000000-0000-4000-8000-000000000002',
+  },
+  {
+    tableId: 'b3000000-0000-4000-8000-000000000003',
+    agentId: 'c3000000-0000-4000-8000-000000000003',
+    codeRowId: 'd3000000-0000-4000-8000-000000000003',
+  },
+  {
+    tableId: 'b3000000-0000-4000-8000-000000000004',
+    agentId: 'c3000000-0000-4000-8000-000000000004',
+    codeRowId: 'd3000000-0000-4000-8000-000000000004',
+  },
+];
+
+const SUSHI_MENU_CATEGORY_IDS = {
+  nigiri: 'e3000000-0000-4000-8000-000000000001',
+  drink: 'e3000000-0000-4000-8000-000000000002',
+} as const;
 
 // ---------------------------------------------------------------- 影院（C18b · 演示用）
 
@@ -416,6 +455,56 @@ const MENU_ITEM_SEEDS: MenuItemSeed[] = [
 // ------------------------------------------------------------------- 种子逻辑
 
 const RESTAURANT_NAME = '川味小馆';
+const SUSHI_RESTAURANT_NAME = '示例日料';
+const MALL_NAME = '示例商场（演示用）';
+
+const SUSHI_MENU_CATEGORY_SEEDS = [
+  { id: SUSHI_MENU_CATEGORY_IDS.nigiri, name: '握寿司', sortOrder: 10 },
+  { id: SUSHI_MENU_CATEGORY_IDS.drink, name: '饮品', sortOrder: 20 },
+];
+
+const SUSHI_MENU_ITEM_SEEDS: Array<{
+  id: string;
+  categoryId: string;
+  name: string;
+  description: string;
+  priceCents: number;
+  spicyLevel: number;
+  tags: MenuTag[];
+  sortOrder: number;
+  isAvailable?: boolean;
+}> = [
+  {
+    id: 'f3000000-0000-4000-8000-000000000001',
+    categoryId: SUSHI_MENU_CATEGORY_IDS.nigiri,
+    name: '三文鱼握（演示）',
+    description: '虚构演示菜，非真实食材来源',
+    priceCents: 2800,
+    spicyLevel: 0,
+    tags: [],
+    sortOrder: 10,
+  },
+  {
+    id: 'f3000000-0000-4000-8000-000000000002',
+    categoryId: SUSHI_MENU_CATEGORY_IDS.nigiri,
+    name: '玉子烧握（演示）',
+    description: '甜口玉子，演示用',
+    priceCents: 1800,
+    spicyLevel: 0,
+    tags: ['vegetarian'],
+    sortOrder: 20,
+  },
+  {
+    id: 'f3000000-0000-4000-8000-000000000003',
+    categoryId: SUSHI_MENU_CATEGORY_IDS.drink,
+    name: '大麦茶（演示）',
+    description: '无酒精演示饮品',
+    priceCents: 1200,
+    spicyLevel: 0,
+    tags: ['vegetarian'],
+    sortOrder: 10,
+  },
+];
 
 function buildRows() {
   return {
@@ -425,44 +514,95 @@ function buildRows() {
         name: 'Agent Code 演示集团',
       },
     ],
+    mallRows: [
+      {
+        id: MALL_ID,
+        name: MALL_NAME,
+        address: '上海市徐汇区演示大道 1 号（演示用，非真实商场）',
+        openingHours: { 'mon-sun': '10:00-22:00' },
+        description: '示例商场导览台（演示用）：可查店、楼层与步行时间，不替商家下单。',
+        isEnabled: true,
+        walkingConfig: { ...DEFAULT_MALL_WALKING_CONFIG },
+      },
+    ],
     restaurantRows: [
       {
         id: RESTAURANT_ID,
         organizationId: ORGANIZATION_ID,
         name: RESTAURANT_NAME,
         address: '上海市徐汇区示例路 88 号',
+        description: '川味小馆（演示用）：麻辣鲜香，适合朋友聚餐与约会。',
         openingHours: { 'mon-sun': '11:00-22:00' },
         isOpen: true,
       },
+      {
+        id: SUSHI_RESTAURANT_ID,
+        organizationId: ORGANIZATION_ID,
+        name: SUSHI_RESTAURANT_NAME,
+        address: '上海市徐汇区演示大道 1 号 L5（演示用）',
+        description: '示例日料（演示用）：安静舒适，适合慢品寿司。',
+        openingHours: { 'mon-sun': '11:00-21:30' },
+        isOpen: true,
+      },
     ],
-    menuCategoryRows: MENU_CATEGORY_SEEDS.map((category) => ({
-      id: category.id,
-      restaurantId: RESTAURANT_ID,
-      name: category.name,
-      sortOrder: category.sortOrder,
-    })),
-    menuItemRows: MENU_ITEM_SEEDS.map((item) => ({
-      id: item.id,
-      restaurantId: RESTAURANT_ID,
-      categoryId: item.categoryId,
-      name: item.name,
-      description: item.description,
-      priceCents: item.priceCents,
-      spicyLevel: item.spicyLevel,
-      tags: [...item.tags],
-      isAvailable: item.isAvailable ?? true,
-      sortOrder: item.sortOrder,
-    })),
-    tableRows: SEATS.map((seat, index) => ({
-      id: seat.tableId,
-      restaurantId: RESTAURANT_ID,
-      label: String(index + 1),
-    })),
+    menuCategoryRows: [
+      ...MENU_CATEGORY_SEEDS.map((category) => ({
+        id: category.id,
+        restaurantId: RESTAURANT_ID,
+        name: category.name,
+        sortOrder: category.sortOrder,
+      })),
+      ...SUSHI_MENU_CATEGORY_SEEDS.map((category) => ({
+        id: category.id,
+        restaurantId: SUSHI_RESTAURANT_ID,
+        name: category.name,
+        sortOrder: category.sortOrder,
+      })),
+    ],
+    menuItemRows: [
+      ...MENU_ITEM_SEEDS.map((item) => ({
+        id: item.id,
+        restaurantId: RESTAURANT_ID,
+        categoryId: item.categoryId,
+        name: item.name,
+        description: item.description,
+        priceCents: item.priceCents,
+        spicyLevel: item.spicyLevel,
+        tags: [...item.tags],
+        isAvailable: item.isAvailable ?? true,
+        sortOrder: item.sortOrder,
+      })),
+      ...SUSHI_MENU_ITEM_SEEDS.map((item) => ({
+        id: item.id,
+        restaurantId: SUSHI_RESTAURANT_ID,
+        categoryId: item.categoryId,
+        name: item.name,
+        description: item.description,
+        priceCents: item.priceCents,
+        spicyLevel: item.spicyLevel,
+        tags: item.tags as MenuTag[],
+        isAvailable: item.isAvailable ?? true,
+        sortOrder: item.sortOrder,
+      })),
+    ],
+    tableRows: [
+      ...SEATS.map((seat, index) => ({
+        id: seat.tableId,
+        restaurantId: RESTAURANT_ID,
+        label: String(index + 1),
+      })),
+      ...SUSHI_SEATS.map((seat, index) => ({
+        id: seat.tableId,
+        restaurantId: SUSHI_RESTAURANT_ID,
+        label: String(index + 1),
+      })),
+    ],
     agentRows: [
       ...SEATS.map((seat, index) => ({
         id: seat.agentId,
         restaurantId: RESTAURANT_ID,
         cinemaId: null,
+        mallId: null,
         tableId: seat.tableId,
         name: `${RESTAURANT_NAME} · ${index + 1} 号桌助手`,
         kind: 'table' as const,
@@ -472,11 +612,56 @@ function buildRows() {
         id: VENUE_AGENT_ID,
         restaurantId: RESTAURANT_ID,
         cinemaId: null,
+        mallId: MALL_ID,
         tableId: null,
         name: `${RESTAURANT_NAME} Agent`,
         kind: 'venue' as const,
         businessType: 'restaurant' as const,
         status: 'active' as const,
+        floor: 3,
+        unitNumber: 'L3-08',
+        tags: ['川菜', '辣', '适合约会'],
+        discoverableInMall: true,
+      },
+      ...SUSHI_SEATS.map((seat, index) => ({
+        id: seat.agentId,
+        restaurantId: SUSHI_RESTAURANT_ID,
+        cinemaId: null,
+        mallId: null,
+        tableId: seat.tableId,
+        name: `${SUSHI_RESTAURANT_NAME} · ${index + 1} 号桌助手`,
+        kind: 'table' as const,
+        status: 'active' as const,
+      })),
+      {
+        id: SUSHI_VENUE_AGENT_ID,
+        restaurantId: SUSHI_RESTAURANT_ID,
+        cinemaId: null,
+        mallId: MALL_ID,
+        tableId: null,
+        name: `${SUSHI_RESTAURANT_NAME} Agent`,
+        kind: 'venue' as const,
+        businessType: 'restaurant' as const,
+        status: 'active' as const,
+        floor: 5,
+        unitNumber: 'L5-12',
+        tags: ['日料', '安静'],
+        discoverableInMall: true,
+      },
+      {
+        id: MALL_AGENT_ID,
+        restaurantId: null,
+        cinemaId: null,
+        mallId: MALL_ID,
+        tableId: null,
+        name: `${MALL_NAME} Agent`,
+        kind: 'venue' as const,
+        businessType: 'mall' as const,
+        status: 'active' as const,
+        floor: null,
+        unitNumber: null,
+        tags: [],
+        discoverableInMall: true,
       },
     ],
     codeRows: [
@@ -492,6 +677,12 @@ function buildRows() {
         agentId: DISABLED_CODE_OWNER_AGENT_ID,
         status: 'disabled' as const,
       },
+      ...SUSHI_SEATS.map((seat, index) => ({
+        id: seat.codeRowId,
+        codeId: `AC-S${String(index + 1).padStart(5, '0')}`,
+        agentId: seat.agentId,
+        status: 'active' as const,
+      })),
     ],
   };
 }
@@ -581,8 +772,10 @@ function buildCinemaRows(now = new Date()) {
     },
   ];
 
-  // 每天每厅若干场（含晚上），三部影片轮换；从种子运行当天（UTC+8）起 3 天
+  // 每天每厅若干场（含晚上），三部影片轮换。
+  // 从「昨天」起 4 天：覆盖冻结时钟测试日与今晚/明早，避免跨日 CI 空场次。
   const slotTimes = ['10:30', '14:00', '19:00', '21:30'];
+  const startYmd = addBeijingDays(today, -1);
   const showtimeRows: Array<{
     id: string;
     filmId: string;
@@ -594,8 +787,8 @@ function buildCinemaRows(now = new Date()) {
     format: '2D' | '3D' | 'IMAX';
   }> = [];
 
-  for (let dayOffset = 0; dayOffset < 3; dayOffset++) {
-    const ymd = addBeijingDays(today, dayOffset);
+  for (let dayOffset = 0; dayOffset < 4; dayOffset++) {
+    const ymd = addBeijingDays(startYmd, dayOffset);
     for (let hallIndex = 0; hallIndex < hallList.length; hallIndex++) {
       const hall = hallList[hallIndex]!;
       for (let slotIndex = 0; slotIndex < slotTimes.length; slotIndex++) {
@@ -628,6 +821,7 @@ function buildCinemaRows(now = new Date()) {
         organizationId: ORGANIZATION_ID,
         name: cinemaName,
         address: '上海市徐汇区演示大道 18 号（演示用，非真实影院）',
+        description: '示例影城（演示用）：虚构片单与场次，仅供导览演示。',
         openingHours: { 'mon-sun': '10:00-23:00' },
         isOpen: true,
         trailerMinutes: 15,
@@ -656,11 +850,16 @@ function buildCinemaRows(now = new Date()) {
         id: CINEMA_AGENT_ID,
         restaurantId: null,
         cinemaId: CINEMA_ID,
+        mallId: MALL_ID,
         tableId: null,
         name: `${cinemaName} Agent`,
         kind: 'venue' as const,
         businessType: 'cinema' as const,
         status: 'active' as const,
+        floor: 6,
+        unitNumber: 'L6-01',
+        tags: ['电影', '娱乐'],
+        discoverableInMall: true,
       },
     ],
   };
@@ -671,16 +870,21 @@ async function seed(db: Db): Promise<void> {
   const cinema = buildCinemaRows();
 
   await db.insert(organizations).values(rows.organizationRows).onConflictDoNothing();
+  await db.insert(malls).values(rows.mallRows).onConflictDoNothing();
   await db.insert(restaurants).values(rows.restaurantRows).onConflictDoNothing();
   await db.insert(cinemas).values(cinema.cinemaRows).onConflictDoNothing();
   await db.insert(films).values(cinema.filmRows).onConflictDoNothing();
   await db.insert(halls).values(cinema.hallRows).onConflictDoNothing();
+  // 演示种子：场次按「昨天起 4 天」重算，先清再插，避免 dayOffset 映射漂移后 onConflict 留旧日期
+  await db.delete(ticketOrders);
+  await db.delete(showtimes);
   await db.insert(showtimes).values(cinema.showtimeRows).onConflictDoNothing();
   // C19a：已有行补上配置 / 规格 / 版本（onConflictDoNothing 不会改旧行）
   for (const row of cinema.cinemaRows) {
     await db
       .update(cinemas)
       .set({
+        description: row.description,
         trailerMinutes: row.trailerMinutes,
         cleanupMinutes: row.cleanupMinutes,
         pricingConfig: row.pricingConfig,
@@ -705,15 +909,51 @@ async function seed(db: Db): Promise<void> {
       .set({ language: row.language, format: row.format })
       .where(eq(showtimes.id, row.id));
   }
+  for (const row of rows.restaurantRows) {
+    await db
+      .update(restaurants)
+      .set({ description: row.description })
+      .where(eq(restaurants.id, row.id));
+  }
+  for (const row of rows.mallRows) {
+    await db
+      .update(malls)
+      .set({
+        description: row.description,
+        walkingConfig: row.walkingConfig,
+        isEnabled: row.isEnabled,
+        openingHours: row.openingHours,
+        address: row.address,
+        name: row.name,
+      })
+      .where(eq(malls.id, row.id));
+  }
   await db.insert(menuCategories).values(rows.menuCategoryRows).onConflictDoNothing();
   await db.insert(menuItems).values(rows.menuItemRows).onConflictDoNothing();
   await db.insert(tables).values(rows.tableRows).onConflictDoNothing();
   await db.insert(agents).values(rows.agentRows).onConflictDoNothing();
   await db.insert(agents).values(cinema.cinemaAgentRows).onConflictDoNothing();
+  // C20a：已有门店 Agent 补上商场挂载字段（onConflictDoNothing 不会改旧行）
+  for (const row of [...rows.agentRows, ...cinema.cinemaAgentRows]) {
+    if (row.kind !== 'venue') {
+      continue;
+    }
+    await db
+      .update(agents)
+      .set({
+        mallId: row.mallId ?? null,
+        floor: row.floor ?? null,
+        unitNumber: row.unitNumber ?? null,
+        tags: row.tags ?? [],
+        discoverableInMall: row.discoverableInMall ?? true,
+      })
+      .where(eq(agents.id, row.id));
+  }
   await db.insert(agentCodes).values(rows.codeRows).onConflictDoNothing();
 
   const counts = {
     organizations: await countRows(db, organizations),
+    malls: await countRows(db, malls),
     restaurants: await countRows(db, restaurants),
     cinemas: await countRows(db, cinemas),
     films: await countRows(db, films),
@@ -730,6 +970,7 @@ async function seed(db: Db): Promise<void> {
 
   console.log('--- 种子数据写入完成 ---');
   console.log(`organizations : ${counts.organizations}`);
+  console.log(`malls         : ${counts.malls}`);
   console.log(`restaurants   : ${counts.restaurants}`);
   console.log(`cinemas       : ${counts.cinemas}`);
   console.log(`films         : ${counts.films}`);
