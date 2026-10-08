@@ -1,4 +1,4 @@
-import { AssistantPlanClient } from "../../../components/AssistantPlanClient";
+import { AssistantPlanClient } from "../../../../components/AssistantPlanClient";
 
 type PageProps = {
   params: Promise<{ id: string }>;

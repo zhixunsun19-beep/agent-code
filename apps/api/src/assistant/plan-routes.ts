@@ -16,6 +16,7 @@ import type { DatePlanOption } from "./plan-flow";
 import { buildDatePlans } from "./plan-flow";
 import type { DateRequirements } from "./requirements";
 import { readAssistantToken } from "./token";
+import { loadTimelineForClient } from "./timeline";
 import { buildAssistantHttpClient } from "./tools";
 
 export type PlanRoutesOptions = {
@@ -294,6 +295,46 @@ export function registerAssistantPlanRoutes(
               ? plan.note ?? "有一项未完成"
               : null,
       });
+    },
+  );
+
+  app.get<{ Params: { id: string } }>(
+    "/api/assistant/plans/:id/timeline",
+    {
+      schema: {
+        params: {
+          type: "object",
+          required: ["id"],
+          properties: { id: { type: "string", format: "uuid" } },
+        },
+      },
+    },
+    async (request, reply) => {
+      const token = resolveToken(options);
+      if (!token) {
+        reply.code(503).send({ error: "assistant_token_missing" });
+        return;
+      }
+      const auth = await resolveExternalClient(db, `Bearer ${token}`);
+      if (!auth.ok) {
+        reply.code(401).send({ error: "unauthorized" });
+        return;
+      }
+      const [plan] = await db
+        .select()
+        .from(assistantPlans)
+        .where(eq(assistantPlans.id, request.params.id))
+        .limit(1);
+      if (!plan || plan.clientId !== auth.client.id) {
+        reply.code(404).send({ error: "plan_not_found" });
+        return;
+      }
+
+      const entries = await loadTimelineForClient(db, {
+        traceId: plan.traceId,
+        clientId: auth.client.id,
+      });
+      reply.send({ trace_id: plan.traceId, entries });
     },
   );
 

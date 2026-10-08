@@ -5,6 +5,7 @@ import {
 } from "@agent-code/db";
 import { desc, eq } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
+// eq already imported — used for optional trace_id filter
 
 import {
   generateExternalToken,
@@ -191,38 +192,78 @@ export function registerAdminExternalOnScope(
     },
   );
 
-  scope.get("/external-calls", async () => {
-    const rows = await db
-      .select({
-        id: externalCalls.id,
-        clientId: externalCalls.clientId,
-        agentId: externalCalls.agentId,
-        skill: externalCalls.skill,
-        result: externalCalls.result,
-        rejectReason: externalCalls.rejectReason,
-        durationMs: externalCalls.durationMs,
-        createdAt: externalCalls.createdAt,
-        clientName: externalClients.name,
-        clientPrefix: externalClients.tokenPrefix,
-      })
-      .from(externalCalls)
-      .leftJoin(externalClients, eq(externalClients.id, externalCalls.clientId))
-      .orderBy(desc(externalCalls.createdAt))
-      .limit(50);
+  scope.get<{ Querystring: { trace_id?: string } }>(
+    "/external-calls",
+    {
+      schema: {
+        querystring: {
+          type: "object",
+          additionalProperties: false,
+          properties: {
+            trace_id: { type: "string", maxLength: 128 },
+          },
+        },
+      },
+    },
+    async (request) => {
+      const traceId = request.query.trace_id?.trim();
+      const baseQuery = db
+        .select({
+          id: externalCalls.id,
+          clientId: externalCalls.clientId,
+          agentId: externalCalls.agentId,
+          skill: externalCalls.skill,
+          result: externalCalls.result,
+          rejectReason: externalCalls.rejectReason,
+          durationMs: externalCalls.durationMs,
+          traceId: externalCalls.traceId,
+          createdAt: externalCalls.createdAt,
+          clientName: externalClients.name,
+          clientPrefix: externalClients.tokenPrefix,
+        })
+        .from(externalCalls)
+        .leftJoin(externalClients, eq(externalClients.id, externalCalls.clientId))
+        .orderBy(desc(externalCalls.createdAt))
+        .limit(50);
 
-    return {
-      calls: rows.map((row) => ({
-        id: row.id,
-        created_at: row.createdAt.toISOString(),
-        client_id: row.clientId,
-        client_name: row.clientName,
-        client_prefix: row.clientPrefix,
-        agent_id: row.agentId,
-        skill: row.skill,
-        result: row.result,
-        reject_reason: row.rejectReason,
-        duration_ms: row.durationMs,
-      })),
-    };
-  });
+      const rows = traceId
+        ? await db
+            .select({
+              id: externalCalls.id,
+              clientId: externalCalls.clientId,
+              agentId: externalCalls.agentId,
+              skill: externalCalls.skill,
+              result: externalCalls.result,
+              rejectReason: externalCalls.rejectReason,
+              durationMs: externalCalls.durationMs,
+              traceId: externalCalls.traceId,
+              createdAt: externalCalls.createdAt,
+              clientName: externalClients.name,
+              clientPrefix: externalClients.tokenPrefix,
+            })
+            .from(externalCalls)
+            .leftJoin(externalClients, eq(externalClients.id, externalCalls.clientId))
+            .where(eq(externalCalls.traceId, traceId))
+            .orderBy(desc(externalCalls.createdAt))
+            .limit(50)
+        : await baseQuery;
+
+      return {
+        calls: rows.map((row) => ({
+          id: row.id,
+          created_at: row.createdAt.toISOString(),
+          client_id: row.clientId,
+          client_name: row.clientName,
+          client_prefix: row.clientPrefix,
+          agent_id: row.agentId,
+          skill: row.skill,
+          result: row.result,
+          reject_reason: row.rejectReason,
+          duration_ms: row.durationMs,
+          trace_id: row.traceId,
+        })),
+        trace_id: traceId ?? null,
+      };
+    },
+  );
 }

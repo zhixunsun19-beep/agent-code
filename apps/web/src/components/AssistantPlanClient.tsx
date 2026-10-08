@@ -2,6 +2,15 @@
 
 import { useCallback, useEffect, useState } from "react";
 
+type TimelineEntry = {
+  at: string;
+  agent_name: string | null;
+  agent_type: string | null;
+  skill: string;
+  summary: string;
+  duration_ms: number | null;
+};
+
 type PlanView = {
   id: string;
   status: string;
@@ -42,6 +51,8 @@ export function AssistantPlanClient({ planId }: { planId: string }) {
   const [data, setData] = useState<PlanView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [timelineOpen, setTimelineOpen] = useState(false);
+  const [timeline, setTimeline] = useState<TimelineEntry[]>([]);
 
   const load = useCallback(async () => {
     const response = await fetch(`/api/assistant/plans/${encodeURIComponent(planId)}`);
@@ -55,6 +66,11 @@ export function AssistantPlanClient({ planId }: { planId: string }) {
     }
     setData((await response.json()) as PlanView);
     setError(null);
+    const tl = await fetch(`/api/assistant/plans/${encodeURIComponent(planId)}/timeline`);
+    if (tl.ok) {
+      const body = (await tl.json()) as { entries?: TimelineEntry[] };
+      setTimeline(Array.isArray(body.entries) ? body.entries : []);
+    }
   }, [planId]);
 
   useEffect(() => {
@@ -210,6 +226,36 @@ export function AssistantPlanClient({ planId }: { planId: string }) {
 
       {error ? <p className="text-sm text-red-600">{error}</p> : null}
       {busy ? <p className="text-xs text-neutral-500">处理中…</p> : null}
+
+      <aside className="rounded-xl border border-neutral-200 p-4 text-sm">
+        <button
+          type="button"
+          className="font-medium underline"
+          onClick={() => setTimelineOpen((v) => !v)}
+        >
+          {timelineOpen ? "收起幕后" : "展开幕后"}
+        </button>
+        {timelineOpen ? (
+          <ol className="mt-3 space-y-2">
+            {timeline.length === 0 ? (
+              <li className="text-neutral-500">暂无记录</li>
+            ) : (
+              timeline.map((entry, index) => (
+                <li key={`${entry.at}-${entry.skill}-${index}`} className="border-l-2 border-neutral-300 pl-3">
+                  <p className="text-xs text-neutral-500">{new Date(entry.at).toLocaleString()}</p>
+                  <p>
+                    {entry.agent_name ?? "未知 Agent"}
+                    {entry.agent_type ? `（${entry.agent_type}）` : ""} · {entry.skill}
+                  </p>
+                  <p className="text-neutral-700">{entry.summary}
+                    {entry.duration_ms != null ? ` · ${entry.duration_ms}ms` : ""}
+                  </p>
+                </li>
+              ))
+            )}
+          </ol>
+        ) : null}
+      </aside>
     </main>
   );
 }
