@@ -57,7 +57,7 @@ export function registerAssistantPlanRoutes(
       selected_index?: number;
       contact_name: string;
       contact_phone: string;
-      trace_id?: string;
+      trace_id?: string | null;
     };
   }>(
     "/api/assistant/plans",
@@ -74,7 +74,8 @@ export function registerAssistantPlanRoutes(
             selected_index: { type: "integer" },
             contact_name: { type: "string", minLength: 1, maxLength: 40 },
             contact_phone: { type: "string", minLength: 5, maxLength: 20 },
-            trace_id: { type: "string" },
+            // 前端首轮选方案时可能仍发 null（尚未拿到 chat 的 trace）
+            trace_id: { type: ["string", "null"] },
           },
         },
       },
@@ -102,7 +103,9 @@ export function registerAssistantPlanRoutes(
         return;
       }
 
-      const traceId = request.body.trace_id?.trim() || randomUUID();
+      const rawTrace =
+        typeof request.body.trace_id === "string" ? request.body.trace_id.trim() : "";
+      const traceId = rawTrace || randomUUID();
       const option = request.body.option as DatePlanOption;
       const client = buildAssistantHttpClient({
         apiBaseUrl: options.apiBaseUrl,
