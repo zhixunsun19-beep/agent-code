@@ -2,6 +2,11 @@
 
 import { FormEvent, useEffect, useRef, useState } from "react";
 
+import {
+  assistantErrorMessage,
+  buildAssistantChatBody,
+  buildAssistantPlanBody,
+} from "./assistantRequest";
 import { SimpleMarkdown } from "./SimpleMarkdown";
 
 type Bubble = {
@@ -112,25 +117,34 @@ export function AssistantChatClient() {
       const response = await fetch("/api/assistant/plans", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          option: opt,
-          requirements: requirements ?? {},
-          options: planOptions,
-          selected_index: index,
-          contact_name: contact.name,
-          contact_phone: contact.phone,
-          trace_id: traceId,
-        }),
+        body: JSON.stringify(
+          buildAssistantPlanBody({
+            option: opt,
+            requirements: requirements ?? {},
+            options: planOptions,
+            selected_index: index,
+            contact_name: contact.name,
+            contact_phone: contact.phone,
+            trace_id: traceId,
+          }),
+        ),
       });
       const body = (await response.json()) as {
         plan_url?: string;
         message?: string;
         error?: string;
+        trace_id?: string;
       };
       if (!response.ok) {
         setBubbles((prev) => [
           ...prev,
-          { role: "assistant", content: body.message ?? body.error ?? "发起失败" },
+          {
+            role: "assistant",
+            content:
+              body.error === "invalid_request"
+                ? assistantErrorMessage(body)
+                : (body.message ?? body.error ?? "发起失败"),
+          },
         ]);
         return;
       }
@@ -163,15 +177,17 @@ export function AssistantChatClient() {
       const response = await fetch("/api/assistant/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          message: text,
-          history,
-          contact_name: contact?.name,
-          contact_phone: contact?.phone,
-          conversation_id: conversationId,
-          requirements,
-          trace_id: traceId,
-        }),
+        body: JSON.stringify(
+          buildAssistantChatBody({
+            message: text,
+            history,
+            contact_name: contact?.name,
+            contact_phone: contact?.phone,
+            conversation_id: conversationId,
+            requirements,
+            trace_id: traceId,
+          }),
+        ),
       });
 
       const rawText = await response.text();
@@ -217,11 +233,7 @@ export function AssistantChatClient() {
           ...prev,
           {
             role: "assistant",
-            content:
-              body.message ??
-              (kind === "busy"
-                ? "刚才去问商家时卡住了，我再帮你试一次就好"
-                : "请求失败，请稍后再试"),
+            content: assistantErrorMessage(body),
             elapsedSec,
             errorKind: kind,
             retryPayload: text,

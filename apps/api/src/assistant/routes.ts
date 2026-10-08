@@ -66,9 +66,9 @@ export function registerAssistantRoutes(
       history?: Array<{ role: "user" | "assistant"; content: string }>;
       contact_name?: string;
       contact_phone?: string;
-      conversation_id?: string;
+      conversation_id?: string | null;
       requirements?: DateRequirements | null;
-      trace_id?: string;
+      trace_id?: string | null;
     };
   }>(
     "/api/assistant/chat",
@@ -95,21 +95,26 @@ export function registerAssistantRoutes(
             },
             contact_name: { type: "string", maxLength: 40 },
             contact_phone: { type: "string", maxLength: 20 },
-            conversation_id: { type: "string", maxLength: 80 },
-            trace_id: { type: "string", maxLength: 80 },
+            // 浏览器首句会发 null；coerceTypes:false 不会把 null 转成字符串
+            conversation_id: { type: ["string", "null"], maxLength: 80 },
+            trace_id: { type: ["string", "null"], maxLength: 80 },
             requirements: {
-              type: "object",
+              type: ["object", "null"],
               additionalProperties: true,
-              nullable: true,
             },
           },
         },
       },
     },
     async (request, reply) => {
-      const traceId =
-        (typeof request.body.trace_id === "string" && request.body.trace_id.trim()) ||
-        randomUUID();
+      const rawTrace =
+        typeof request.body.trace_id === "string" ? request.body.trace_id.trim() : "";
+      const traceId = rawTrace || randomUUID();
+      const rawConversation =
+        typeof request.body.conversation_id === "string"
+          ? request.body.conversation_id.trim()
+          : "";
+      const conversationId = rawConversation || undefined;
       const started = Date.now();
 
       try {
@@ -147,7 +152,7 @@ export function registerAssistantRoutes(
           fetchImpl: options.fetchImpl,
           now: clock,
           traceId,
-          conversationId: request.body.conversation_id,
+          conversationId,
           previousRequirements: request.body.requirements ?? null,
           modelTimeoutMs,
           merchantTimeoutMs,
@@ -247,7 +252,7 @@ export function registerAssistantRoutes(
           reply: result.reply,
           model: result.model,
           trace_id: result.traceId,
-          conversation_id: request.body.conversation_id ?? result.traceId,
+          conversation_id: conversationId ?? result.traceId,
           tool_rounds: result.toolRounds,
           options: [],
           elapsed_ms: totalMs,
