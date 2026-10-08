@@ -1,0 +1,396 @@
+/**
+ * 商家后台「商场」Tab：商场信息与入驻商家成员资格（C20d）。
+ * 要 ADMIN_TOKEN；不进外部能力注册表。
+ */
+
+import {
+  agents,
+  cinemas,
+  DEFAULT_MALL_WALKING_CONFIG,
+  malls,
+  restaurants,
+  type Db,
+  type MallWalkingConfig,
+} from "@agent-code/db";
+import { and, asc, eq, inArray } from "drizzle-orm";
+import type { FastifyInstance } from "fastify";
+
+import { normalizeWalkingConfig } from "./mall-walking";
+
+/** 种子演示商场 */
+export const DEFAULT_SEED_MALL_ID = "a2000000-0000-4000-8000-000000000001";
+
+export type MallView = {
+  id: string;
+  name: string;
+  address: string;
+  opening_hours: Record<string, string> | null;
+  description: string;
+  is_enabled: boolean;
+  walking_config: MallWalkingConfig;
+};
+
+export type MallMerchantView = {
+  agent_id: string;
+  business_type: "restaurant" | "cinema";
+  shop_name: string;
+  mall_id: string | null;
+  floor: number | null;
+  unit_number: string | null;
+  tags: string[];
+  discoverable_in_mall: boolean;
+};
+
+function isOpeningHours(value: unknown): value is Record<string, string> {
+  if (value === null) {
+    return true;
+  }
+
+  if (typeof value !== "object" || Array.isArray(value)) {
+    return false;
+  }
+
+  return Object.entries(value).every(
+    ([key, entry]) => typeof key === "string" && key.length > 0 && typeof entry === "string",
+  );
+}
+
+function isWalkingConfig(value: unknown): value is MallWalkingConfig {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const same = (value as { same_floor_minutes?: unknown }).same_floor_minutes;
+  const per = (value as { per_floor_minutes?: unknown }).per_floor_minutes;
+  return typeof same === "number" && Number.isFinite(same) && same >= 0
+    && typeof per === "number" && Number.isFinite(per) && per >= 0;
+}
+
+async function loadMall(db: Db, mallId: string): Promise<MallView | null> {
+  const [row] = await db
+    .select({
+      id: malls.id,
+      name: malls.name,
+      address: malls.address,
+      openingHours: malls.openingHours,
+      description: malls.description,
+      isEnabled: malls.isEnabled,
+      walkingConfig: malls.walkingConfig,
+    })
+    .from(malls)
+    .where(eq(malls.id, mallId))
+    .limit(1);
+
+  if (!row) {
+    return null;
+  }
+
+  return {
+    id: row.id,
+    name: row.name,
+    address: row.address,
+    opening_hours: row.openingHours,
+    description: row.description,
+    is_enabled: row.isEnabled,
+    walking_config: normalizeWalkingConfig(row.walkingConfig ?? DEFAULT_MALL_WALKING_CONFIG),
+  };
+}
+
+async function listMallMerchants(db: Db): Promise<MallMerchantView[]> {
+  const rows = await db
+    .select({
+      agentId: agents.id,
+      businessType: agents.businessType,
+      mallId: agents.mallId,
+      floor: agents.floor,
+      unitNumber: agents.unitNumber,
+      tags: agents.tags,
+      discoverableInMall: agents.discoverableInMall,
+      restaurantName: restaurants.name,
+      cinemaName: cinemas.name,
+    })
+    .from(agents)
+    .leftJoin(restaurants, eq(restaurants.id, agents.restaurantId))
+    .leftJoin(cinemas, eq(cinemas.id, agents.cinemaId))
+    .where(
+      and(
+        eq(agents.kind, "venue"),
+        inArray(agents.businessType, ["restaurant", "cinema"]),
+      ),
+    )
+    .orderBy(asc(agents.createdAt));
+
+  const result: MallMerchantView[] = [];
+  for (const row of rows) {
+    if (row.businessType !== "restaurant" && row.businessType !== "cinema") {
+      continue;
+    }
+    const shopName =
+      row.businessType === "restaurant" ? row.restaurantName : row.cinemaName;
+    if (!shopName) {
+      continue;
+    }
+    result.push({
+      agent_id: row.agentId,
+      business_type: row.businessType,
+      shop_name: shopName,
+      mall_id: row.mallId,
+      floor: row.floor,
+      unit_number: row.unitNumber,
+      tags: row.tags ?? [],
+      discoverable_in_mall: row.discoverableInMall,
+    });
+  }
+  return result;
+}
+
+async function loadMerchant(
+  db: Db,
+  agentId: string,
+): Promise<MallMerchantView | null> {
+  const list = await listMallMerchants(db);
+  return list.find((m) => m.agent_id === agentId) ?? null;
+}
+
+export function registerAdminMallOnScope(scope: FastifyInstance, db: Db): void {
+  scope.get("/mall", async (_request, reply) => {
+    const mall = await loadMall(db, DEFAULT_SEED_MALL_ID);
+    if (!mall) {
+      reply.code(404).send({ error: "mall_not_found" });
+      return;
+    }
+    reply.send({ mall });
+  });
+
+  scope.get("/malls", async (_request, reply) => {
+    const rows = await db
+      .select({
+        id: malls.id,
+        name: malls.name,
+        address: malls.address,
+        openingHours: malls.openingHours,
+        description: malls.description,
+        isEnabled: malls.isEnabled,
+        walkingConfig: malls.walkingConfig,
+      })
+      .from(malls)
+      .orderBy(asc(malls.createdAt));
+
+    reply.send({
+      malls: rows.map((row) => ({
+        id: row.id,
+        name: row.name,
+        address: row.address,
+        opening_hours: row.openingHours,
+        description: row.description,
+        is_enabled: row.isEnabled,
+        walking_config: normalizeWalkingConfig(
+          row.walkingConfig ?? DEFAULT_MALL_WALKING_CONFIG,
+        ),
+      })),
+    });
+  });
+
+  scope.patch<{
+    Body: {
+      name?: string;
+      address?: string;
+      opening_hours?: Record<string, string> | null;
+      description?: string;
+      is_enabled?: boolean;
+      walking_config?: MallWalkingConfig;
+    };
+  }>(
+    "/mall",
+    {
+      schema: {
+        body: {
+          type: "object",
+          additionalProperties: false,
+          minProperties: 1,
+          properties: {
+            name: { type: "string", minLength: 1, maxLength: 100 },
+            address: { type: "string", minLength: 1, maxLength: 200 },
+            opening_hours: {
+              type: ["object", "null"],
+              additionalProperties: { type: "string" },
+            },
+            description: { type: "string", maxLength: 1000 },
+            is_enabled: { type: "boolean" },
+            walking_config: {
+              type: "object",
+              additionalProperties: false,
+              required: ["same_floor_minutes", "per_floor_minutes"],
+              properties: {
+                same_floor_minutes: { type: "number", minimum: 0 },
+                per_floor_minutes: { type: "number", minimum: 0 },
+              },
+            },
+          },
+        },
+      },
+    },
+    async (request, reply) => {
+      const existing = await loadMall(db, DEFAULT_SEED_MALL_ID);
+      if (!existing) {
+        reply.code(404).send({ error: "mall_not_found" });
+        return;
+      }
+
+      const { name, address, opening_hours, description, is_enabled, walking_config } =
+        request.body;
+
+      if (opening_hours !== undefined && !isOpeningHours(opening_hours)) {
+        reply.code(400).send({ error: "invalid_opening_hours" });
+        return;
+      }
+
+      if (walking_config !== undefined && !isWalkingConfig(walking_config)) {
+        reply.code(400).send({ error: "invalid_walking_config" });
+        return;
+      }
+
+      const patch: {
+        name?: string;
+        address?: string;
+        openingHours?: Record<string, string> | null;
+        description?: string;
+        isEnabled?: boolean;
+        walkingConfig?: MallWalkingConfig;
+        updatedAt?: Date;
+      } = { updatedAt: new Date() };
+
+      if (name !== undefined) {
+        const trimmed = name.trim();
+        if (!trimmed) {
+          reply.code(400).send({ error: "invalid_name" });
+          return;
+        }
+        patch.name = trimmed;
+      }
+
+      if (address !== undefined) {
+        const trimmed = address.trim();
+        if (!trimmed) {
+          reply.code(400).send({ error: "invalid_address" });
+          return;
+        }
+        patch.address = trimmed;
+      }
+
+      if (opening_hours !== undefined) {
+        patch.openingHours = opening_hours;
+      }
+
+      if (description !== undefined) {
+        patch.description = description.trim();
+      }
+
+      if (is_enabled !== undefined) {
+        patch.isEnabled = is_enabled;
+      }
+
+      if (walking_config !== undefined) {
+        patch.walkingConfig = normalizeWalkingConfig(walking_config);
+      }
+
+      await db.update(malls).set(patch).where(eq(malls.id, DEFAULT_SEED_MALL_ID));
+
+      const updated = await loadMall(db, DEFAULT_SEED_MALL_ID);
+      reply.send({ mall: updated });
+    },
+  );
+
+  scope.get("/mall/merchants", async (_request, reply) => {
+    reply.send({ merchants: await listMallMerchants(db) });
+  });
+
+  scope.patch<{
+    Params: { agentId: string };
+    Body: {
+      mall_id?: string | null;
+      floor?: number | null;
+      unit_number?: string | null;
+      tags?: string[];
+      discoverable_in_mall?: boolean;
+    };
+  }>(
+    "/mall/merchants/:agentId",
+    {
+      schema: {
+        params: {
+          type: "object",
+          required: ["agentId"],
+          additionalProperties: false,
+          properties: { agentId: { type: "string", format: "uuid" } },
+        },
+        body: {
+          type: "object",
+          additionalProperties: false,
+          minProperties: 1,
+          properties: {
+            mall_id: { type: ["string", "null"], format: "uuid" },
+            floor: { type: ["integer", "null"] },
+            unit_number: { type: ["string", "null"], maxLength: 40 },
+            tags: {
+              type: "array",
+              items: { type: "string", minLength: 1, maxLength: 40 },
+              maxItems: 20,
+            },
+            discoverable_in_mall: { type: "boolean" },
+          },
+        },
+      },
+    },
+    async (request, reply) => {
+      const existing = await loadMerchant(db, request.params.agentId);
+      if (!existing) {
+        reply.code(404).send({ error: "merchant_not_found" });
+        return;
+      }
+
+      const { mall_id, floor, unit_number, tags, discoverable_in_mall } = request.body;
+
+      if (mall_id !== undefined && mall_id !== null) {
+        const [mallRow] = await db
+          .select({ id: malls.id })
+          .from(malls)
+          .where(eq(malls.id, mall_id))
+          .limit(1);
+        if (!mallRow) {
+          reply.code(400).send({ error: "mall_not_found" });
+          return;
+        }
+      }
+
+      const patch: {
+        mallId?: string | null;
+        floor?: number | null;
+        unitNumber?: string | null;
+        tags?: string[];
+        discoverableInMall?: boolean;
+        updatedAt?: Date;
+      } = { updatedAt: new Date() };
+
+      if (mall_id !== undefined) {
+        patch.mallId = mall_id;
+      }
+      if (floor !== undefined) {
+        patch.floor = floor;
+      }
+      if (unit_number !== undefined) {
+        patch.unitNumber = unit_number === null ? null : unit_number.trim() || null;
+      }
+      if (tags !== undefined) {
+        patch.tags = tags.map((t) => t.trim()).filter(Boolean);
+      }
+      if (discoverable_in_mall !== undefined) {
+        patch.discoverableInMall = discoverable_in_mall;
+      }
+
+      await db.update(agents).set(patch).where(eq(agents.id, request.params.agentId));
+
+      const updated = await loadMerchant(db, request.params.agentId);
+      reply.send({ merchant: updated });
+    },
+  );
+}
