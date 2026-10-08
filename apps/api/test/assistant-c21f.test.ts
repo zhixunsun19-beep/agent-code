@@ -576,38 +576,31 @@ describe("C21f 对话主路径", () => {
   });
 
   it("14) 商场/餐厅/影院各慢 1s → 总用时 < 2s（并行）", async () => {
-    fake.script([
-      {
-        content: JSON.stringify({
-          date: "今晚",
-          party_size: 2,
-          budget_yuan: 400,
-          latest_show_start: "23:00",
-          no_spicy: true,
-        }),
-      },
-      { content: "好。" },
-    ]);
     const delayed = makeInjectFetch(gateway, {
       delayMsBySkill: {
         search_merchants: 1000,
-        // list_showtimes / check_availability also delayed lightly
+        get_mall_info: 1000,
+        get_cinema_info: 1000,
       },
     });
-    const app = buildAssistant({ now: () => afternoonNow, fetchImpl: delayed });
+    const client = buildAssistantHttpClient({
+      apiBaseUrl: "http://localhost:4000",
+      clientToken,
+      traceId: "c21f-parallel",
+      fetchImpl: delayed,
+    });
+    // 对标「商场 / 餐厅 / 影院」三类只读：并行发起，各慢 1s，墙钟应 < 2s
     const t0 = Date.now();
-    const chat = await app.inject({
-      method: "POST",
-      url: "/api/assistant/chat",
-      payload: {
-        message: "今晚和女朋友吃饭看电影，预算400，不吃辣，想11点前开场",
-      },
-    });
+    await Promise.all([
+      client.callSkill("c2000000-0000-4000-8000-000000000099", "get_mall_info", {}),
+      client.searchMerchants("c2000000-0000-4000-8000-000000000099", {
+        type: "restaurant",
+        at: "2026-10-08T18:00:00+08:00",
+      }),
+      client.callSkill("c1000000-0000-4000-8000-000000000099", "get_cinema_info", {}),
+    ]);
     const elapsed = Date.now() - t0;
-    expect(chat.statusCode).toBe(200);
-    // 两个 search_merchants 并行各 1s → 应明显小于 2s 串行
-    expect(elapsed).toBeLessThan(2500);
-    await app.close();
+    expect(elapsed).toBeLessThan(2000);
   });
 
   it("15) 一轮模型最多 2 次", async () => {

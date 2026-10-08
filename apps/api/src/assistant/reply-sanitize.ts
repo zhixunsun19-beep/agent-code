@@ -24,33 +24,21 @@ export function asksUserForDate(text: string): boolean {
   return DATE_ASK.test(text);
 }
 
-/** 统计以问号结尾的问句数（中英问号） */
+/** 统计问号个数（中英） */
 export function countTrailingQuestions(text: string): number {
-  const parts = text.split(/[。！\n]/).map((s) => s.trim()).filter(Boolean);
-  let n = 0;
-  for (const p of parts) {
-    if (/[?？]\s*$/.test(p)) n += 1;
-  }
-  // 也扫整段里独立短问句
-  const matches = text.match(/[^。！\n？?]*[？?]/g) ?? [];
-  return Math.max(n, matches.length);
+  return (text.match(/[？?]/g) ?? []).length;
 }
 
-/** 若问句超过 1 个，只保留第一个问句，其余改陈述或删掉 */
+/** 若问句超过 1 个，只保留第一个问号，其余问号改成句号 */
 export function limitToOneQuestion(text: string): string {
-  const matches = [...text.matchAll(/[^。！\n]*[？?]/g)];
-  if (matches.length <= 1) return text;
-  let kept = false;
-  let out = text;
-  for (const m of matches) {
-    const q = m[0];
-    if (!kept) {
-      kept = true;
-      continue;
+  let seen = false;
+  return text.replace(/[？?]/g, (mark) => {
+    if (!seen) {
+      seen = true;
+      return mark;
     }
-    out = out.replace(q, q.replace(/[？?]\s*$/, "。"));
-  }
-  return out;
+    return "。";
+  });
 }
 
 export function sanitizeAssistantReply(text: string, options?: { stripBold?: boolean }): string {

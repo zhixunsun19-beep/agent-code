@@ -753,7 +753,7 @@ export function formatShowtimesList(input: {
   }>;
 }): string {
   if (input.showtimes.length === 0) {
-    return `${input.date}${input.earliest ? ` ${input.earliest} 后` : ""}没有可订场次。`;
+    return `${input.date}${input.earliest ? ` ${input.earliest} 后` : ""}没有可订场次。要不要换个时间帮你排方案？`;
   }
   const lines = input.showtimes.map((s) => {
     const hm = beijingHmLabel(s.starts_at);
