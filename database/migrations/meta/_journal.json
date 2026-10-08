@@ -162,6 +162,20 @@
       "when": 1791452731370,
       "tag": "0022_low_mongu",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1791455684696,
+      "tag": "0023_glossy_vengeance",
+      "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1791456198005,
+      "tag": "0024_optimal_eternals",
+      "breakpoints": true
     }
   ]
 }

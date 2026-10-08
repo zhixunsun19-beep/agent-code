@@ -28,6 +28,7 @@ import {
   handleWalkingMinutes,
 } from "./mall-skills";
 import { getRestaurantMenu } from "./menu";
+import { requestReservationCancel } from "./reservation-cancel";
 import {
   createReservationRequest,
   getReservationStatusForClient,
@@ -225,6 +226,21 @@ export async function handleGetReservationStatus(
   });
 }
 
+export async function handleRequestReservationCancel(
+  args: Record<string, unknown>,
+  context: ExternalSkillContext,
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  if (!context.restaurantId) {
+    return { status: 404, body: { error: "restaurant_not_found" } };
+  }
+  return requestReservationCancel(context.db, {
+    reservationId: String(args.reservation_id),
+    clientId: context.clientId,
+    webBaseUrl: context.webBaseUrl,
+    now: context.now,
+  });
+}
+
 export async function handleHoldSeats(
   args: Record<string, unknown>,
   context: ExternalSkillContext,
@@ -364,6 +380,7 @@ export function ensureBuiltinExternalSkillsRegistered(): void {
   registerExternalSkillHandler("check_availability", handleCheckAvailability);
   registerExternalSkillHandler("create_reservation_request", handleCreateReservationRequest);
   registerExternalSkillHandler("get_reservation_status", handleGetReservationStatus);
+  registerExternalSkillHandler("request_reservation_cancel", handleRequestReservationCancel);
 
   registerExternalSkillHandler("get_cinema_info", handleGetCinemaInfo);
   registerExternalSkillHandler("list_films", handleListFilms);

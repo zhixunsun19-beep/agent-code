@@ -22,6 +22,7 @@ type CallRow = {
   skill: string;
   result: string;
   reject_reason: string | null;
+  trace_id?: string | null;
 };
 
 type SkillsByType = {
@@ -48,6 +49,7 @@ export function ExternalBoard() {
   const [selectedSkills, setSelectedSkills] = useState<string[]>([]);
   const [createdToken, setCreatedToken] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [traceFilter, setTraceFilter] = useState("");
 
   useEffect(() => {
     const stored = readStoredToken();
@@ -55,15 +57,19 @@ export function ExternalBoard() {
       setToken(stored);
       setAuthNeeded(false);
     }
-  }, []);
+  }, [traceFilter]);
 
   const load = useCallback(async (currentToken: string) => {
     try {
+      const callsUrl =
+        traceFilter.trim().length > 0
+          ? `/api/admin/external-calls?trace_id=${encodeURIComponent(traceFilter.trim())}`
+          : "/api/admin/external-calls";
       const [clientsRes, callsRes] = await Promise.all([
         fetch("/api/admin/external-clients", {
           headers: { Authorization: `Bearer ${currentToken}` },
         }),
-        fetch("/api/admin/external-calls", {
+        fetch(callsUrl, {
           headers: { Authorization: `Bearer ${currentToken}` },
         }),
       ]);
@@ -339,10 +345,28 @@ export function ExternalBoard() {
 
       <section className="space-y-3">
         <h2 className="text-lg">最近调用（50）</h2>
+        <form
+          className="flex flex-wrap items-center gap-2 text-sm"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (token) void load(token);
+          }}
+        >
+          <input
+            className="min-w-[16rem] flex-1 rounded border border-zinc-700 bg-zinc-900 px-3 py-1.5"
+            value={traceFilter}
+            onChange={(event) => setTraceFilter(event.target.value)}
+            placeholder="按追踪编号筛选"
+          />
+          <button type="submit" className="rounded bg-zinc-100 px-3 py-1.5 text-zinc-900">
+            筛选
+          </button>
+        </form>
         <table className="w-full text-left text-sm">
           <thead className="text-zinc-400">
             <tr>
               <th className="py-1">时间</th>
+              <th>追踪</th>
               <th>调用方</th>
               <th>能力</th>
               <th>结果</th>
@@ -353,6 +377,7 @@ export function ExternalBoard() {
             {calls.map((call) => (
               <tr key={call.id} className="border-t border-zinc-800">
                 <td className="py-2">{new Date(call.created_at).toLocaleString()}</td>
+                <td className="max-w-[8rem] truncate font-mono text-xs">{call.trace_id ?? "—"}</td>
                 <td>
                   {call.client_name ?? "—"}
                   {call.client_prefix ? ` (${call.client_prefix})` : ""}

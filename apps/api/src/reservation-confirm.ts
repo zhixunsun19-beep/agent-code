@@ -3,10 +3,16 @@
  * 只认确认链接里的令牌。
  */
 
-import type { Db } from "@agent-code/db";
+import { restaurants, type Db } from "@agent-code/db";
+import { eq } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 
 import { tokenLookupErrorResponse } from "./human-confirm";
+import {
+  applyReservationCancelByActionToken,
+  dismissReservationCancelByActionToken,
+  loadReservationByActionToken,
+} from "./reservation-cancel";
 import {
   cancelReservationByToken,
   confirmReservationByToken,
@@ -42,6 +48,27 @@ export function registerReservationConfirmRoutes(
       },
     },
     async (request, reply) => {
+      const actionRow = await loadReservationByActionToken(db, request.params.token);
+      if (actionRow && actionRow.pendingAction === "cancel") {
+        const [restaurant] = await db
+          .select({ name: restaurants.name })
+          .from(restaurants)
+          .where(eq(restaurants.id, actionRow.restaurantId))
+          .limit(1);
+        return {
+          reservation_id: actionRow.id,
+          status: actionRow.status,
+          restaurant_name: restaurant?.name ?? "",
+          reserved_for: actionRow.reservedFor.toISOString(),
+          party_size: actionRow.partySize,
+          contact_name: actionRow.contactName,
+          contact_phone: maskPhone(actionRow.contactPhone),
+          note: actionRow.note,
+          pending_action: "cancel",
+          confirm_kind: "cancel",
+        };
+      }
+
       const loaded = await loadReservationByConfirmToken(db, request.params.token, now());
       if (!loaded.ok) {
         const error = tokenLookupErrorResponse(loaded.reason, {
@@ -87,6 +114,16 @@ export function registerReservationConfirmRoutes(
       },
     },
     async (request, reply) => {
+      const actionRow = await loadReservationByActionToken(db, request.params.token);
+      if (actionRow && actionRow.pendingAction === "cancel") {
+        const outcome =
+          request.body.action === "confirm"
+            ? await applyReservationCancelByActionToken(db, request.params.token, now())
+            : await dismissReservationCancelByActionToken(db, request.params.token, now());
+        reply.code(outcome.status).send(outcome.body);
+        return;
+      }
+
       const action = request.body.action;
       const outcome =
         action === "confirm"

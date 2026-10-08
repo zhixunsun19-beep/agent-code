@@ -160,6 +160,21 @@ export const RESTAURANT_SKILL_DEFINITIONS: ExternalSkillDefinition[] = [
     },
     returns: "{ reservation_id, status, reserved_for, party_size, contact_name, contact_phone }",
   },
+  {
+    name: "request_reservation_cancel",
+    description:
+      "对本凭证已确认且到店前的订位发起取消；返回确认链接，需真人确认后才生效。别人的订位 404。",
+    inputSchema: {
+      type: "object",
+      required: ["reservation_id"],
+      properties: {
+        reservation_id: { type: "string", format: "uuid" },
+      },
+      additionalProperties: false,
+    },
+    returns:
+      "{ reservation_id, status, pending_action, confirm_url, expires_in_seconds, note }",
+  },
 ];
 
 /**

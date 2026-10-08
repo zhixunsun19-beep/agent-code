@@ -12,6 +12,8 @@ export type LogExternalCallInput = {
   result: ExternalCallResult;
   rejectReason?: string | null;
   durationMs?: number | null;
+  /** 请求头 X-Trace-Id；可空 */
+  traceId?: string | null;
 };
 
 export async function logExternalCall(db: Db, input: LogExternalCallInput): Promise<void> {
@@ -23,5 +25,6 @@ export async function logExternalCall(db: Db, input: LogExternalCallInput): Prom
     result: input.result,
     rejectReason: input.rejectReason ?? null,
     durationMs: input.durationMs ?? null,
+    traceId: input.traceId ?? null,
   });
 }
