@@ -1,5 +1,5 @@
 /**
- * 方案发起（C21c）：先 hold_seats，再 create_reservation_request。
+ * 方案发起（C21c / C21g）：按 activities 决定 hold_seats / create_reservation_request。
  * 失败时通过确认链接的 cancel 动作作废另一项。只走 HTTP。
  */
 
@@ -34,7 +34,6 @@ async function voidViaConfirmUrl(
 ): Promise<void> {
   const token = tokenFromConfirmUrl(confirmUrl);
   if (!token) return;
-  // 确认页 API 不需要 Bearer；用链接里的令牌作废待确认项
   const path =
     kind === "r"
       ? `/api/reservations/confirm/${encodeURIComponent(token)}`
@@ -57,76 +56,125 @@ export async function initiatePlanBooking(input: {
   const fetchImpl = input.fetchImpl ?? fetch;
   const steps: string[] = [];
   const { option, contact } = input;
+  const activities = option.activities ?? "both";
+  const partySize =
+    option.party_size > 0
+      ? option.party_size
+      : option.seat_labels.length > 0
+        ? option.seat_labels.length
+        : 2;
 
-  // 1) 先锁座
-  steps.push("hold_seats");
-  const hold = await input.client.callSkill(option.cinema_agent_id, "hold_seats", {
-    showtime_id: option.showtime_id,
-    seats: option.seat_labels,
-    contact_name: contact.contact_name,
-    contact_phone: contact.contact_phone,
-  });
-  if (hold.status < 200 || hold.status >= 300) {
-    return {
-      ok: false,
-      reservation_id: null,
-      reservation_confirm_url: null,
-      ticket_order_id: null,
-      ticket_confirm_url: null,
-      error:
-        typeof (hold.body as { error?: string })?.error === "string"
-          ? (hold.body as { error: string }).error
-          : "hold_seats_failed",
-      steps,
-    };
-  }
-  const holdBody = hold.body as {
-    order_id: string;
-    confirm_url: string;
-  };
+  let holdBody: { order_id: string; confirm_url: string } | null = null;
 
-  // 2) 再订位
-  steps.push("create_reservation_request");
-  const reserve = await input.client.callSkill(
-    option.restaurant_agent_id,
-    "create_reservation_request",
-    {
-      party_size: option.seat_labels.length,
-      reserved_for: option.dinner_start,
+  // 1) 需要电影时先锁座
+  if (activities !== "eat_only") {
+    if (!option.cinema_agent_id || !option.showtime_id || option.seat_labels.length === 0) {
+      return {
+        ok: false,
+        reservation_id: null,
+        reservation_confirm_url: null,
+        ticket_order_id: null,
+        ticket_confirm_url: null,
+        error: "missing_cinema_fields",
+        steps,
+      };
+    }
+    steps.push("hold_seats");
+    const hold = await input.client.callSkill(option.cinema_agent_id, "hold_seats", {
+      showtime_id: option.showtime_id,
+      seats: option.seat_labels,
       contact_name: contact.contact_name,
       contact_phone: contact.contact_phone,
-      note: "私人助理约会方案",
-    },
-  );
+    });
+    if (hold.status < 200 || hold.status >= 300) {
+      return {
+        ok: false,
+        reservation_id: null,
+        reservation_confirm_url: null,
+        ticket_order_id: null,
+        ticket_confirm_url: null,
+        error:
+          typeof (hold.body as { error?: string })?.error === "string"
+            ? (hold.body as { error: string }).error
+            : "hold_seats_failed",
+        steps,
+      };
+    }
+    holdBody = hold.body as { order_id: string; confirm_url: string };
+  }
 
-  if (reserve.status < 200 || reserve.status >= 300) {
-    steps.push("void_ticket");
-    await voidViaConfirmUrl(fetchImpl, holdBody.confirm_url, "t");
+  // 2) 需要吃饭时再订位
+  if (activities !== "watch_only") {
+    if (!option.restaurant_agent_id || !option.dinner_start) {
+      if (holdBody) {
+        steps.push("void_ticket");
+        await voidViaConfirmUrl(fetchImpl, holdBody.confirm_url, "t");
+      }
+      return {
+        ok: false,
+        reservation_id: null,
+        reservation_confirm_url: null,
+        ticket_order_id: holdBody?.order_id ?? null,
+        ticket_confirm_url: holdBody?.confirm_url ?? null,
+        error: "missing_restaurant_fields",
+        steps,
+      };
+    }
+    steps.push("create_reservation_request");
+    const reserve = await input.client.callSkill(
+      option.restaurant_agent_id,
+      "create_reservation_request",
+      {
+        party_size: partySize,
+        reserved_for: option.dinner_start,
+        contact_name: contact.contact_name,
+        contact_phone: contact.contact_phone,
+        note: "私人助理约会方案",
+      },
+    );
+
+    if (reserve.status < 200 || reserve.status >= 300) {
+      if (holdBody) {
+        steps.push("void_ticket");
+        await voidViaConfirmUrl(fetchImpl, holdBody.confirm_url, "t");
+      }
+      return {
+        ok: false,
+        reservation_id: null,
+        reservation_confirm_url: null,
+        ticket_order_id: holdBody?.order_id ?? null,
+        ticket_confirm_url: holdBody?.confirm_url ?? null,
+        error:
+          typeof (reserve.body as { error?: string })?.error === "string"
+            ? (reserve.body as { error: string }).error
+            : "reservation_failed",
+        steps,
+      };
+    }
+
+    const reserveBody = reserve.body as {
+      reservation_id: string;
+      confirm_url: string;
+    };
+
     return {
-      ok: false,
-      reservation_id: null,
-      reservation_confirm_url: null,
-      ticket_order_id: holdBody.order_id,
-      ticket_confirm_url: holdBody.confirm_url,
-      error:
-        typeof (reserve.body as { error?: string })?.error === "string"
-          ? (reserve.body as { error: string }).error
-          : "reservation_failed",
+      ok: true,
+      reservation_id: reserveBody.reservation_id,
+      reservation_confirm_url: reserveBody.confirm_url,
+      ticket_order_id: holdBody?.order_id ?? null,
+      ticket_confirm_url: holdBody?.confirm_url ?? null,
+      error: null,
       steps,
     };
   }
 
-  const reserveBody = reserve.body as {
-    reservation_id: string;
-    confirm_url: string;
-  };
-
+  // 只看电影
   return {
     ok: true,
-    reservation_id: reserveBody.reservation_id,
-    reservation_confirm_url: reserveBody.confirm_url,
-    ticket_order_id: holdBody.order_id,
-    ticket_confirm_url: holdBody.confirm_url,
+    reservation_id: null,
+    reservation_confirm_url: null,
+    ticket_order_id: holdBody?.order_id ?? null,
+    ticket_confirm_url: holdBody?.confirm_url ?? null,
     error: null,
     steps,
   };
@@ -134,8 +182,8 @@ export async function initiatePlanBooking(input: {
 
 export async function refreshPlanStatuses(input: {
   client: AssistantHttpClient;
-  restaurantAgentId: string;
-  cinemaAgentId: string;
+  restaurantAgentId: string | null;
+  cinemaAgentId: string | null;
   reservationId: string | null;
   ticketOrderId: string | null;
 }): Promise<{
@@ -147,7 +195,7 @@ export async function refreshPlanStatuses(input: {
   let ticket_status: string | null = null;
   let pickup_code: string | null = null;
 
-  if (input.reservationId) {
+  if (input.reservationId && input.restaurantAgentId) {
     const res = await input.client.callSkill(
       input.restaurantAgentId,
       "get_reservation_status",
@@ -157,7 +205,7 @@ export async function refreshPlanStatuses(input: {
       reservation_status = String((res.body as { status?: string }).status ?? null);
     }
   }
-  if (input.ticketOrderId) {
+  if (input.ticketOrderId && input.cinemaAgentId) {
     const res = await input.client.callSkill(input.cinemaAgentId, "get_ticket_status", {
       order_id: input.ticketOrderId,
     });

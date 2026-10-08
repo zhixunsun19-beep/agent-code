@@ -157,7 +157,7 @@ async function extractRequirements(
     const result = await callModelOnce(
       chatModel,
       {
-        system: `现在是 ${nowLabel}。从用户话里抽出约会 JSON，只输出 JSON 对象，字段：date, party_size, budget_yuan, no_spicy, film_keyword, latest_show_start, earliest_show_start, order(eat_then_watch|watch_then_eat)。相对日期（今晚/明天/周六）保留原词或填 YYYY-MM-DD 均可，服务端会换算。你知道当前时间，不要让用户告诉你日期。人数可用常识推断（和女朋友→2）。`,
+        system: `现在是 ${nowLabel}。从用户话里抽出约会 JSON，只输出 JSON 对象，字段：date, party_size, budget_yuan, no_spicy, film_keyword, latest_show_start, earliest_show_start, order(eat_then_watch|watch_then_eat), activities(eat_only|watch_only|both)。「就吃饭就行/只吃饭/吃个饭」→ eat_only；「只看电影/看个电影」→ watch_only；两样都提或约会 → both；说不清默认 both。相对日期（今晚/明天/周六）保留原词或填 YYYY-MM-DD 均可，服务端会换算。你知道当前时间，不要让用户告诉你日期。人数可用常识推断（和女朋友→2）。`,
         history: [],
         message,
       },
@@ -397,6 +397,7 @@ export async function runDatePlanningChat(input: {
             date: beijingYmd(now),
             party_size: 2,
             budget_yuan: 400,
+            activities: "both",
           },
           now,
         );
