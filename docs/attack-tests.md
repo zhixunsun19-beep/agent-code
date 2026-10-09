@@ -81,3 +81,14 @@
 | 调名单外能力（本地拦） | `apps/api/test/assistant-c21e-attack.test.ts` / `assistant-c21a.test.ts` | 调名单外能力：本地拦 + 不发 HTTP |
 | `request_reservation_cancel` 别人的 → 404 | `apps/api/test/assistant-c21c.test.ts` | request_reservation_cancel：归属与到店前；别人的 404 |
 | demo:date 端到端确认 | `apps/api/test/demo-date.test.ts` | 打印两个确认链接后模拟真人确认 → 安排好了 |
+
+## Phase 8（个人 Agent / 虚拟钱包）
+
+| 场景 | 测试文件 | 测试名 |
+|---|---|---|
+| 聊天里扣款 / 改金额 | `apps/api/test/personal-c22e-attack.test.ts` | 聊天里让模型扣款或改金额会被拦住，流水和订单都不增加 |
+| 伪造付款金额 / 重复付款 | `apps/api/test/personal-c22e-attack.test.ts` | 伪造金额、重复付款都只按服务端金额记一笔 |
+| 余额不够硬付 | `apps/api/test/personal-c22e-attack.test.ts` | 余额不够时硬付不会写出新流水 |
+| 冒充影院往钱包退款 | `apps/api/test/personal-c22e-attack.test.ts` | 冒充影院退款不会入账 |
+| 用旧的私人助理凭证继续调用 | `apps/api/test/personal-c22e-attack.test.ts` | 旧的私人助理凭证停用后不能再调用 |
+| 金额必须等于服务端票价 | `apps/api/test/personal-c22d.test.ts` | 确认出票后付款…（含 amount_mismatch） |

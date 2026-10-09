@@ -44,7 +44,7 @@ const expectedCounts = {
   cinemas: 1,
   films: 3,
   halls: 2,
-  showtimes: 32,
+  showtimes: 112,
   tables: 14,
   agents: 18,
   agentCodes: 15,
