@@ -21,6 +21,7 @@ export type DateRequirements = {
   budget_yuan: number;
   no_spicy?: boolean;
   vegetarian?: boolean;
+  no_cilantro?: boolean;
   film_keyword?: string | null;
   /** 最晚开场 HH:mm（UTC+8），如 20:00 */
   latest_show_start?: string | null;
@@ -241,6 +242,7 @@ export function parseDateRequirements(
       budget_yuan: Math.round(budget_yuan),
       no_spicy: Boolean(obj.no_spicy ?? obj.noSpicy),
       vegetarian: Boolean(obj.vegetarian),
+      no_cilantro: Boolean(obj.no_cilantro ?? obj.noCilantro),
       film_keyword:
         typeof obj.film_keyword === "string"
           ? obj.film_keyword
@@ -308,6 +310,7 @@ export function mergeDateRequirements(
       next.budget_yuan > 0 ? next.budget_yuan : previous.budget_yuan > 0 ? previous.budget_yuan : 0,
     no_spicy: next.no_spicy || previous.no_spicy,
     vegetarian: next.vegetarian || previous.vegetarian,
+    no_cilantro: next.no_cilantro || previous.no_cilantro,
     film_keyword:
       next.film_keyword != null && next.film_keyword !== ""
         ? next.film_keyword
@@ -344,6 +347,7 @@ export function extractRequirementPatch(
 
   if (/不吃辣|不要辣|忌辣|她不吃辣|他不吃辣/.test(message)) patch.no_spicy = true;
   if (/素食|不吃肉/.test(message)) patch.vegetarian = true;
+  if (/不吃香菜|不要香菜|忌香菜/.test(message)) patch.no_cilantro = true;
   if (/先看后吃/.test(message)) patch.order = "watch_then_eat";
   if (/先吃后看/.test(message)) patch.order = "eat_then_watch";
 
@@ -419,6 +423,7 @@ export function heuristicExtractRequirements(
 
   if (/不吃辣|不要辣|忌辣/.test(message)) out.no_spicy = true;
   if (/素食|不吃肉/.test(message)) out.vegetarian = true;
+  if (/不吃香菜|不要香菜|忌香菜/.test(message)) out.no_cilantro = true;
   if (/先看后吃/.test(message)) out.order = "watch_then_eat";
   if (/先吃后看/.test(message)) out.order = "eat_then_watch";
 

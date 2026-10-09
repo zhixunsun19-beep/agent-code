@@ -185,6 +185,9 @@ export function PersonalChatClient() {
     <div className="flex flex-col gap-4">
       <header className="space-y-2">
         <p className="text-xs text-neutral-500">个人 Agent · 在商家系统之外</p>
+        <a className="text-sm underline" href="/profile">
+          我的资料
+        </a>
         <h1 className="text-2xl font-semibold">{agentName}</h1>
         <p className="text-sm text-neutral-600">
           说出吃饭或约会的需求。我只走商场、餐厅、影院的公开接口。订位和出票仍要在店家自己的确认页再点一次。

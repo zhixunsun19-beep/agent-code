@@ -386,6 +386,7 @@ async function loadRestaurantBundle(
       constraints: {
         ...(req.no_spicy ? { no_spicy: true } : {}),
         ...(req.vegetarian ? { vegetarian: true } : {}),
+        ...(req.no_cilantro ? { no_cilantro: true } : {}),
       },
     }),
   ];

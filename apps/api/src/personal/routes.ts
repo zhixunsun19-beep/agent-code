@@ -14,6 +14,13 @@ import type { FastifyInstance } from "fastify";
 import { registerAssistantPlanRoutes } from "../assistant/plan-routes";
 import { registerAssistantRoutes } from "../assistant/routes";
 import { resolveExternalClient } from "../external-auth";
+import {
+  deleteCompanion,
+  deleteMemory,
+  loadProfile,
+  preparePersonalTurn,
+  saveProfile,
+} from "./profile";
 import { PERSONAL_AGENT_DEFAULT_NAME, PERSONAL_TOKEN_MISSING_HINT, readPersonalToken } from "./token";
 
 export type PersonalRoutesOptions = {
@@ -63,6 +70,13 @@ export function registerPersonalRoutes(app: FastifyInstance, options: PersonalRo
     modelTimeoutMs: options.modelTimeoutMs,
     merchantTimeoutMs: options.merchantTimeoutMs,
     totalTimeoutMs: options.totalTimeoutMs,
+    augmentTurn: async (input) => {
+      const token = options.clientTokenOverride ?? readToken().token;
+      if (!token) return null;
+      const auth = await resolveExternalClient(options.db, `Bearer ${token}`);
+      if (!auth.ok) return null;
+      return preparePersonalTurn(options.db, auth.client.id, input);
+    },
   });
   registerAssistantPlanRoutes(app, shared);
 
@@ -122,6 +136,123 @@ export function registerPersonalRoutes(app: FastifyInstance, options: PersonalRo
         .set({ name })
         .where(eq(externalClients.id, auth.client.id));
       reply.send({ name });
+    },
+  );
+
+  async function requireClient(reply: { code: (status: number) => { send: (body: unknown) => void } }) {
+    const token = options.clientTokenOverride ?? readToken().token;
+    if (!token) {
+      reply.code(503).send({
+        error: "assistant_token_missing",
+        message: PERSONAL_TOKEN_MISSING_HINT,
+      });
+      return null;
+    }
+    const auth = await resolveExternalClient(options.db, `Bearer ${token}`);
+    if (!auth.ok) {
+      reply.code(401).send({ error: "unauthorized" });
+      return null;
+    }
+    return auth.client;
+  }
+
+  app.get("/api/personal/profile", async (_request, reply) => {
+    const client = await requireClient(reply);
+    if (!client) return;
+    reply.send(await loadProfile(options.db, client.id));
+  });
+
+  app.put<{
+    Body: {
+      display_name?: string | null;
+      phone?: string | null;
+      dietary?: string | null;
+      taste?: string | null;
+      default_budget_yuan?: number | null;
+      onboarded?: boolean;
+      companions?: Array<{ label?: string | null; dietary?: string | null }>;
+    };
+  }>(
+    "/api/personal/profile",
+    {
+      schema: {
+        body: {
+          type: "object",
+          additionalProperties: false,
+          properties: {
+            display_name: { type: ["string", "null"], maxLength: 40 },
+            phone: { type: ["string", "null"], maxLength: 20 },
+            dietary: { type: ["string", "null"], maxLength: 200 },
+            taste: { type: ["string", "null"], maxLength: 200 },
+            default_budget_yuan: { type: ["integer", "null"], minimum: 0, maximum: 1000000 },
+            onboarded: { type: "boolean" },
+            companions: {
+              type: "array",
+              maxItems: 10,
+              items: {
+                type: "object",
+                additionalProperties: false,
+                properties: {
+                  label: { type: ["string", "null"], maxLength: 40 },
+                  dietary: { type: ["string", "null"], maxLength: 200 },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+    async (request, reply) => {
+      const client = await requireClient(reply);
+      if (!client) return;
+      const saved = await saveProfile(options.db, client.id, request.body);
+      reply.send(saved);
+    },
+  );
+
+  app.delete<{ Params: { id: string } }>(
+    "/api/personal/memories/:id",
+    {
+      schema: {
+        params: {
+          type: "object",
+          required: ["id"],
+          properties: { id: { type: "string", format: "uuid" } },
+        },
+      },
+    },
+    async (request, reply) => {
+      const client = await requireClient(reply);
+      if (!client) return;
+      const ok = await deleteMemory(options.db, client.id, request.params.id);
+      if (!ok) {
+        reply.code(404).send({ error: "memory_not_found" });
+        return;
+      }
+      reply.send({ ok: true });
+    },
+  );
+
+  app.delete<{ Params: { id: string } }>(
+    "/api/personal/companions/:id",
+    {
+      schema: {
+        params: {
+          type: "object",
+          required: ["id"],
+          properties: { id: { type: "string", format: "uuid" } },
+        },
+      },
+    },
+    async (request, reply) => {
+      const client = await requireClient(reply);
+      if (!client) return;
+      const ok = await deleteCompanion(options.db, client.id, request.params.id);
+      if (!ok) {
+        reply.code(404).send({ error: "companion_not_found" });
+        return;
+      }
+      reply.send({ ok: true });
     },
   );
 }

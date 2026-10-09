@@ -24,6 +24,8 @@ export type ConversationSessionState = {
   draftPlanUrl: string | null;
   draftPlanOptionId: string | null;
   contact: ConversationContact | null;
+  /** 问过「要我记住吗」、还没得到回答的那条 */
+  pendingMemory: string | null;
 };
 
 const store = new Map<string, ConversationSessionState>();
@@ -38,6 +40,7 @@ function emptyState(): ConversationSessionState {
     draftPlanUrl: null,
     draftPlanOptionId: null,
     contact: null,
+    pendingMemory: null,
   };
 }
 
@@ -105,6 +108,14 @@ export function setConversationContact(
   contact: ConversationContact,
 ): void {
   ensureConversationState(conversationId).contact = contact;
+}
+
+export function setPendingMemory(conversationId: string, content: string | null): void {
+  ensureConversationState(conversationId).pendingMemory = content;
+}
+
+export function getPendingMemory(conversationId: string | null | undefined): string | null {
+  return getConversationState(conversationId)?.pendingMemory ?? null;
 }
 
 export function setConversationDraftPlan(

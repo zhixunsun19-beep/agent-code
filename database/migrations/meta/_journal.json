@@ -183,6 +183,13 @@
       "when": 1791470000000,
       "tag": "0025_strip_demo_suffix",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1791480000000,
+      "tag": "0026_personal_profile",
+      "breakpoints": true
     }
   ]
 }

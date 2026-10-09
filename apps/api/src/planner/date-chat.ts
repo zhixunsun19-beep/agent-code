@@ -327,6 +327,12 @@ export async function runDatePlanningChat(input: {
   merchantTimeoutMs?: number;
   totalTimeoutMs?: number;
   onSkillCall?: (info: { skill: string; agentId: string; attempt: number }) => void;
+  /**
+   * 资料里已经知道的条件。只覆盖调用方明确给出的字段，避免模型改人数或预算。
+   */
+  requirementOverrides?: Partial<
+    Pick<DateRequirements, "party_size" | "budget_yuan" | "no_spicy" | "vegetarian" | "no_cilantro">
+  > | null;
 }): Promise<DateChatResult> {
   const now = input.now ?? new Date();
   const traceId = input.traceId ?? randomUUID();
@@ -470,6 +476,20 @@ export async function runDatePlanningChat(input: {
     }
 
     const requirements = extracted.requirements;
+    const overrides = input.requirementOverrides;
+    if (overrides) {
+      if (overrides.party_size != null) {
+        requirements.party_size = overrides.party_size;
+        extracted.defaultedPartySize = false;
+      }
+      if (overrides.budget_yuan != null && overrides.budget_yuan > 0) {
+        requirements.budget_yuan = overrides.budget_yuan;
+        extracted.defaultedBudget = false;
+      }
+      if (overrides.no_spicy) requirements.no_spicy = true;
+      if (overrides.vegetarian) requirements.vegetarian = true;
+      if (overrides.no_cilantro) requirements.no_cilantro = true;
+    }
     setConversationRequirements(conversationId, requirements);
 
     const client = buildAssistantHttpClient({

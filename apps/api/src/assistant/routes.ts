@@ -45,6 +45,15 @@ import {
   ASSISTANT_TOTAL_TIMEOUT_MS,
 } from "./timeouts";
 
+export type PersonalTurnAugment = {
+  message?: string;
+  overrides?: Partial<
+    Pick<DateRequirements, "party_size" | "budget_yuan" | "no_spicy" | "vegetarian" | "no_cilantro">
+  > | null;
+  replyNote?: string | null;
+  shortCircuitReply?: string | null;
+};
+
 export type TokenReadResult = {
   token: string | null;
   source: "env" | "file" | "override" | null;
@@ -77,6 +86,12 @@ export type AssistantRoutesOptions = {
   /** 覆盖凭证读取（个人 Agent 读自己的文件） */
   readToken?: () => TokenReadResult;
   missingTokenMessage?: string;
+  /** 个人 Agent：用资料补条件、记忆确认。商场助理不传。 */
+  augmentTurn?: (input: {
+    message: string;
+    conversationId: string;
+    history: Array<{ role: "user" | "assistant"; content: string }>;
+  }) => Promise<PersonalTurnAugment | null>;
 };
 
 function resolveRepoRoot(explicit?: string): string {
@@ -243,6 +258,36 @@ export function registerAssistantRoutes(
             phone: request.body.contact_phone,
           });
         }
+
+        const turn = options.augmentTurn
+          ? await options.augmentTurn({
+              message,
+              conversationId: convId,
+              history: request.body.history ?? [],
+            })
+          : null;
+        if (turn?.shortCircuitReply) {
+          const totalMs = Date.now() - started;
+          reply.send({
+            reply: sanitizeAssistantReply(turn.shortCircuitReply),
+            model: options.chatModel.modelName,
+            trace_id: traceId,
+            conversation_id: convId,
+            tool_rounds: 0,
+            options: getConversationOptions(convId).map(serializeOption),
+            options_replaced: false,
+            elapsed_ms: totalMs,
+            timing: {
+              total_ms: totalMs,
+              model_ms: 0,
+              merchant_ms: 0,
+              model_calls: 0,
+              merchant_calls: 0,
+            },
+          });
+          return;
+        }
+        const replyNote = turn?.replyNote?.trim() ? turn.replyNote.trim() : null;
 
         // C21h：说「行/ok」→ 代码生成草稿方案页（不调模型、不调商家写类）
         if (looksLikePlanConfirm(message) && !looksLikeMenuFollowUp(message)) {
@@ -468,6 +513,7 @@ export function registerAssistantRoutes(
           modelTimeoutMs,
           merchantTimeoutMs,
           totalTimeoutMs,
+          requirementOverrides: turn?.overrides ?? null,
         });
 
         if (dated.handled) {
@@ -483,8 +529,9 @@ export function registerAssistantRoutes(
             },
             "assistant_chat_timing",
           );
+          const notedReply = replyNote ? `${dated.reply}\n\n${replyNote}` : dated.reply;
           reply.send({
-            reply: dated.reply,
+            reply: notedReply,
             model: options.chatModel.modelName,
             trace_id: dated.traceId,
             conversation_id: dated.conversationId,

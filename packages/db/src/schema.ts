@@ -877,3 +877,57 @@ export const assistantPlans = pgTable(
 export type AssistantPlan = typeof assistantPlans.$inferSelect;
 export type NewAssistantPlan = typeof assistantPlans.$inferInsert;
 
+/**
+ * 至洵个人 Agent 的资料（C22b）。只有一行；没填过的字段保持空，不编造。
+ */
+export const personalProfile = pgTable(
+  'personal_profile',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    clientId: uuid('client_id')
+      .notNull()
+      .references(() => externalClients.id, { onDelete: 'cascade' })
+      .unique(),
+    displayName: text('display_name'),
+    phone: text('phone'),
+    /** 忌口，如「不吃香菜」 */
+    dietary: text('dietary'),
+    /** 口味，如「爱吃辣」 */
+    taste: text('taste'),
+    defaultBudgetYuan: integer('default_budget_yuan'),
+    onboarded: boolean('onboarded').notNull().default(false),
+    ...timestamps,
+  },
+  (table) => [
+    check(
+      'personal_profile_budget_check',
+      sql`${table.defaultBudgetYuan} IS NULL OR ${table.defaultBudgetYuan} >= 0`,
+    ),
+  ],
+);
+
+/** 常去的人：只记称呼和忌口 */
+export const personalCompanions = pgTable('personal_companions', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  clientId: uuid('client_id')
+    .notNull()
+    .references(() => externalClients.id, { onDelete: 'cascade' }),
+  label: text('label').notNull(),
+  dietary: text('dietary'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** 聊天里确认过才写入的记忆；可删除 */
+export const personalMemories = pgTable('personal_memories', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  clientId: uuid('client_id')
+    .notNull()
+    .references(() => externalClients.id, { onDelete: 'cascade' }),
+  content: text('content').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export type PersonalProfile = typeof personalProfile.$inferSelect;
+export type PersonalCompanion = typeof personalCompanions.$inferSelect;
+export type PersonalMemory = typeof personalMemories.$inferSelect;
+
