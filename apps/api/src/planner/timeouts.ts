@@ -36,6 +36,7 @@ export const ASSISTANT_MUTATING_SKILLS = new Set([
   "create_reservation_request",
   "request_reservation_cancel",
   "request_refund",
+  "submit_virtual_payment",
 ]);
 
 export function isReadonlyAssistantSkill(skill: string): boolean {

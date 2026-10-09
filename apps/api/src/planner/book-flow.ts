@@ -190,10 +190,16 @@ export async function refreshPlanStatuses(input: {
   reservation_status: string | null;
   ticket_status: string | null;
   pickup_code: string | null;
+  payment_status: string | null;
+  refund_cents: number | null;
+  ticket_total_cents: number | null;
 }> {
   let reservation_status: string | null = null;
   let ticket_status: string | null = null;
   let pickup_code: string | null = null;
+  let payment_status: string | null = null;
+  let refund_cents: number | null = null;
+  let ticket_total_cents: number | null = null;
 
   if (input.reservationId && input.restaurantAgentId) {
     const res = await input.client.callSkill(
@@ -210,10 +216,26 @@ export async function refreshPlanStatuses(input: {
       order_id: input.ticketOrderId,
     });
     if (res.status === 200) {
-      const body = res.body as { status?: string; pickup_code?: string };
+      const body = res.body as {
+        status?: string;
+        pickup_code?: string;
+        payment_status?: string;
+        refund_cents?: number;
+        total_cents?: number;
+      };
       ticket_status = String(body.status ?? null);
       pickup_code = body.pickup_code ?? null;
+      payment_status = body.payment_status ?? null;
+      refund_cents = typeof body.refund_cents === "number" ? body.refund_cents : null;
+      ticket_total_cents = typeof body.total_cents === "number" ? body.total_cents : null;
     }
   }
-  return { reservation_status, ticket_status, pickup_code };
+  return {
+    reservation_status,
+    ticket_status,
+    pickup_code,
+    payment_status,
+    refund_cents,
+    ticket_total_cents,
+  };
 }

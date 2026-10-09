@@ -31,6 +31,8 @@ type TicketOrderRow = {
   contact_phone: string;
   source_client_id: string | null;
   pickup_code: string | null;
+  payment_status?: string;
+  payment_label?: string | null;
 };
 
 type FilmRow = {
@@ -614,7 +616,7 @@ export function CinemaBoard() {
           <tbody>
             {orders.map((row) => (
               <tr key={row.id} className="border-t border-zinc-800">
-                <td className="py-2">{row.status}</td>
+                <td className="py-2">{row.payment_label ?? row.status}</td>
                 <td>
                   {row.film_title} · {row.hall_name}
                   <br />

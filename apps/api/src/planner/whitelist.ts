@@ -33,6 +33,7 @@ export const ASSISTANT_PLAN_ACTION_SKILLS = [
   "request_reservation_cancel",
   "hold_seats",
   "request_refund",
+  "submit_virtual_payment",
 ] as const;
 
 /** 凭证允许的全集（assistant:init / 外部客户端）；聊天执行层另用 CHAT 名单拦写类 */

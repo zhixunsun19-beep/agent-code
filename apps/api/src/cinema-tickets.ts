@@ -498,8 +498,86 @@ export async function getTicketStatusForClient(
   if (row.exchangeFromOrderId) {
     body.exchange_from_order_id = row.exchangeFromOrderId;
   }
+  body.payment_status = row.paymentStatus;
+  body.paid_cents = row.paymentStatus === "paid_virtual" ? row.totalCents : 0;
+  body.refund_cents =
+    row.status === "refunded" && row.paymentStatus === "paid_virtual" ? row.totalCents : 0;
 
   return { status: 200, body };
+}
+
+/** 已出票、未付款的订单记一笔虚拟付款。金额必须等于服务端票价。同一防重复编号只记一次。 */
+export async function submitVirtualPayment(
+  db: Db,
+  input: {
+    orderId: string;
+    clientId: string;
+    amountCents: number;
+    idempotencyKey: string;
+    now?: Date;
+  },
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  const now = input.now ?? new Date();
+  const key = input.idempotencyKey.trim();
+  if (!key || key.length > 120 || !Number.isInteger(input.amountCents)) {
+    return { status: 400, body: { error: "invalid_arguments" } };
+  }
+
+  return db.transaction(async (tx) => {
+    const [row] = await tx
+      .select()
+      .from(ticketOrders)
+      .where(eq(ticketOrders.id, input.orderId))
+      .limit(1);
+    if (!row || row.sourceClientId !== input.clientId) {
+      return { status: 404, body: { error: "ticket_order_not_found" } };
+    }
+    if (row.paymentStatus === "paid_virtual" && row.paymentIdempotencyKey === key) {
+      return {
+        status: 200,
+        body: {
+          order_id: row.id,
+          payment_status: "paid_virtual",
+          amount_cents: row.totalCents,
+          currency: "虚拟币",
+          deduped: true,
+        },
+      };
+    }
+    if (row.status !== "issued") {
+      return { status: 409, body: { error: "ticket_not_confirmed" } };
+    }
+    if (row.paymentStatus !== "unpaid") {
+      return { status: 409, body: { error: "already_paid" } };
+    }
+    if (input.amountCents !== row.totalCents) {
+      return { status: 400, body: { error: "amount_mismatch", server_amount_cents: row.totalCents } };
+    }
+
+    const [updated] = await tx
+      .update(ticketOrders)
+      .set({
+        paymentStatus: "paid_virtual",
+        paymentIdempotencyKey: key,
+        paidAt: now,
+        updatedAt: now,
+      })
+      .where(and(eq(ticketOrders.id, row.id), eq(ticketOrders.paymentStatus, "unpaid")))
+      .returning();
+    if (!updated) {
+      return { status: 409, body: { error: "already_paid" } };
+    }
+    return {
+      status: 200,
+      body: {
+        order_id: updated.id,
+        payment_status: "paid_virtual",
+        amount_cents: updated.totalCents,
+        currency: "虚拟币",
+        deduped: false,
+      },
+    };
+  });
 }
 
 export type TicketOrderConfirmView = {

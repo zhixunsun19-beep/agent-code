@@ -41,16 +41,21 @@ async function main(): Promise<void> {
   }
 
   const tokenFile = path.join(repoRoot, TOKEN_RELATIVE);
-  if (existsSync(tokenFile)) {
-    const existing = readFileSync(tokenFile, "utf8").trim();
-    if (existing) {
-      console.log(`已存在：${tokenFile}（未重复创建凭证）`);
-      process.exit(0);
-    }
-  }
-
   const db = createDb(databaseUrl);
   try {
+    if (existsSync(tokenFile)) {
+      const existing = readFileSync(tokenFile, "utf8").trim();
+      if (existing) {
+        const tokenHash = hashToken(existing);
+        await db
+          .update(externalClients)
+          .set({ allowedSkills: [...ASSISTANT_ALLOWED_SKILLS] })
+          .where(eq(externalClients.tokenHash, tokenHash));
+        console.log(`已存在：${tokenFile}（未重复创建凭证，已把允许的能力更新到当前名单）`);
+        return;
+      }
+    }
+
     const [named] = await db
       .select()
       .from(externalClients)
@@ -63,7 +68,7 @@ async function main(): Promise<void> {
           "为安全起见不会重建明文；若确认要换新凭证，请先在后台停用旧凭证并删除该行后再跑。",
       );
       console.log("已存在：库内凭证（未重复创建）");
-      process.exit(0);
+      return;
     }
 
     const token = generateExternalToken();
@@ -84,7 +89,8 @@ async function main(): Promise<void> {
 
     if (!created) {
       console.error("创建凭证失败");
-      process.exit(1);
+      process.exitCode = 1;
+      return;
     }
 
     writeTokenFile(repoRoot, token);

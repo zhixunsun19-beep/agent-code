@@ -155,6 +155,9 @@ export async function listTicketOrdersForAdmin(
     contact_phone: maskContactPhone(order.contactPhone),
     source_client_id: order.sourceClientId,
     pickup_code: order.status === "issued" ? order.pickupCode : null,
+    payment_status: order.paymentStatus,
+    payment_label:
+      order.paymentStatus === "paid_virtual" && order.status === "issued" ? "已付（虚拟）" : null,
     created_at: order.createdAt.toISOString(),
   }));
 }

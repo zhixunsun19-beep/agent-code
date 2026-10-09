@@ -35,6 +35,18 @@ export type PlanRoutesOptions = {
   planPublicBase?: string;
   readToken?: () => TokenReadResult;
   missingTokenMessage?: string;
+  /** 查到影票状态后的钩子（个人 Agent 用来把已退款记回钱包） */
+  onTicketObserved?: (input: {
+    clientId: string;
+    ticketOrderId: string;
+    cinemaAgentId: string | null;
+    status: {
+      ticket_status: string | null;
+      payment_status: string | null;
+      refund_cents: number | null;
+      ticket_total_cents: number | null;
+    };
+  }) => Promise<void>;
 };
 
 function resolveRepoRoot(explicit?: string): string {
@@ -335,6 +347,7 @@ export function registerAssistantPlanRoutes(
       let reservation_status: string | null = null;
       let ticket_status: string | null = null;
       let pickup_code: string | null = null;
+      let payment_status: string | null = null;
 
       if (selected) {
         const refreshed = await refreshPlanStatuses({
@@ -347,6 +360,15 @@ export function registerAssistantPlanRoutes(
         reservation_status = refreshed.reservation_status;
         ticket_status = refreshed.ticket_status;
         pickup_code = refreshed.pickup_code;
+        payment_status = refreshed.payment_status;
+        if (plan.ticketOrderId && options.onTicketObserved) {
+          await options.onTicketObserved({
+            clientId: auth.client.id,
+            ticketOrderId: plan.ticketOrderId,
+            cinemaAgentId: selected.cinema_agent_id ?? null,
+            status: refreshed,
+          });
+        }
       }
 
       let status = plan.status;
@@ -417,6 +439,7 @@ export function registerAssistantPlanRoutes(
         ticket_order_id: plan.ticketOrderId,
         ticket_confirm_url: plan.ticketConfirmUrl,
         ticket_status,
+        payment_status,
         pickup_code,
         note: plan.note,
         arranged: status === "arranged",
