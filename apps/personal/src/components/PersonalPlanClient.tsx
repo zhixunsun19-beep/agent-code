@@ -322,10 +322,10 @@ export function PersonalPlanClient({ planId }: { planId: string }) {
         <div className="space-y-3 rounded-xl border border-neutral-200 bg-white p-4 text-sm">
           <p className="font-medium">
             电影票：
-            {paidVirtual
-              ? "已付（虚拟币）"
-              : ticketRefunded
-                ? "已退款"
+            {ticketRefunded
+              ? "已退款"
+              : paidVirtual
+                ? "已付（虚拟币）"
                 : statusToZh(data.ticket_status)}
           </p>
           {ticketPending && data.ticket_confirm_url ? (
