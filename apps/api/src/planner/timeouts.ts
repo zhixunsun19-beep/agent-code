@@ -2,8 +2,8 @@
  * 私人助理一轮超时与重试边界（C21f）。
  */
 
-/** 服务端整轮总时限（毫秒）；转发超时应更大（65s） */
-export const ASSISTANT_TOTAL_TIMEOUT_MS = 50_000;
+/** 服务端整轮总时限（毫秒）；商家等待最多约 60s；转发超时应更大 */
+export const ASSISTANT_TOTAL_TIMEOUT_MS = 60_000;
 /** 模型单次调用超时 */
 export const ASSISTANT_MODEL_TIMEOUT_MS = 20_000;
 /** 商家公开接口单次超时 */

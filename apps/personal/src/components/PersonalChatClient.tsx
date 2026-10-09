@@ -186,7 +186,7 @@ export function PersonalChatClient() {
     setHistory(nextHistory);
     setMessage("");
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 55_000);
+    const timer = setTimeout(() => controller.abort(), 60_000);
     try {
       const response = await fetch("/api/personal/chat", {
         method: "POST",
@@ -217,8 +217,13 @@ export function PersonalChatClient() {
         options_replaced?: boolean;
       };
       if (!response.ok) {
-        setError(body.message ?? body.error ?? "发送失败");
-        setHistory([...nextHistory, { role: "assistant", content: body.message ?? "刚才去问商家时卡住了，我再帮你试一次就好" }]);
+        const fail =
+          body.message ?? body.error ?? "没查到，点这里重试";
+        setError(fail);
+        setHistory([
+          ...nextHistory,
+          { role: "assistant", content: `${fail}（点发送可重试）` },
+        ]);
         return;
       }
       const answer = body.reply ?? "";
@@ -231,9 +236,7 @@ export function PersonalChatClient() {
       if (body.conversation_id) setConversationId(body.conversation_id);
     } catch (err) {
       const aborted = err instanceof Error && err.name === "AbortError";
-      const msg = aborted
-        ? "问得有点久，先停一下。你可以再说一遍，或换个说法。"
-        : "网络失败";
+      const msg = aborted ? "没查到，点这里重试" : "网络失败";
       setError(msg);
       setHistory([...nextHistory, { role: "assistant", content: msg }]);
     } finally {
@@ -307,7 +310,7 @@ export function PersonalChatClient() {
         </p>
         <form className="flex flex-wrap items-center gap-2 text-sm" onSubmit={(e) => void saveIdentity(e)}>
           <label className="text-neutral-600">
-            Agent 的名字
+            我的 Agent 叫什么
             <input
               className="ml-2 rounded border border-neutral-300 px-2 py-1"
               value={nameDraft}

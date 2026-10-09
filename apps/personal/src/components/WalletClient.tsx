@@ -75,8 +75,8 @@ export function WalletClient() {
                   <td>{merchantLabel(entry)}</td>
                   <td>{entry.item_label}</td>
                   <td>
-                    {entry.amount_cents > 0 ? "+" : ""}
-                    {formatYuan(entry.amount_cents)} 元（虚拟币）
+                    {entry.amount_cents < 0 ? "-" : entry.amount_cents > 0 ? "+" : ""}
+                    {formatYuan(Math.abs(entry.amount_cents))} 元（虚拟币）
                   </td>
                   <td>{entry.status === "posted" ? "已入账" : entry.status}</td>
                 </tr>

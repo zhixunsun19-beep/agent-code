@@ -57,6 +57,7 @@ export function PersonalPlanClient({ planId }: { planId: string }) {
   const [phoneDraft, setPhoneDraft] = useState("");
   const [needPhone, setNeedPhone] = useState(false);
   const [refundUrl, setRefundUrl] = useState<string | null>(null);
+  const [askSavePhone, setAskSavePhone] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     const response = await fetch(`/api/personal/plans/${encodeURIComponent(planId)}`);
@@ -142,10 +143,31 @@ export function PersonalPlanClient({ planId }: { planId: string }) {
         return;
       }
       setNeedPhone(false);
+      if (phone && phone !== (profile?.phone ?? "").trim()) {
+        setAskSavePhone(phone);
+      }
       await load();
     } finally {
       setBusy(false);
     }
+  }
+
+  async function savePhoneToProfile(yes: boolean) {
+    if (!yes || !askSavePhone) {
+      setAskSavePhone(null);
+      return;
+    }
+    await fetch("/api/personal/profile", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        display_name: profile?.display_name ?? null,
+        phone: askSavePhone,
+        onboarded: true,
+      }),
+    });
+    setProfile((p) => (p ? { ...p, phone: askSavePhone } : p));
+    setAskSavePhone(null);
   }
 
   async function requestRefund() {
@@ -276,34 +298,46 @@ export function PersonalPlanClient({ planId }: { planId: string }) {
 
       {data.status === "draft" ? (
         <div className="space-y-3">
-          {(needPhone || !profile?.phone) && (
-            <form className="space-y-2 text-sm" onSubmit={(e) => void bookPlan(e)}>
-              <p className="text-neutral-600">
-                以「{profile?.display_name ?? "你的称呼"}」订位。手机可选；店家接口若需要会用占位号。
-              </p>
-              <label className="block">
-                手机（可选）
-                <input
-                  className="mt-1 w-full rounded border border-neutral-300 px-2 py-1"
-                  value={phoneDraft}
-                  onChange={(e) => setPhoneDraft(e.target.value)}
-                  placeholder="可不填"
-                />
-              </label>
-              <button type="submit" className="rounded bg-neutral-900 px-4 py-2 text-white">
-                {busy ? "发起中…" : "发起订位"}
-              </button>
-            </form>
-          )}
-          {profile?.phone && !needPhone ? (
-            <button
-              type="button"
-              className="w-fit rounded bg-neutral-900 px-4 py-2 text-white"
-              onClick={() => void bookPlan()}
-            >
+          <form className="space-y-2 text-sm" onSubmit={(e) => void bookPlan(e)}>
+            <p className="text-neutral-600">
+              以资料里的称呼「{profile?.display_name ?? "（请先去资料填写）"}」订位。手机可选，店家需要时可在此填写。
+            </p>
+            <label className="block">
+              手机（可选，仅本次订位）
+              <input
+                className="mt-1 w-full rounded border border-neutral-300 px-2 py-1"
+                value={phoneDraft}
+                onChange={(e) => setPhoneDraft(e.target.value)}
+                placeholder="可不填"
+              />
+            </label>
+            <button type="submit" className="rounded bg-neutral-900 px-4 py-2 text-white">
               {busy ? "发起中…" : "发起订位"}
             </button>
-          ) : null}
+          </form>
+          {needPhone ? <p className="text-sm text-amber-700">店家需要称呼；请确认资料里已填称呼。</p> : null}
+        </div>
+      ) : null}
+
+      {askSavePhone ? (
+        <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm">
+          <p>要把手机号 {askSavePhone} 存进资料吗？</p>
+          <div className="mt-2 flex gap-2">
+            <button
+              type="button"
+              className="rounded bg-neutral-900 px-3 py-1 text-white"
+              onClick={() => void savePhoneToProfile(true)}
+            >
+              要
+            </button>
+            <button
+              type="button"
+              className="rounded border border-neutral-400 px-3 py-1"
+              onClick={() => void savePhoneToProfile(false)}
+            >
+              不用
+            </button>
+          </div>
         </div>
       ) : null}
 
@@ -369,7 +403,7 @@ export function PersonalPlanClient({ planId }: { planId: string }) {
 
       <aside className="rounded-xl border border-neutral-200 bg-white p-4 text-sm">
         <button type="button" className="font-medium underline" onClick={() => setTimelineOpen((v) => !v)}>
-          {timelineOpen ? "收起办事经过" : "展开办事经过"}
+          {timelineOpen ? "收起给开发者看" : "给开发者看"}
         </button>
         {timelineOpen ? (
           timeline.length === 0 ? (

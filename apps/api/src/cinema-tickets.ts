@@ -443,7 +443,7 @@ export async function holdSeats(
         total_cents: created.row.totalCents,
         confirm_url: buildConfirmUrl(input.webBaseUrl, "t", token),
         expires_in_seconds: expiresInSeconds(TICKET_PENDING_TTL_MS),
-        note: "演示用：可用虚拟币支付，不是真钱",
+        note: "用虚拟币付，不是真钱",
         id_notes: notes,
         accessible_notes: accessibleNotes,
         ...(created.deduped ? { deduped: true } : {}),

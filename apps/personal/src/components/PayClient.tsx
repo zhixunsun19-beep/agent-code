@@ -46,7 +46,16 @@ export function PayClient({ draftId }: { draftId: string }) {
     });
     const body = (await response.json()) as { error?: string; balance_cents?: number };
     if (!response.ok) {
-      setError(body.error === "insufficient_balance" ? "余额不够，没有扣款" : "付款失败");
+      const typed = body as { error?: string; message?: string };
+      if (typed.error === "price_changed" || typed.message?.includes("价格变了")) {
+        setError("价格变了，请重新打开付款页");
+      } else if (typed.error === "insufficient_balance") {
+        setError("余额不够，没有扣款");
+      } else if (typed.error === "assistant_token_missing") {
+        setError(typed.message ?? "请先运行 pnpm personal:init");
+      } else {
+        setError(typed.message ?? "付款失败");
+      }
       return;
     }
     setDone(true);
@@ -61,8 +70,8 @@ export function PayClient({ draftId }: { draftId: string }) {
   const seats = preview.party_size;
   const breakdown =
     unit != null && seats != null && seats > 0
-      ? `单价 ${formatYuan(unit)} × ${seats} 人 = ${formatYuan(preview.amount_cents)} 元（虚拟币）`
-      : `${formatYuan(preview.amount_cents)} 元（虚拟币）`;
+      ? `¥${formatYuan(preview.amount_cents)}（${formatYuan(unit)} × ${seats} 人）`
+      : `¥${formatYuan(preview.amount_cents)}（虚拟币）`;
 
   return (
     <div className="space-y-4 rounded-xl border border-neutral-200 bg-white p-5">

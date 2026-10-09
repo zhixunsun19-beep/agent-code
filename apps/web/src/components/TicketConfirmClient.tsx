@@ -142,7 +142,7 @@ export function TicketConfirmClient({ token }: { token: string }) {
   return (
     <main className="mx-auto flex min-h-screen max-w-md flex-col justify-center px-6 py-10">
       <h1 className="text-xl font-semibold">{title}</h1>
-      <p className="mt-2 text-sm text-amber-800">演示用：可用虚拟币支付，不是真钱</p>
+      <p className="mt-2 text-sm text-amber-800">用虚拟币付，不是真钱</p>
       <dl className="mt-6 space-y-2 text-sm">
         <div className="flex justify-between gap-4">
           <dt className="text-neutral-500">影院</dt>

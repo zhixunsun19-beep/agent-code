@@ -4,7 +4,13 @@
  * C21h：一家店一套方案；饭钱/人均/代表菜原样用店家 recommend_items 返回值，助理不重算。
  */
 
-import { addBeijingDays, beijingHm, beijingYmd } from "../beijing-time";
+import {
+  addBeijingDays,
+  beijingHm,
+  beijingWeekdayLabel,
+  beijingYmd,
+  parseYmd,
+} from "../beijing-time";
 import type { AssistantHttpClient } from "./http-client";
 import type { DateActivities, DateRequirements } from "./requirements";
 import {
@@ -138,12 +144,21 @@ function beijingHmLabel(iso: string): string {
   return `${String(d.getUTCHours()).padStart(2, "0")}:${String(d.getUTCMinutes()).padStart(2, "0")}`;
 }
 
-/** 北京日历日 + 时刻，方案摘要里日期写清楚 */
+/** 10 月 10 日 周六 */
+export function formatChineseDateLabel(ymd: string): string {
+  const normalized = parseYmd(ymd);
+  if (!normalized) return ymd;
+  const [, m, d] = normalized.split("-").map(Number) as [number, number, number];
+  const weekday = beijingWeekdayLabel(normalized);
+  return `${m} 月 ${d} 日${weekday ? ` ${weekday}` : ""}`;
+}
+
+/** 北京日历日 + 时刻，方案摘要里日期写清楚（10 月 10 日 周六 12:30） */
 function beijingDateHmLabel(iso: string): string {
   const ms = Date.parse(iso) + 8 * 60 * 60 * 1000;
   const d = new Date(ms);
   const ymd = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}`;
-  return `${ymd} ${beijingHmLabel(iso)}`;
+  return `${formatChineseDateLabel(ymd)} ${beijingHmLabel(iso)}`;
 }
 
 /** 忌口：标签或店名含辣/川 → 跳过 */
@@ -1222,6 +1237,8 @@ export async function buildDatePlansWithAlternatives(input: {
   const now = input.now ?? new Date();
   const today = beijingYmd(now);
   const tomorrowYmd = addBeijingDays(today, 1);
+  const tomorrowLabel = formatChineseDateLabel(tomorrowYmd);
+  const todayLabel = formatChineseDateLabel(today);
   const primary = await buildDatePlans({
     client: input.client,
     requirements: input.requirements,
@@ -1243,21 +1260,19 @@ export async function buildDatePlansWithAlternatives(input: {
       requirements: tomorrow,
       now,
       maxOptions: 3,
-      relaxed: `改到明天（${tomorrowYmd}）`,
+      relaxed: `改到 ${tomorrowLabel}`,
     });
     if (pathTomorrow.options.length > 0) {
       return {
         primary,
         paths: [
           {
-            label: `明天（${tomorrowYmd}）用餐`,
-            relaxed: `改到明天（${tomorrowYmd}）`,
+            label: `${tomorrowLabel} 用餐`,
+            relaxed: `改到 ${tomorrowLabel}`,
             result: pathTomorrow,
           },
         ],
-        reply_prefix: primary.failure_reason
-          ? `${primary.failure_reason}。今晚排不出，改到明天（${tomorrowYmd}）。`
-          : `今晚排不出合适方案，改到明天（${tomorrowYmd}）。`,
+        reply_prefix: `今晚来不及了。改到 ${tomorrowLabel}。`,
       };
     }
     return { primary, paths: [], reply_prefix: "" };
@@ -1283,7 +1298,7 @@ export async function buildDatePlansWithAlternatives(input: {
     const paths: Array<{ label: string; relaxed: string; result: PlanFlowResult }> = [];
     if (pathTonight.options.length > 0) {
       paths.push({
-        label: `今晚（${today}）更晚的场次`,
+        label: `今晚（${todayLabel}）更晚的场次`,
         relaxed: "保住今晚，放宽开场时间",
         result: pathTonight,
       });
@@ -1297,27 +1312,27 @@ export async function buildDatePlansWithAlternatives(input: {
       requirements: tomorrow,
       now,
       maxOptions: 3,
-      relaxed: `改到明天（${tomorrowYmd}），保留原来的开场时间要求`,
+      relaxed: `改到 ${tomorrowLabel}，保留原来的开场时间要求`,
     });
     if (pathTomorrow.options.length > 0) {
       paths.push({
-        label: `明天（${tomorrowYmd}）同一时间要求的场次`,
-        relaxed: `保住开场时间要求，改到明天（${tomorrowYmd}）`,
+        label: `${tomorrowLabel} 同一时间要求的场次`,
+        relaxed: `保住开场时间要求，改到 ${tomorrowLabel}`,
         result: pathTomorrow,
       });
     }
-    // 两条都通时各留 1 套，避免卡片刷屏；只通一条时保留最多 3 套
     if (paths.length >= 2) {
       for (const path of paths) {
         path.result = { ...path.result, options: path.result.options.slice(0, 1) };
       }
     }
-    let reply_prefix = primary.failure_reason ? `${primary.failure_reason}。` : "";
-    if (paths.length === 1) {
-      reply_prefix = reply_prefix || "今晚排不出合适方案。";
-      if (!reply_prefix.includes(paths[0]!.label)) {
-        reply_prefix += `先给你${paths[0]!.label}。`;
-      }
+    let reply_prefix = "";
+    if (paths.length === 1 && paths[0]!.label.includes(tomorrowLabel)) {
+      reply_prefix = `今晚来不及了。改到 ${tomorrowLabel}。`;
+    } else if (paths.length === 1) {
+      reply_prefix = `今晚来不及了按原条件排；先给你${paths[0]!.label}。`;
+    } else if (primary.failure_reason) {
+      reply_prefix = `${primary.failure_reason}。`;
     }
     return { primary, paths, reply_prefix };
   }
@@ -1344,7 +1359,7 @@ export async function buildDatePlansWithAlternatives(input: {
   });
   if (pathTonight.options.length > 0) {
     paths.push({
-      label: `今晚（${today}）更晚的场次`,
+      label: `今晚（${todayLabel}）更晚的场次`,
       relaxed: "保住今晚，放宽开场时间",
       result: pathTonight,
     });
@@ -1359,19 +1374,19 @@ export async function buildDatePlansWithAlternatives(input: {
     requirements: tomorrow,
     now,
     maxOptions: 3,
-    relaxed: `改到明天（${tomorrowYmd}），保留原来的开场时间要求`,
+    relaxed: `改到 ${tomorrowLabel}，保留原来的开场时间要求`,
   });
   if (pathTomorrow.options.length > 0) {
     paths.push({
-      label: `明天（${tomorrowYmd}）同一时间要求的场次`,
-      relaxed: `保住开场时间要求，改到明天（${tomorrowYmd}）`,
+      label: `${tomorrowLabel} 同一时间要求的场次`,
+      relaxed: `保住开场时间要求，改到 ${tomorrowLabel}`,
       result: pathTomorrow,
     });
   }
 
   let reply_prefix = "";
   if (latestPassed && input.requirements.latest_show_start) {
-    reply_prefix = `现在已经 ${nowHm}，今晚 ${input.requirements.latest_show_start} 前开场的场次都开过了。`;
+    reply_prefix = `现在已经 ${nowHm}，今晚 ${input.requirements.latest_show_start} 前开场的场次都开过了。今晚来不及了。`;
   } else if (primary.failure_reason) {
     reply_prefix = `${primary.failure_reason}。`;
   }
@@ -1387,17 +1402,15 @@ export async function buildDatePlansWithAlternatives(input: {
       requirements: tomorrowLoose,
       now,
       maxOptions: 3,
-      relaxed: `明天（${tomorrowYmd}）并放宽开场时间`,
+      relaxed: `${tomorrowLabel} 并放宽开场时间`,
     });
     if (loose.options.length > 0) {
       paths.push({
-        label: `明天（${tomorrowYmd}）更灵活的场次`,
-        relaxed: `改到明天（${tomorrowYmd}）并放宽开场`,
+        label: `${tomorrowLabel} 更灵活的场次`,
+        relaxed: `改到 ${tomorrowLabel} 并放宽开场`,
         result: loose,
       });
-      reply_prefix =
-        (reply_prefix || "今晚排不出合适方案。") +
-        `改到明天（${tomorrowYmd}）。`;
+      reply_prefix = `今晚来不及了。改到 ${tomorrowLabel}。`;
     } else if (pathTonight.failure_reason?.includes("餐厅") || pathTomorrow.failure_reason) {
       reply_prefix +=
         pathTonight.options.length === 0 && pathTonight.failure_reason
@@ -1410,11 +1423,13 @@ export async function buildDatePlansWithAlternatives(input: {
     }
   } else if (paths.length === 1) {
     const only = paths[0]!;
-    if (!/今晚排不出|开过了/.test(reply_prefix)) {
-      reply_prefix = (reply_prefix || "今晚排不出合适方案。").trim();
+    if (only.label.includes(tomorrowLabel)) {
+      reply_prefix = `今晚来不及了。改到 ${tomorrowLabel}。`;
+    } else {
+      reply_prefix = (reply_prefix || "今晚来不及了。").trim();
       if (!reply_prefix.endsWith("。")) reply_prefix += "。";
+      reply_prefix += `先给你${only.label}。`;
     }
-    reply_prefix += `先给你${only.label}。`;
   }
 
   return { primary, paths, reply_prefix };
