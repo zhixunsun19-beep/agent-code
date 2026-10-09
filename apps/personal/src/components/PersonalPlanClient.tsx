@@ -21,6 +21,8 @@ type PlanView = {
   ticket_confirm_url?: string | null;
   reservation_status?: string | null;
   ticket_status?: string | null;
+  ticket_order_id?: string | null;
+  payment_status?: string | null;
   pickup_code?: string | null;
   selected_option?: { summary_lines?: string[] } | null;
 };
@@ -72,6 +74,26 @@ export function PersonalPlanClient({ planId }: { planId: string }) {
     }, 5000);
     return () => clearInterval(timer);
   }, [load]);
+
+  async function payTicket(orderId: string) {
+    setBusy(true);
+    setError(null);
+    try {
+      const response = await fetch("/api/personal/ticket-payments", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ticket_order_id: orderId }),
+      });
+      const body = (await response.json()) as { id?: string; error?: string };
+      if (!response.ok || !body.id) {
+        setError("还不能付款");
+        return;
+      }
+      window.location.assign(`/pay/${body.id}`);
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function bookPlan() {
     const contact = loadContact();
@@ -165,7 +187,18 @@ export function PersonalPlanClient({ planId }: { planId: string }) {
           ) : null}
         </div>
         <div className="rounded-xl border border-neutral-200 bg-white p-4 text-sm">
-          <p className="font-medium">电影票：{data.ticket_status ?? "尚未发起"}</p>
+          <p className="font-medium">
+            电影票：{data.payment_status === "paid_virtual" ? "已付（虚拟币）" : (data.ticket_status ?? "尚未发起")}
+          </p>
+          {data.ticket_status === "issued" && data.payment_status !== "paid_virtual" && data.ticket_order_id ? (
+            <button
+              type="button"
+              className="mt-3 rounded bg-neutral-900 px-3 py-2 text-white"
+              onClick={() => void payTicket(data.ticket_order_id!)}
+            >
+              付电影票（虚拟币）
+            </button>
+          ) : null}
           {data.ticket_confirm_url ? (
             <a className="mt-3 inline-block rounded bg-neutral-900 px-3 py-2 text-white" href={data.ticket_confirm_url}>
               去确认

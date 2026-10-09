@@ -13,6 +13,7 @@ import type { FastifyInstance } from "fastify";
 
 import { registerAssistantPlanRoutes } from "../assistant/plan-routes";
 import { registerAssistantRoutes } from "../assistant/routes";
+import { buildAssistantHttpClient } from "../assistant/tools";
 import { resolveExternalClient } from "../external-auth";
 import {
   deleteCompanion,
@@ -21,6 +22,8 @@ import {
   preparePersonalTurn,
   saveProfile,
 } from "./profile";
+import { creditTicketRefund, openTicketPayment, payDraftWithCinema, syncRefundsForClient } from "./ticket-pay";
+import { filterPlansByBalance, loadPaymentPreview, loadWallet } from "./wallet";
 import { PERSONAL_AGENT_DEFAULT_NAME, PERSONAL_TOKEN_MISSING_HINT, readPersonalToken } from "./token";
 
 export type PersonalRoutesOptions = {
@@ -77,8 +80,38 @@ export function registerPersonalRoutes(app: FastifyInstance, options: PersonalRo
       if (!auth.ok) return null;
       return preparePersonalTurn(options.db, auth.client.id, input);
     },
+    adjustPlans: async (input) => {
+      const token = options.clientTokenOverride ?? readToken().token;
+      if (!token) return input;
+      const auth = await resolveExternalClient(options.db, `Bearer ${token}`);
+      if (!auth.ok) return input;
+      return filterPlansByBalance(options.db, auth.client.id, input);
+    },
   });
-  registerAssistantPlanRoutes(app, shared);
+  registerAssistantPlanRoutes(app, {
+    ...shared,
+    onTicketObserved: async (observed) => {
+      if (
+        observed.status.ticket_status === "refunded" &&
+        observed.status.refund_cents &&
+        observed.status.refund_cents > 0
+      ) {
+        await creditTicketRefund(options.db, observed.clientId, {
+          ticketOrderId: observed.ticketOrderId,
+          refundCents: observed.status.refund_cents,
+        });
+      }
+    },
+  });
+
+  function httpClient(token: string, traceId: string) {
+    return buildAssistantHttpClient({
+      apiBaseUrl: options.apiBaseUrl,
+      clientToken: token,
+      traceId,
+      fetchImpl: options.fetchImpl,
+    });
+  }
 
   app.get("/api/personal/identity", async () => {
     const resolved = options.clientTokenOverride
@@ -253,6 +286,124 @@ export function registerPersonalRoutes(app: FastifyInstance, options: PersonalRo
         return;
       }
       reply.send({ ok: true });
+    },
+  );
+
+  app.get("/api/personal/wallet", async (_request, reply) => {
+    const client = await requireClient(reply);
+    if (!client) return;
+    const token = options.clientTokenOverride ?? readToken().token;
+    if (token) {
+      await syncRefundsForClient(
+        options.db,
+        client.id,
+        httpClient(token, `wallet-${client.id}`),
+      );
+    }
+    reply.send(await loadWallet(options.db, client.id));
+  });
+
+  app.get<{ Params: { id: string } }>(
+    "/api/personal/payments/:id",
+    {
+      schema: {
+        params: {
+          type: "object",
+          required: ["id"],
+          properties: { id: { type: "string", format: "uuid" } },
+        },
+      },
+    },
+    async (request, reply) => {
+      const client = await requireClient(reply);
+      if (!client) return;
+      const preview = await loadPaymentPreview(options.db, client.id, request.params.id);
+      if (!preview) {
+        reply.code(404).send({ error: "payment_not_found" });
+        return;
+      }
+      reply.send(preview);
+    },
+  );
+
+  app.post<{ Params: { id: string }; Body: { amount_cents?: number } }>(
+    "/api/personal/payments/:id/confirm",
+    {
+      schema: {
+        params: {
+          type: "object",
+          required: ["id"],
+          properties: { id: { type: "string", format: "uuid" } },
+        },
+        body: {
+          type: "object",
+          additionalProperties: true,
+          properties: {
+            amount_cents: { type: "integer" },
+          },
+        },
+      },
+    },
+    async (request, reply) => {
+      const client = await requireClient(reply);
+      if (!client) return;
+      const token = options.clientTokenOverride ?? readToken().token;
+      if (!token) return;
+      const result = await payDraftWithCinema(
+        options.db,
+        client.id,
+        request.params.id,
+        httpClient(token, `pay-${request.params.id}`),
+      );
+      if (!result.ok) {
+        reply.code(result.error === "not_found" ? 404 : 409).send({ error: result.error });
+        return;
+      }
+      reply.send({
+        ok: true,
+        created: result.created,
+        balance_cents: result.balance_cents,
+        amount_cents: result.amount_cents,
+        currency: "虚拟币",
+      });
+    },
+  );
+
+  app.post<{ Body: { ticket_order_id?: string } }>(
+    "/api/personal/ticket-payments",
+    {
+      schema: {
+        body: {
+          type: "object",
+          required: ["ticket_order_id"],
+          additionalProperties: false,
+          properties: {
+            ticket_order_id: { type: "string", format: "uuid" },
+          },
+        },
+      },
+    },
+    async (request, reply) => {
+      const client = await requireClient(reply);
+      if (!client) return;
+      const token = options.clientTokenOverride ?? readToken().token;
+      if (!token) return;
+      const opened = await openTicketPayment(
+        options.db,
+        client.id,
+        String(request.body.ticket_order_id),
+        httpClient(token, `open-pay-${request.body.ticket_order_id}`),
+      );
+      if (!opened.ok) {
+        reply.code(409).send({ error: opened.error });
+        return;
+      }
+      reply.send({
+        id: opened.id,
+        amount_cents: opened.amount_cents,
+        pay_url: `${personalWeb}/pay/${opened.id}`,
+        currency: "虚拟币",
+      });
     },
   );
 }

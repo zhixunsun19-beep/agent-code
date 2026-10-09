@@ -31,6 +31,7 @@ import {
   markSaidQueryOnlyLimit,
   setConversationContact,
   setConversationDraftPlan,
+  setConversationOptions,
 } from "./conversation-state";
 import { runDatePlanningChat } from "./date-chat";
 import type { DatePlanOption } from "./plan-flow";
@@ -92,6 +93,11 @@ export type AssistantRoutesOptions = {
     conversationId: string;
     history: Array<{ role: "user" | "assistant"; content: string }>;
   }) => Promise<PersonalTurnAugment | null>;
+  /** 个人 Agent：按钱包余额去掉付不起的方案 */
+  adjustPlans?: (input: {
+    options: DatePlanOption[];
+    reply: string;
+  }) => Promise<{ options: DatePlanOption[]; reply: string }>;
 };
 
 function resolveRepoRoot(explicit?: string): string {
@@ -530,16 +536,29 @@ export function registerAssistantRoutes(
             "assistant_chat_timing",
           );
           const notedReply = replyNote ? `${dated.reply}\n\n${replyNote}` : dated.reply;
+          let visibleOptions = dated.options;
+          let visibleReply = notedReply;
+          if (options.adjustPlans) {
+            const adjusted = await options.adjustPlans({
+              options: dated.options,
+              reply: notedReply,
+            });
+            visibleOptions = adjusted.options;
+            visibleReply = adjusted.reply;
+            if (visibleOptions.length !== dated.options.length) {
+              setConversationOptions(convId, visibleOptions, visibleOptions[0]?.id ?? null);
+            }
+          }
           reply.send({
-            reply: notedReply,
+            reply: visibleReply,
             model: options.chatModel.modelName,
             trace_id: dated.traceId,
             conversation_id: dated.conversationId,
             tool_rounds: 0,
             ask_again: dated.ask_again,
             requirements: dated.requirements,
-            options: dated.options.map(serializeOption),
-            options_replaced: dated.options_replaced,
+            options: visibleOptions.map(serializeOption),
+            options_replaced: visibleOptions.length > 0 && dated.options_replaced,
             elapsed_ms: totalMs,
             timing: {
               total_ms: totalMs,

@@ -805,6 +805,10 @@ export const ticketOrders = pgTable(
     actionTokenHash: text('action_token_hash').unique(),
     /** 改签时指向新锁座订单 */
     exchangeToOrderId: uuid('exchange_to_order_id'),
+    /** unpaid / paid_virtual。虚拟币付款，不是真钱。 */
+    paymentStatus: text('payment_status').notNull().default('unpaid'),
+    paymentIdempotencyKey: text('payment_idempotency_key'),
+    paidAt: timestamp('paid_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true })
       .notNull()
@@ -819,6 +823,10 @@ export const ticketOrders = pgTable(
     check(
       'ticket_orders_pickup_code_check',
       sql`${table.pickupCode} IS NULL OR ${table.pickupCode} ~ '^[0-9]{6}$'`,
+    ),
+    check(
+      'ticket_orders_payment_status_check',
+      sql`${table.paymentStatus} in ('unpaid', 'paid_virtual')`,
     ),
   ],
 );
@@ -930,4 +938,57 @@ export const personalMemories = pgTable('personal_memories', {
 export type PersonalProfile = typeof personalProfile.$inferSelect;
 export type PersonalCompanion = typeof personalCompanions.$inferSelect;
 export type PersonalMemory = typeof personalMemories.$inferSelect;
+
+/**
+ * 虚拟钱包账本（C22c）。只追加，不修改。余额是合计，不能为负。
+ * 金额单位是分。正数入账，负数扣款。
+ */
+export const walletLedger = pgTable(
+  'wallet_ledger',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    clientId: uuid('client_id')
+      .notNull()
+      .references(() => externalClients.id, { onDelete: 'cascade' }),
+    amountCents: integer('amount_cents').notNull(),
+    /** seed / debit / refund */
+    kind: text('kind').notNull(),
+    merchantName: text('merchant_name'),
+    itemLabel: text('item_label').notNull(),
+    status: text('status').notNull().default('posted'),
+    idempotencyKey: text('idempotency_key').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex('wallet_ledger_idempotency_key_uidx').on(table.idempotencyKey),
+    index('wallet_ledger_client_created_idx').on(table.clientId, table.createdAt),
+    check('wallet_ledger_kind_check', sql`${table.kind} in ('seed', 'debit', 'refund')`),
+    check('wallet_ledger_status_check', sql`${table.status} in ('posted')`),
+  ],
+);
+
+/** 付款确认页上的一笔待付账单。金额由服务端写入，确认时不信请求体里的金额。 */
+export const personalPaymentDrafts = pgTable(
+  'personal_payment_drafts',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    clientId: uuid('client_id')
+      .notNull()
+      .references(() => externalClients.id, { onDelete: 'cascade' }),
+    merchantName: text('merchant_name').notNull(),
+    itemLabel: text('item_label').notNull(),
+    amountCents: integer('amount_cents').notNull(),
+    idempotencyKey: text('idempotency_key').notNull(),
+    ticketOrderId: uuid('ticket_order_id'),
+    cinemaAgentId: text('cinema_agent_id'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex('personal_payment_drafts_idempotency_uidx').on(table.idempotencyKey),
+    check('personal_payment_drafts_amount_check', sql`${table.amountCents} > 0`),
+  ],
+);
+
+export type WalletLedgerEntry = typeof walletLedger.$inferSelect;
+export type PersonalPaymentDraft = typeof personalPaymentDrafts.$inferSelect;
 
