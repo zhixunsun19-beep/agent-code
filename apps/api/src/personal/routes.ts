@@ -348,7 +348,13 @@ export function registerPersonalRoutes(app: FastifyInstance, options: PersonalRo
       const client = await requireClient(reply);
       if (!client) return;
       const token = options.clientTokenOverride ?? readToken().token;
-      if (!token) return;
+      if (!token) {
+        reply.code(503).send({
+          error: "assistant_token_missing",
+          message: PERSONAL_TOKEN_MISSING_HINT,
+        });
+        return;
+      }
       const result = await payDraftWithCinema(
         options.db,
         client.id,
@@ -356,7 +362,18 @@ export function registerPersonalRoutes(app: FastifyInstance, options: PersonalRo
         httpClient(token, `pay-${request.params.id}`),
       );
       if (!result.ok) {
-        reply.code(result.error === "not_found" ? 404 : 409).send({ error: result.error });
+        const status =
+          result.error === "not_found" ? 404 : result.error === "price_changed" ? 409 : 409;
+        reply.code(status).send({
+          error: result.error,
+          message:
+            result.message ??
+            (result.error === "insufficient_balance"
+              ? "余额不够，没有扣款"
+              : result.error === "price_changed"
+                ? "价格变了，请重新打开付款页"
+                : "付款失败"),
+        });
         return;
       }
       reply.send({
@@ -387,7 +404,13 @@ export function registerPersonalRoutes(app: FastifyInstance, options: PersonalRo
       const client = await requireClient(reply);
       if (!client) return;
       const token = options.clientTokenOverride ?? readToken().token;
-      if (!token) return;
+      if (!token) {
+        reply.code(503).send({
+          error: "assistant_token_missing",
+          message: PERSONAL_TOKEN_MISSING_HINT,
+        });
+        return;
+      }
       const opened = await openTicketPayment(
         options.db,
         client.id,

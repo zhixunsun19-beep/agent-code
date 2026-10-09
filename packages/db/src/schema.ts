@@ -962,7 +962,10 @@ export const walletLedger = pgTable(
   (table) => [
     uniqueIndex('wallet_ledger_idempotency_key_uidx').on(table.idempotencyKey),
     index('wallet_ledger_client_created_idx').on(table.clientId, table.createdAt),
-    check('wallet_ledger_kind_check', sql`${table.kind} in ('seed', 'debit', 'refund')`),
+    check(
+      'wallet_ledger_kind_check',
+      sql`${table.kind} in ('seed', 'debit', 'refund', 'reversal')`,
+    ),
     check('wallet_ledger_status_check', sql`${table.status} in ('posted')`),
   ],
 );

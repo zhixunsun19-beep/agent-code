@@ -1,7 +1,7 @@
 /**
  * 电影票虚拟付款 / 退款入账（C22d）。
  * 金额只来自影院公开的 get_ticket_status，再交给 submit_virtual_payment。
- * 本文件不读影院订单表。
+ * 先锁钱包扣款，再通知影院；影院拒绝则冲回。本文件不读影院订单表。
  */
 
 import { assistantPlans, personalPaymentDrafts, walletLedger, type Db } from "@agent-code/db";
@@ -9,7 +9,7 @@ import { and, eq } from "drizzle-orm";
 
 import type { AssistantHttpClient } from "../assistant/http-client";
 import type { DatePlanOption } from "../assistant/plan-flow";
-import { appendLedger, balanceOf, createPaymentDraft, ensureWalletSeeded } from "./wallet";
+import { appendLedger, createPaymentDraft, ensureWalletSeeded } from "./wallet";
 
 type TicketStatusBody = {
   status?: string;
@@ -18,21 +18,56 @@ type TicketStatusBody = {
   refund_cents?: number;
 };
 
+function debitKey(ticketOrderId: string): string {
+  return `ticket:${ticketOrderId}`;
+}
+
+function refundKey(ticketOrderId: string): string {
+  return `refund:${ticketOrderId}`;
+}
+
+function reversalKey(debitIdempotencyKey: string): string {
+  return `reversal:${debitIdempotencyKey}`;
+}
+
+/** 只在本钱包曾为这张票扣过款时入账，且不超过当时扣款额 */
 export async function creditTicketRefund(
   db: Db,
   clientId: string,
   input: { ticketOrderId: string; refundCents: number; merchantName?: string | null },
-): Promise<{ created: boolean }> {
+): Promise<{ created: boolean; reason?: string }> {
   if (!Number.isInteger(input.refundCents) || input.refundCents <= 0) {
-    return { created: false };
+    return { created: false, reason: "invalid_amount" };
   }
+
+  const [debit] = await db
+    .select()
+    .from(walletLedger)
+    .where(
+      and(
+        eq(walletLedger.clientId, clientId),
+        eq(walletLedger.idempotencyKey, debitKey(input.ticketOrderId)),
+        eq(walletLedger.kind, "debit"),
+      ),
+    )
+    .limit(1);
+  if (!debit || debit.amountCents >= 0) {
+    return { created: false, reason: "no_prior_debit" };
+  }
+
+  const maxRefund = Math.abs(debit.amountCents);
+  const creditCents = Math.min(input.refundCents, maxRefund);
+  if (creditCents <= 0) {
+    return { created: false, reason: "zero_credit" };
+  }
+
   const result = await appendLedger(db, {
     clientId,
-    amountCents: input.refundCents,
+    amountCents: creditCents,
     kind: "refund",
     merchantName: input.merchantName ?? "示例影城（演示用）",
     itemLabel: "电影票退款",
-    idempotencyKey: `refund:${input.ticketOrderId}`,
+    idempotencyKey: refundKey(input.ticketOrderId),
   });
   return { created: result.created };
 }
@@ -94,13 +129,31 @@ export async function openTicketPayment(
     merchantName: selected.cinema_name || "示例影城（演示用）",
     itemLabel: selected.film_title ? `电影票《${selected.film_title}》` : "电影票",
     amountCents: body.total_cents,
-    idempotencyKey: `ticket:${orderId}`,
+    idempotencyKey: debitKey(orderId),
     ticketOrderId: orderId,
     cinemaAgentId: selected.cinema_agent_id,
   });
+  // 若草稿金额已过时（同 key 复用旧草稿），要求重新打开
+  if (!draft.created) {
+    const [existing] = await db
+      .select()
+      .from(personalPaymentDrafts)
+      .where(eq(personalPaymentDrafts.id, draft.id))
+      .limit(1);
+    if (existing && existing.amountCents !== body.total_cents) {
+      await db
+        .update(personalPaymentDrafts)
+        .set({ amountCents: body.total_cents })
+        .where(eq(personalPaymentDrafts.id, existing.id));
+    }
+  }
   return { ok: true, id: draft.id, amount_cents: body.total_cents };
 }
 
+/**
+ * 先扣钱包，再通知影院。影院拒绝则冲回。
+ * 影院现价与草稿不一致 → price_changed，不扣款。
+ */
 export async function payDraftWithCinema(
   db: Db,
   clientId: string,
@@ -108,7 +161,7 @@ export async function payDraftWithCinema(
   client: AssistantHttpClient,
 ): Promise<
   | { ok: true; created: boolean; balance_cents: number; amount_cents: number }
-  | { ok: false; error: string }
+  | { ok: false; error: string; message?: string }
 > {
   await ensureWalletSeeded(db, clientId);
   const [draft] = await db
@@ -118,51 +171,103 @@ export async function payDraftWithCinema(
     .limit(1);
   if (!draft) return { ok: false, error: "not_found" };
 
-  let amount = draft.amountCents;
-  if (draft.ticketOrderId && draft.cinemaAgentId) {
-    const status = await client.callSkill(draft.cinemaAgentId, "get_ticket_status", {
-      order_id: draft.ticketOrderId,
+  if (!draft.ticketOrderId || !draft.cinemaAgentId) {
+    // 非影票草稿：只走钱包
+    const ledger = await appendLedger(db, {
+      clientId,
+      amountCents: -draft.amountCents,
+      kind: "debit",
+      merchantName: draft.merchantName,
+      itemLabel: draft.itemLabel,
+      idempotencyKey: draft.idempotencyKey,
     });
-    if (status.status !== 200) return { ok: false, error: "ticket_not_found" };
-    const body = status.body as TicketStatusBody;
-    if (typeof body.total_cents !== "number") return { ok: false, error: "amount_missing" };
-    amount = body.total_cents;
-    if (body.payment_status !== "paid_virtual") {
-      if (body.status !== "issued") return { ok: false, error: "ticket_not_confirmed" };
-      const [existingPay] = await db
-        .select()
-        .from(walletLedger)
-        .where(eq(walletLedger.idempotencyKey, draft.idempotencyKey))
-        .limit(1);
-      const balance = await balanceOf(db, clientId);
-      if (!existingPay && balance < amount) {
-        return { ok: false, error: "insufficient_balance" };
-      }
-      const paid = await client.callSkill(draft.cinemaAgentId, "submit_virtual_payment", {
-        order_id: draft.ticketOrderId,
-        amount_cents: amount,
-        idempotency_key: draft.idempotencyKey,
-      });
-      if (paid.status !== 200) {
-        const err = (paid.body as { error?: string }).error ?? "payment_rejected";
-        return { ok: false, error: err };
-      }
-    }
+    if (ledger.insufficient) return { ok: false, error: "insufficient_balance" };
+    return {
+      ok: true,
+      created: ledger.created,
+      balance_cents: ledger.balance_cents,
+      amount_cents: draft.amountCents,
+    };
   }
 
-  const ledger = await appendLedger(db, {
+  const status = await client.callSkill(draft.cinemaAgentId, "get_ticket_status", {
+    order_id: draft.ticketOrderId,
+  });
+  if (status.status !== 200) return { ok: false, error: "ticket_not_found" };
+  const body = status.body as TicketStatusBody;
+  if (typeof body.total_cents !== "number" || body.total_cents <= 0) {
+    return { ok: false, error: "amount_missing" };
+  }
+  if (body.total_cents !== draft.amountCents) {
+    return {
+      ok: false,
+      error: "price_changed",
+      message: "价格变了，请重新打开付款页",
+    };
+  }
+
+  // 影院已记付：确保本钱包有对应扣款（幂等），不再二次提交
+  if (body.payment_status === "paid_virtual") {
+    const ledger = await appendLedger(db, {
+      clientId,
+      amountCents: -draft.amountCents,
+      kind: "debit",
+      merchantName: draft.merchantName,
+      itemLabel: draft.itemLabel,
+      idempotencyKey: draft.idempotencyKey,
+    });
+    if (ledger.insufficient) return { ok: false, error: "insufficient_balance" };
+    return {
+      ok: true,
+      created: ledger.created,
+      balance_cents: ledger.balance_cents,
+      amount_cents: draft.amountCents,
+    };
+  }
+
+  if (body.status !== "issued") {
+    return { ok: false, error: "ticket_not_confirmed" };
+  }
+
+  // R1：先锁钱包扣款
+  const debit = await appendLedger(db, {
     clientId,
-    amountCents: -amount,
+    amountCents: -draft.amountCents,
     kind: "debit",
     merchantName: draft.merchantName,
     itemLabel: draft.itemLabel,
     idempotencyKey: draft.idempotencyKey,
   });
-  if (ledger.insufficient) return { ok: false, error: "insufficient_balance" };
+  if (debit.insufficient) {
+    return { ok: false, error: "insufficient_balance" };
+  }
+
+  const paid = await client.callSkill(draft.cinemaAgentId, "submit_virtual_payment", {
+    order_id: draft.ticketOrderId,
+    amount_cents: draft.amountCents,
+    idempotency_key: draft.idempotencyKey,
+  });
+
+  if (paid.status !== 200) {
+    // 影院拒绝：冲回已扣虚拟币（幂等）
+    if (debit.created) {
+      await appendLedger(db, {
+        clientId,
+        amountCents: draft.amountCents,
+        kind: "reversal",
+        merchantName: draft.merchantName,
+        itemLabel: "冲回：影院未收下付款",
+        idempotencyKey: reversalKey(draft.idempotencyKey),
+      });
+    }
+    const err = (paid.body as { error?: string }).error ?? "payment_rejected";
+    return { ok: false, error: err };
+  }
+
   return {
     ok: true,
-    created: ledger.created,
-    balance_cents: ledger.balance_cents,
-    amount_cents: amount,
+    created: debit.created,
+    balance_cents: debit.balance_cents,
+    amount_cents: draft.amountCents,
   };
 }

@@ -67,7 +67,7 @@ export async function appendLedger(
   input: {
     clientId: string;
     amountCents: number;
-    kind: "seed" | "debit" | "refund";
+    kind: "seed" | "debit" | "refund" | "reversal";
     merchantName: string | null;
     itemLabel: string;
     idempotencyKey: string;
@@ -136,7 +136,10 @@ export async function ensureWalletSeeded(db: Db, clientId: string): Promise<void
   });
 }
 
-/** 清空账本后只留一笔 10000 种子（本地调试用） */
+/**
+ * 清空账本后只留一笔 10000 种子。
+ * 仅供本地脚本（pnpm personal:wallet-reset / demo:personal）调用，禁止挂到任何 HTTP 路由。
+ */
 export async function resetWalletToSeed(db: Db, clientId: string): Promise<WalletView> {
   await db.delete(walletLedger).where(eq(walletLedger.clientId, clientId));
   await db.delete(personalPaymentDrafts).where(eq(personalPaymentDrafts.clientId, clientId));

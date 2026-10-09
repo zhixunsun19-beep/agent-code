@@ -211,6 +211,13 @@
       "when": 1791510000000,
       "tag": "0029_retire_mall_assistant",
       "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1791520000000,
+      "tag": "0030_wallet_ledger_reversal",
+      "breakpoints": true
     }
   ]
 }
