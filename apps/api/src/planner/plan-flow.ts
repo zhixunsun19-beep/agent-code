@@ -1273,7 +1273,9 @@ export async function buildDatePlansWithAlternatives(input: {
             result: pathTomorrow,
           },
         ],
-        reply_prefix: `今晚来不及了。改到 ${tomorrowLabel}。`,
+        reply_prefix: primary.failure_reason
+          ? `今晚来不及了。${primary.failure_reason}。改到 ${tomorrowLabel}。`
+          : `今晚来不及了。改到 ${tomorrowLabel}。`,
       };
     }
     return { primary, paths: [], reply_prefix: "" };
@@ -1329,7 +1331,8 @@ export async function buildDatePlansWithAlternatives(input: {
     }
     let reply_prefix = "";
     if (paths.length === 1 && paths[0]!.label.includes(tomorrowLabel)) {
-      reply_prefix = `今晚来不及了。改到 ${tomorrowLabel}。`;
+      const why = primary.failure_reason ? `${primary.failure_reason}。` : "";
+      reply_prefix = `今晚来不及了。${why}改到 ${tomorrowLabel}。`;
     } else if (paths.length === 1) {
       reply_prefix = `今晚来不及了按原条件排；先给你${paths[0]!.label}。`;
     } else if (primary.failure_reason) {

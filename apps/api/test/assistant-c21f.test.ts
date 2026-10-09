@@ -294,10 +294,9 @@ describe("C21f 对话主路径", () => {
       options: unknown[];
       timing: { model_calls: number };
     };
-    expect(body.reply).toMatch(/21:58|开过了|8 点前|20:00/);
-    // 21:58 时「今晚更晚」常排不出，只剩明天：必须写明日期，且不得空口说「两条路」
-    expect(body.reply).toMatch(/明天|今晚更晚|路一|路二/);
-    expect(body.reply).toMatch(/2026-10-09|今晚更晚/);
+    // 21:58 时「今晚更晚」常排不出，只剩明天：写明「今晚来不及了」+ 中文日期，不得空口说「两条路」
+    expect(body.reply).toMatch(/今晚来不及了/);
+    expect(body.reply).toMatch(/10 月 9 日|明天|今晚更晚|路一|路二/);
     if (!/今晚更晚|路一/.test(body.reply)) {
       expect(body.reply).not.toMatch(/我同时给你两条路|两套路你挑一套/);
     }

@@ -206,15 +206,16 @@ describe("C22 钱包付款安全", () => {
   it("R1: 两笔并发付款时余额只够一笔，不会出现影院已付而钱包未扣", async () => {
     const a = await holdAndConfirm(0);
     const b = await holdAndConfirm(4);
-    // 清空到只够付一笔
-    await db.delete(walletLedger).where(eq(walletLedger.clientId, clientId));
+    // 保留 seed 幂等键，只额外扣到「刚好够一笔」（pay 会 ensureWalletSeeded，删账本会被补回 10000）
+    await ensureWalletSeeded(db, clientId);
+    const oneTicket = Math.max(a.totalCents, b.totalCents);
     await appendLedger(db, {
       clientId,
-      amountCents: Math.max(a.totalCents, b.totalCents),
-      kind: "seed",
+      amountCents: -(SEED_CENTS - oneTicket),
+      kind: "debit",
       merchantName: "虚拟钱包",
-      itemLabel: "测试余额刚好一笔",
-      idempotencyKey: `seed-tight-${clientId}`,
+      itemLabel: "收紧余额刚好一笔",
+      idempotencyKey: `tighten-${clientId}-${Date.now()}`,
     });
 
     const openA = await personalApp.inject({
@@ -268,11 +269,14 @@ describe("C22 钱包付款安全", () => {
       (statusB.json() as { payment_status?: string }).payment_status === "paid_virtual";
     expect(Number(paidA) + Number(paidB)).toBe(1);
 
-    const debits = await db
+    const ticketDebits = await db
       .select()
       .from(walletLedger)
       .where(and(eq(walletLedger.clientId, clientId), eq(walletLedger.kind, "debit")));
-    expect(debits).toHaveLength(1);
+    const ticketOnly = ticketDebits.filter((row) =>
+      (row.idempotencyKey ?? "").startsWith("ticket:"),
+    );
+    expect(ticketOnly).toHaveLength(1);
 
     // 恢复种子，方便后续用例
     await db.delete(walletLedger).where(eq(walletLedger.clientId, clientId));
@@ -318,7 +322,7 @@ describe("C22 钱包付款安全", () => {
     expect(without.created).toBe(false);
 
     const held = await holdAndConfirm(12);
-    await appendLedger(db, {
+    const debit = await appendLedger(db, {
       clientId,
       amountCents: -held.totalCents,
       kind: "debit",
@@ -326,13 +330,15 @@ describe("C22 钱包付款安全", () => {
       itemLabel: "电影票",
       idempotencyKey: `ticket:${held.orderId}`,
     });
+    expect(debit.created).toBe(true);
+    expect(debit.insufficient).toBe(false);
 
     const big = await creditTicketRefund(db, clientId, {
       ticketOrderId: held.orderId,
       refundCents: held.totalCents * 10,
       merchantName: "冒充影院",
     });
-    expect(big.created).toBe(true);
+    expect(big).toMatchObject({ created: true });
     const [refundRow] = await db
       .select()
       .from(walletLedger)
