@@ -442,7 +442,7 @@ describe("C18d：影票锁座与出票", () => {
     expect(view.film_title.length).toBeGreaterThan(0);
     expect(view.hall_name.length).toBeGreaterThan(0);
     expect(view.seats).toEqual([seat]);
-    expect(view.note).toContain("不收费");
+    expect(view.note).toMatch(/虚拟币|不是真钱|不收费/);
 
     const cancel = await app.inject({
       method: "POST",

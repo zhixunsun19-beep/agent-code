@@ -151,10 +151,6 @@ function serializeOption(opt: DatePlanOption) {
     cinema_name: opt.cinema_name,
     restaurant_address: opt.restaurant_address ?? null,
     cinema_address: opt.cinema_address ?? null,
-    dinner_start: opt.dinner_start,
-    dinner_end: opt.dinner_end,
-    show_start: opt.show_start,
-    show_end: opt.show_end,
     relaxed: opt.relaxed ?? null,
     reason_note: opt.reason_note ?? null,
   };

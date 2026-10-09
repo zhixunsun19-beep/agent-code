@@ -584,7 +584,18 @@ export async function runDatePlanningChat(input: {
           true,
         );
         if (explain.content.trim()) {
-          reply = `${reply}\n\n${explain.content.trim()}`;
+          let tone = explain.content.trim();
+          // 模型常瞎说「两套路」；实际只有一条替代路时删掉这种话
+          if (alt.paths.length < 2) {
+            tone = tone
+              .replace(/我同时给你两条路[^。\n]*[。\n]?/g, "")
+              .replace(/两套路你挑一套就行[。.]?/g, "")
+              .replace(/两条路你挑一条[^。\n]*[。\n]?/g, "")
+              .trim();
+          }
+          if (tone) {
+            reply = `${reply}\n\n${tone}`;
+          }
         }
       } catch {
         // ignore
