@@ -230,8 +230,9 @@ function buildSummary(option: DatePlanOption): string[] {
   }
 
   lines.push(budgetLine);
-  if (option.reason_note) lines.push(option.reason_note);
   if (option.relaxed) lines.push(`（已放宽：${option.relaxed}）`);
+  // 忌口/理由放在方案说明最前，方便一眼看到
+  if (option.reason_note) lines.unshift(option.reason_note);
   return lines;
 }
 

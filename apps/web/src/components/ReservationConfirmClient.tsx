@@ -126,19 +126,19 @@ export function ReservationConfirmClient({ token }: { token: string }) {
         <div className="mt-8 flex gap-3">
           <button
             type="button"
-            disabled={busy}
+            aria-busy={busy}
             onClick={() => void act("confirm")}
-            className="flex-1 rounded bg-neutral-900 px-3 py-2 text-white disabled:opacity-50"
+            className="flex-1 rounded bg-neutral-900 px-3 py-2 text-white opacity-50"
           >
             {isCancelAction ? "确认取消订位" : "确认预订"}
           </button>
           <button
             type="button"
-            disabled={busy}
+            aria-busy={busy}
             onClick={() => void act("cancel")}
-            className="flex-1 rounded border border-neutral-300 px-3 py-2 disabled:opacity-50"
+            className="flex-1 rounded border border-neutral-300 px-3 py-2 opacity-50"
           >
-            {isCancelAction ? "先不取消" : "不订了"}
+            不订了
           </button>
         </div>
       ) : null}

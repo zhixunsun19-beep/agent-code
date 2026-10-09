@@ -243,7 +243,7 @@ export function PersonalPlanClient({ planId }: { planId: string }) {
   const ticketRefunded = data.ticket_status === "refunded";
   const paidVirtual = data.payment_status === "paid_virtual";
   const showPay = ticketIssued && !paidVirtual && Boolean(data.ticket_order_id);
-  const showRefund = ticketIssued && Boolean(data.ticket_order_id);
+  const showRefund = ticketIssued && !ticketRefunded && Boolean(data.ticket_order_id);
 
   return (
     <main className="mx-auto flex min-h-screen max-w-xl flex-col gap-6 px-4 py-10">

@@ -49,6 +49,7 @@ export function PayClient({ draftId }: { draftId: string }) {
       const typed = body as { error?: string; message?: string };
       if (typed.error === "price_changed" || typed.message?.includes("价格变了")) {
         setError("价格变了，请重新打开付款页");
+        await load();
       } else if (typed.error === "insufficient_balance") {
         setError("余额不够，没有扣款");
       } else if (typed.error === "assistant_token_missing") {

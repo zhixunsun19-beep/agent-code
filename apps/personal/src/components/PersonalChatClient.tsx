@@ -176,13 +176,11 @@ export function PersonalChatClient() {
     }
   }
 
-  async function send(event: FormEvent) {
-    event.preventDefault();
-    const text = message.trim();
+  async function sendText(text: string, priorHistory: Bubble[]) {
     if (!text || busy) return;
     setBusy(true);
     setError(null);
-    const nextHistory = [...history, { role: "user" as const, content: text }];
+    const nextHistory = [...priorHistory, { role: "user" as const, content: text }];
     setHistory(nextHistory);
     setMessage("");
     const controller = new AbortController();
@@ -194,7 +192,7 @@ export function PersonalChatClient() {
         signal: controller.signal,
         body: JSON.stringify({
           message: text,
-          history,
+          history: priorHistory,
           ...(profile?.display_name
             ? {
                 contact_name: profile.display_name,
@@ -217,12 +215,11 @@ export function PersonalChatClient() {
         options_replaced?: boolean;
       };
       if (!response.ok) {
-        const fail =
-          body.message ?? body.error ?? "没查到，点这里重试";
-        setError(fail);
+        const fail = body.message ?? body.error ?? "没查到，点这里重试";
+        setError(fail.includes("重试") ? fail : "没查到，点这里重试");
         setHistory([
           ...nextHistory,
-          { role: "assistant", content: `${fail}（点发送可重试）` },
+          { role: "assistant", content: "没查到，点这里重试" },
         ]);
         return;
       }
@@ -236,13 +233,30 @@ export function PersonalChatClient() {
       if (body.conversation_id) setConversationId(body.conversation_id);
     } catch (err) {
       const aborted = err instanceof Error && err.name === "AbortError";
-      const msg = aborted ? "没查到，点这里重试" : "网络失败";
+      const msg = aborted ? "没查到，点这里重试" : "网络失败，点这里重试";
       setError(msg);
       setHistory([...nextHistory, { role: "assistant", content: msg }]);
     } finally {
       clearTimeout(timer);
       setBusy(false);
     }
+  }
+
+  async function send(event: FormEvent) {
+    event.preventDefault();
+    const text = message.trim();
+    if (!text) return;
+    await sendText(text, history);
+  }
+
+  async function retryLast() {
+    const lastUser = [...history].reverse().find((b) => b.role === "user");
+    if (!lastUser || busy) return;
+    // 去掉失败后的助手提示，再发同一句
+    let cut = history.length;
+    while (cut > 0 && history[cut - 1]?.role === "assistant") cut -= 1;
+    if (cut > 0 && history[cut - 1]?.role === "user") cut -= 1;
+    await sendText(lastUser.content, history.slice(0, cut));
   }
 
   async function choose(option: PlanOptionCard, index: number) {
@@ -438,7 +452,21 @@ export function PersonalChatClient() {
               }
             >
               {bubble.role === "assistant" ? (
-                <SimpleMarkdown text={bubble.content} />
+                bubble.content.includes("点这里重试") ? (
+                  <p className="text-sm">
+                    没查到，
+                    <button
+                      type="button"
+                      className="underline"
+                      onClick={() => void retryLast()}
+                      aria-busy={busy}
+                    >
+                      点这里重试
+                    </button>
+                  </p>
+                ) : (
+                  <SimpleMarkdown text={bubble.content} />
+                )
               ) : (
                 <p className="whitespace-pre-wrap text-sm">{bubble.content}</p>
               )}
@@ -477,7 +505,21 @@ export function PersonalChatClient() {
         </section>
       ) : null}
 
-      {error ? <p className="text-sm text-red-600">{error}</p> : null}
+      {error ? (
+        <p className="text-sm text-red-600">
+          {error.includes("点这里重试") ? "没查到，" : error}
+          {error.includes("重试") ? (
+            <button
+              type="button"
+              className="ml-1 underline"
+              onClick={() => void retryLast()}
+              aria-busy={busy}
+            >
+              点这里重试
+            </button>
+          ) : null}
+        </p>
+      ) : null}
 
       <form className="flex gap-2" onSubmit={(e) => void send(e)}>
         <input
