@@ -4,6 +4,7 @@
  */
 
 import {
+  assistantPlans,
   personalPaymentDrafts,
   walletLedger,
   type Db,
@@ -129,10 +130,18 @@ export async function ensureWalletSeeded(db: Db, clientId: string): Promise<void
     clientId,
     amountCents: SEED_CENTS,
     kind: "seed",
-    merchantName: null,
+    merchantName: "虚拟钱包",
     itemLabel: "首次启用入账 10000 元虚拟币",
     idempotencyKey: seedKey(clientId),
   });
+}
+
+/** 清空账本后只留一笔 10000 种子（本地调试用） */
+export async function resetWalletToSeed(db: Db, clientId: string): Promise<WalletView> {
+  await db.delete(walletLedger).where(eq(walletLedger.clientId, clientId));
+  await db.delete(personalPaymentDrafts).where(eq(personalPaymentDrafts.clientId, clientId));
+  await ensureWalletSeeded(db, clientId);
+  return loadWallet(db, clientId);
 }
 
 export async function loadWallet(db: Db, clientId: string): Promise<WalletView> {
@@ -194,6 +203,33 @@ export async function loadPaymentPreview(db: Db, clientId: string, draftId: stri
     .where(eq(walletLedger.idempotencyKey, draft.idempotencyKey))
     .limit(1);
   const balance = await balanceOf(db, clientId);
+
+  let unit_price_cents: number | null = null;
+  let party_size: number | null = null;
+  let film_title: string | null = null;
+  if (draft.ticketOrderId) {
+    const [plan] = await db
+      .select()
+      .from(assistantPlans)
+      .where(
+        and(
+          eq(assistantPlans.clientId, clientId),
+          eq(assistantPlans.ticketOrderId, draft.ticketOrderId),
+        ),
+      )
+      .limit(1);
+    const selected = plan?.selectedOption as DatePlanOption | null;
+    if (selected) {
+      party_size = selected.party_size ?? selected.seat_labels?.length ?? null;
+      unit_price_cents =
+        selected.ticket_unit_cents ??
+        (party_size && party_size > 0
+          ? Math.round(draft.amountCents / party_size)
+          : null);
+      film_title = selected.film_title ?? null;
+    }
+  }
+
   return {
     id: draft.id,
     merchant_name: draft.merchantName,
@@ -203,6 +239,9 @@ export async function loadPaymentPreview(db: Db, clientId: string, draftId: stri
     balance_cents: balance,
     balance_after_cents: paid ? balance : balance - draft.amountCents,
     already_paid: Boolean(paid),
+    unit_price_cents,
+    party_size,
+    film_title,
   };
 }
 

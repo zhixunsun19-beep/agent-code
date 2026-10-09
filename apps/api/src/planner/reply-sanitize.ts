@@ -14,10 +14,11 @@ export const STATUS_ZH: Record<string, string> = {
   issued: "已出票",
   expired: "已过期",
   cancelled: "已取消",
-  refunded: "已退票",
+  refunded: "已退款",
   draft: "草稿",
   arranged: "已安排妥当",
   partial_failed: "部分未成",
+  paid_virtual: "已付（虚拟）",
 };
 
 export function statusToZh(status: string | null | undefined): string {

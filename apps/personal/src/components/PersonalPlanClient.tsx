@@ -1,6 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { FormEvent, useCallback, useEffect, useState } from "react";
+
+import { formatBeijingChinese, statusToZh } from "../lib/statusZh";
 
 type TimelineEntry = {
   at: string;
@@ -9,6 +11,21 @@ type TimelineEntry = {
   skill: string;
   summary: string;
   duration_ms: number | null;
+};
+
+type SelectedOption = {
+  summary_lines?: string[];
+  dinner_start?: string | null;
+  show_start?: string | null;
+  seat_labels?: string[];
+  restaurant_name?: string | null;
+  restaurant_address?: string | null;
+  restaurant_floor?: number | null;
+  cinema_name?: string | null;
+  cinema_address?: string | null;
+  cinema_floor?: number | null;
+  film_title?: string | null;
+  party_size?: number;
 };
 
 type PlanView = {
@@ -24,29 +41,22 @@ type PlanView = {
   ticket_order_id?: string | null;
   payment_status?: string | null;
   pickup_code?: string | null;
-  selected_option?: { summary_lines?: string[] } | null;
+  selected_option?: SelectedOption | null;
+  requirements?: { date?: string } | null;
 };
 
-const CONTACT_KEY = "personal_contact_v1";
-
-function loadContact(): { name: string; phone: string } | null {
-  try {
-    const raw = localStorage.getItem(CONTACT_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as { name?: string; phone?: string };
-    if (parsed.name && parsed.phone) return { name: parsed.name, phone: parsed.phone };
-  } catch {
-    // ignore
-  }
-  return null;
-}
+type Profile = { display_name: string | null; phone: string | null };
 
 export function PersonalPlanClient({ planId }: { planId: string }) {
   const [data, setData] = useState<PlanView | null>(null);
+  const [profile, setProfile] = useState<Profile | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [timelineOpen, setTimelineOpen] = useState(false);
   const [timeline, setTimeline] = useState<TimelineEntry[]>([]);
+  const [phoneDraft, setPhoneDraft] = useState("");
+  const [needPhone, setNeedPhone] = useState(false);
+  const [refundUrl, setRefundUrl] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     const response = await fetch(`/api/personal/plans/${encodeURIComponent(planId)}`);
@@ -69,6 +79,13 @@ export function PersonalPlanClient({ planId }: { planId: string }) {
 
   useEffect(() => {
     void load();
+    void fetch("/api/personal/profile")
+      .then((r) => r.json())
+      .then((body: Profile) => {
+        setProfile(body);
+        setPhoneDraft(body.phone ?? "");
+      })
+      .catch(() => undefined);
     const timer = setInterval(() => {
       void load();
     }, 5000);
@@ -95,25 +112,62 @@ export function PersonalPlanClient({ planId }: { planId: string }) {
     }
   }
 
-  async function bookPlan() {
-    const contact = loadContact();
-    if (!contact) {
-      setError("缺少称呼电话，请回首页填写");
+  async function bookPlan(event?: FormEvent) {
+    event?.preventDefault();
+    const name = profile?.display_name?.trim();
+    if (!name) {
+      setError("请先在资料里填写你的称呼");
       return;
     }
+    const phone = (phoneDraft || profile?.phone || "").trim();
     setBusy(true);
+    setError(null);
     try {
       const response = await fetch(`/api/personal/plans/${encodeURIComponent(planId)}/book`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          contact_name: contact.name,
-          contact_phone: contact.phone,
+          contact_name: name,
+          contact_phone: phone,
         }),
       });
+      const body = (await response.json()) as { message?: string; error?: string };
       if (!response.ok) {
-        setError("发起订位失败");
+        if (body.error === "contact_required") {
+          setNeedPhone(true);
+          setError(body.message ?? "需要称呼才能订位");
+        } else {
+          setError(body.message ?? "发起订位失败");
+        }
         return;
+      }
+      setNeedPhone(false);
+      await load();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function requestRefund() {
+    setBusy(true);
+    setError(null);
+    try {
+      const response = await fetch(`/api/personal/plans/${encodeURIComponent(planId)}/refund`, {
+        method: "POST",
+      });
+      const body = (await response.json()) as {
+        ticket_refund_url?: string | null;
+        message?: string;
+        already_refunded?: boolean;
+      };
+      if (!response.ok) {
+        setError(body.message ?? "发起退票失败");
+        return;
+      }
+      if (body.ticket_refund_url) {
+        setRefundUrl(body.ticket_refund_url);
+      } else if (body.already_refunded) {
+        setError("已经退过了");
       }
       await load();
     } finally {
@@ -141,11 +195,39 @@ export function PersonalPlanClient({ planId }: { planId: string }) {
     );
   }
 
+  const opt = data.selected_option;
+  const dateIso = opt?.dinner_start || opt?.show_start || null;
+  const dateLabel = data.requirements?.date
+    ? data.requirements.date
+    : dateIso
+      ? formatBeijingChinese(dateIso).split(" ")[0]
+      : null;
+  const seats = opt?.seat_labels?.length ? opt.seat_labels.join("、") : null;
+  const places: string[] = [];
+  if (opt?.restaurant_name) {
+    const floor = opt.restaurant_floor != null ? `${opt.restaurant_floor} 楼` : null;
+    places.push(
+      [opt.restaurant_name, opt.restaurant_address, floor].filter(Boolean).join(" · "),
+    );
+  }
+  if (opt?.cinema_name) {
+    const floor = opt.cinema_floor != null ? `${opt.cinema_floor} 楼` : null;
+    places.push([opt.cinema_name, opt.cinema_address, floor].filter(Boolean).join(" · "));
+  }
+
+  const reservationPending = data.reservation_status === "pending_confirm";
+  const ticketPending = data.ticket_status === "pending_confirm";
+  const ticketIssued = data.ticket_status === "issued";
+  const ticketRefunded = data.ticket_status === "refunded";
+  const paidVirtual = data.payment_status === "paid_virtual";
+  const showPay = ticketIssued && !paidVirtual && Boolean(data.ticket_order_id);
+  const showRefund = ticketIssued && Boolean(data.ticket_order_id);
+
   return (
     <main className="mx-auto flex min-h-screen max-w-xl flex-col gap-6 px-4 py-10">
       <header>
         <a className="text-sm text-neutral-500 underline" href="/">
-          回 {`至洵的 Agent`}
+          回首页
         </a>
         <h1 className="mt-2 text-2xl font-semibold">方案</h1>
         {data.arranged || data.status === "arranged" ? (
@@ -159,49 +241,122 @@ export function PersonalPlanClient({ planId }: { planId: string }) {
         )}
       </header>
 
-      {data.selected_option?.summary_lines ? (
+      <dl className="grid gap-2 text-sm">
+        {dateLabel ? (
+          <div className="flex gap-2">
+            <dt className="text-neutral-500">日期</dt>
+            <dd>{dateLabel}</dd>
+          </div>
+        ) : null}
+        {seats ? (
+          <div className="flex gap-2">
+            <dt className="text-neutral-500">座位</dt>
+            <dd>{seats}</dd>
+          </div>
+        ) : null}
+        {places.length > 0 ? (
+          <div className="flex gap-2">
+            <dt className="shrink-0 text-neutral-500">地址</dt>
+            <dd className="space-y-1">
+              {places.map((place) => (
+                <p key={place}>{place}</p>
+              ))}
+            </dd>
+          </div>
+        ) : null}
+      </dl>
+
+      {opt?.summary_lines ? (
         <ul className="list-disc space-y-1 pl-5 text-sm">
-          {data.selected_option.summary_lines.map((line) => (
+          {opt.summary_lines.map((line) => (
             <li key={line}>{line}</li>
           ))}
         </ul>
       ) : null}
 
       {data.status === "draft" ? (
-        <button
-          type="button"
-          className="w-fit rounded bg-neutral-900 px-4 py-2 text-white"
-          onClick={() => void bookPlan()}
-        >
-          {busy ? "发起中…" : "发起订位"}
-        </button>
+        <div className="space-y-3">
+          {(needPhone || !profile?.phone) && (
+            <form className="space-y-2 text-sm" onSubmit={(e) => void bookPlan(e)}>
+              <p className="text-neutral-600">
+                以「{profile?.display_name ?? "你的称呼"}」订位。手机可选；店家接口若需要会用占位号。
+              </p>
+              <label className="block">
+                手机（可选）
+                <input
+                  className="mt-1 w-full rounded border border-neutral-300 px-2 py-1"
+                  value={phoneDraft}
+                  onChange={(e) => setPhoneDraft(e.target.value)}
+                  placeholder="可不填"
+                />
+              </label>
+              <button type="submit" className="rounded bg-neutral-900 px-4 py-2 text-white">
+                {busy ? "发起中…" : "发起订位"}
+              </button>
+            </form>
+          )}
+          {profile?.phone && !needPhone ? (
+            <button
+              type="button"
+              className="w-fit rounded bg-neutral-900 px-4 py-2 text-white"
+              onClick={() => void bookPlan()}
+            >
+              {busy ? "发起中…" : "发起订位"}
+            </button>
+          ) : null}
+        </div>
       ) : null}
 
       <section className="grid gap-3 sm:grid-cols-2">
         <div className="rounded-xl border border-neutral-200 bg-white p-4 text-sm">
-          <p className="font-medium">订位：{data.reservation_status ?? "尚未发起"}</p>
-          {data.reservation_confirm_url ? (
-            <a className="mt-3 inline-block rounded bg-neutral-900 px-3 py-2 text-white" href={data.reservation_confirm_url}>
+          <p className="font-medium">订位：{statusToZh(data.reservation_status)}</p>
+          {reservationPending && data.reservation_confirm_url ? (
+            <a
+              className="mt-3 inline-block rounded bg-neutral-900 px-3 py-2 text-white"
+              href={data.reservation_confirm_url}
+            >
               去确认
             </a>
           ) : null}
         </div>
-        <div className="rounded-xl border border-neutral-200 bg-white p-4 text-sm">
+        <div className="space-y-3 rounded-xl border border-neutral-200 bg-white p-4 text-sm">
           <p className="font-medium">
-            电影票：{data.payment_status === "paid_virtual" ? "已付（虚拟币）" : (data.ticket_status ?? "尚未发起")}
+            电影票：
+            {paidVirtual
+              ? "已付（虚拟币）"
+              : ticketRefunded
+                ? "已退款"
+                : statusToZh(data.ticket_status)}
           </p>
-          {data.ticket_status === "issued" && data.payment_status !== "paid_virtual" && data.ticket_order_id ? (
+          {ticketPending && data.ticket_confirm_url ? (
+            <a
+              className="inline-block rounded bg-neutral-900 px-3 py-2 text-white"
+              href={data.ticket_confirm_url}
+            >
+              去确认
+            </a>
+          ) : null}
+          {showPay ? (
             <button
               type="button"
-              className="mt-3 rounded bg-neutral-900 px-3 py-2 text-white"
+              className="block rounded bg-neutral-900 px-3 py-2 text-white"
               onClick={() => void payTicket(data.ticket_order_id!)}
             >
               付电影票（虚拟币）
             </button>
           ) : null}
-          {data.ticket_confirm_url ? (
-            <a className="mt-3 inline-block rounded bg-neutral-900 px-3 py-2 text-white" href={data.ticket_confirm_url}>
-              去确认
+          {showRefund ? (
+            <button
+              type="button"
+              className="block rounded border border-neutral-400 px-3 py-2"
+              onClick={() => void requestRefund()}
+            >
+              退票
+            </button>
+          ) : null}
+          {refundUrl ? (
+            <a className="block text-emerald-700 underline" href={refundUrl}>
+              打开影院退票确认页
             </a>
           ) : null}
         </div>
@@ -214,20 +369,26 @@ export function PersonalPlanClient({ planId }: { planId: string }) {
 
       <aside className="rounded-xl border border-neutral-200 bg-white p-4 text-sm">
         <button type="button" className="font-medium underline" onClick={() => setTimelineOpen((v) => !v)}>
-          {timelineOpen ? "收起幕后" : "展开幕后"}
+          {timelineOpen ? "收起办事经过" : "展开办事经过"}
         </button>
         {timelineOpen ? (
-          <ol className="mt-3 space-y-2">
-            {timeline.map((entry, index) => (
-              <li key={`${entry.at}-${index}`}>
-                <p>
-                  {entry.agent_name ?? "商家"} · {entry.summary}
-                </p>
-              </li>
-            ))}
-          </ol>
+          timeline.length === 0 ? (
+            <p className="mt-3 text-neutral-500">还没有记录。</p>
+          ) : (
+            <ol className="mt-3 space-y-2">
+              {timeline.map((entry, index) => (
+                <li key={`${entry.at}-${index}`}>
+                  <p className="text-neutral-500">{formatBeijingChinese(entry.at)}</p>
+                  <p>
+                    {entry.agent_name ?? "商家"} · {entry.summary}
+                  </p>
+                </li>
+              ))}
+            </ol>
+          )
         ) : null}
       </aside>
+      <p className="text-xs text-neutral-400">虚拟币不是真钱。</p>
     </main>
   );
 }

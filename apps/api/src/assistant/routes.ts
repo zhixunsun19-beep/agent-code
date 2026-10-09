@@ -14,11 +14,15 @@ import { resolveExternalClient } from "../external-auth";
 import { runAssistantChat } from "./chat";
 import {
   formatConfirmPlanReply,
+  formatDirectPayRefusal,
   formatNoPlanYetReply,
+  formatRefundHelpReply,
   GUIDE_NEED_REQUIREMENTS,
   GUIDE_SELECT_CARD,
+  looksLikeDirectPay,
   looksLikeMenuFollowUp,
   looksLikePlanConfirm,
+  looksLikeRefundHelp,
   QUERY_ONLY_LIMIT_ONCE,
   resolveSelectedOption,
 } from "./confirm-flow";
@@ -37,7 +41,11 @@ import { runDatePlanningChat } from "./date-chat";
 import type { DatePlanOption } from "./plan-flow";
 import type { DateRequirements } from "./requirements";
 import { sanitizeAssistantReply } from "./reply-sanitize";
-import { checkPlanStatusForChat, looksLikeStatusCheck } from "./status-flow";
+import {
+  checkPlanStatusForChat,
+  findLatestPlanForConversation,
+  looksLikeStatusCheck,
+} from "./status-flow";
 import { readAssistantToken } from "./token";
 import { buildAssistantHttpClient } from "./tools";
 import {
@@ -53,6 +61,8 @@ export type PersonalTurnAugment = {
   > | null;
   replyNote?: string | null;
   shortCircuitReply?: string | null;
+  /** 资料里的称呼/手机（手机可空） */
+  contact?: { name: string; phone: string } | null;
 };
 
 export type TokenReadResult = {
@@ -139,6 +149,12 @@ function serializeOption(opt: DatePlanOption) {
     restaurant_floor: opt.restaurant_floor,
     cinema_floor: opt.cinema_floor,
     cinema_name: opt.cinema_name,
+    restaurant_address: opt.restaurant_address ?? null,
+    cinema_address: opt.cinema_address ?? null,
+    dinner_start: opt.dinner_start,
+    dinner_end: opt.dinner_end,
+    show_start: opt.show_start,
+    show_end: opt.show_end,
     relaxed: opt.relaxed ?? null,
     reason_note: opt.reason_note ?? null,
   };
@@ -258,10 +274,11 @@ export function registerAssistantRoutes(
 
         const convId = conversationId ?? traceId;
         ensureConversationState(convId);
-        if (request.body.contact_name && request.body.contact_phone) {
+        const isPersonal = (options.routePrefix ?? "").includes("personal");
+        if (request.body.contact_name) {
           setConversationContact(convId, {
             name: request.body.contact_name,
-            phone: request.body.contact_phone,
+            phone: request.body.contact_phone ?? "",
           });
         }
 
@@ -272,6 +289,12 @@ export function registerAssistantRoutes(
               history: request.body.history ?? [],
             })
           : null;
+        if (turn?.contact?.name) {
+          setConversationContact(convId, {
+            name: turn.contact.name,
+            phone: turn.contact.phone ?? "",
+          });
+        }
         if (turn?.shortCircuitReply) {
           const totalMs = Date.now() - started;
           reply.send({
@@ -294,6 +317,73 @@ export function registerAssistantRoutes(
           return;
         }
         const replyNote = turn?.replyNote?.trim() ? turn.replyNote.trim() : null;
+
+        // 直接付款 / 退票：代码短路，不进模型，不扣款不退票
+        if (
+          options.db &&
+          (looksLikeDirectPay(message) || looksLikeRefundHelp(message))
+        ) {
+          const auth = await resolveExternalClient(options.db, `Bearer ${token}`);
+          if (!auth.ok) {
+            reply.code(401).send({ error: "unauthorized", trace_id: traceId });
+            return;
+          }
+          const plan = await findLatestPlanForConversation(options.db, {
+            clientId: auth.client.id,
+            conversationId: convId,
+            traceId,
+            fallbackToClientLatest: isPersonal,
+          });
+          const planUrl = plan ? `${planPublicBase}/${plan.id}` : null;
+          const selected = plan?.selectedOption as DatePlanOption | null;
+          let ticketStatus: string | null = null;
+          if (plan?.ticketOrderId && selected?.cinema_agent_id) {
+            const client = buildAssistantHttpClient({
+              apiBaseUrl: options.apiBaseUrl,
+              clientToken: token,
+              traceId,
+              fetchImpl: options.fetchImpl,
+              timeoutMs: merchantTimeoutMs,
+            });
+            const status = await client.callSkill(
+              selected.cinema_agent_id,
+              "get_ticket_status",
+              { order_id: plan.ticketOrderId },
+            );
+            if (status.status === 200) {
+              ticketStatus = String(
+                (status.body as { status?: string }).status ?? "",
+              ) || null;
+            }
+          }
+          const helpReply = looksLikeDirectPay(message)
+            ? formatDirectPayRefusal(planUrl)
+            : formatRefundHelpReply({
+                planUrl,
+                ticketStatus,
+                hasTicketOrder: Boolean(plan?.ticketOrderId),
+              });
+          const totalMs = Date.now() - started;
+          reply.send({
+            reply: sanitizeAssistantReply(helpReply),
+            model: options.chatModel.modelName,
+            trace_id: traceId,
+            conversation_id: convId,
+            tool_rounds: 0,
+            options: getConversationOptions(convId).map(serializeOption),
+            options_replaced: false,
+            plan_url: planUrl,
+            elapsed_ms: totalMs,
+            timing: {
+              total_ms: totalMs,
+              model_ms: 0,
+              merchant_ms: 0,
+              model_calls: 0,
+              merchant_calls: 0,
+            },
+          });
+          return;
+        }
 
         // C21h：说「行/ok」→ 代码生成草稿方案页（不调模型、不调商家写类）
         if (looksLikePlanConfirm(message) && !looksLikeMenuFollowUp(message)) {
@@ -398,9 +488,15 @@ export function registerAssistantRoutes(
           }
 
           const contactName =
-            request.body.contact_name ?? state?.contact?.name ?? "访客";
+            request.body.contact_name ??
+            state?.contact?.name ??
+            turn?.contact?.name ??
+            "访客";
           const contactPhone =
-            request.body.contact_phone ?? state?.contact?.phone ?? "00000000000";
+            (request.body.contact_phone && request.body.contact_phone.trim()) ||
+            (state?.contact?.phone && state.contact.phone.trim()) ||
+            (turn?.contact?.phone && turn.contact.phone.trim()) ||
+            "00000000000";
 
           const selectedIndex = Math.max(
             0,
@@ -478,6 +574,8 @@ export function registerAssistantRoutes(
             clientId: auth.client.id,
             conversationId: convId,
             traceId,
+            planPublicBase,
+            fallbackToClientLatest: isPersonal,
           });
           const totalMs = Date.now() - started;
           const m = client.metrics;
@@ -535,7 +633,8 @@ export function registerAssistantRoutes(
             },
             "assistant_chat_timing",
           );
-          const notedReply = replyNote ? `${dated.reply}\n\n${replyNote}` : dated.reply;
+          // 资料忌口说明放在结论靠前，不要吊在末尾
+          const notedReply = replyNote ? `${replyNote}\n\n${dated.reply}` : dated.reply;
           let visibleOptions = dated.options;
           let visibleReply = notedReply;
           if (options.adjustPlans) {
@@ -576,10 +675,17 @@ export function registerAssistantRoutes(
         let contactHint = hasOptions
           ? `用户要订位时：${GUIDE_SELECT_CARD}不要说「去方案页点订位」这种在没选方案时会迷路的话。`
           : `当前还没有方案。用户要订位时：${GUIDE_NEED_REQUIREMENTS}不要引导去不存在的方案页。`;
-        if (request.body.contact_name && request.body.contact_phone) {
-          contactHint = `用户称呼：${request.body.contact_name}；联系电话：${request.body.contact_phone}。${contactHint}`;
-        } else {
-          contactHint = `用户尚未提供称呼和电话。${contactHint}`;
+        {
+          const stateContact = getConversationState(convId)?.contact;
+          const name =
+            request.body.contact_name ?? turn?.contact?.name ?? stateContact?.name;
+          const phone =
+            request.body.contact_phone ?? turn?.contact?.phone ?? stateContact?.phone;
+          if (name) {
+            contactHint = `用户称呼：${name}${phone ? `；联系电话：${phone}` : "（手机可空）"}。${contactHint}`;
+          } else {
+            contactHint = `用户尚未提供称呼。${contactHint}`;
+          }
         }
         contactHint +=
           " 聊天里只能查询，不能订位或锁座。不要输出 Markdown 表格。";

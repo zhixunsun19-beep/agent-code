@@ -30,7 +30,7 @@ export async function creditTicketRefund(
     clientId,
     amountCents: input.refundCents,
     kind: "refund",
-    merchantName: input.merchantName ?? "影院",
+    merchantName: input.merchantName ?? "示例影城（演示用）",
     itemLabel: "电影票退款",
     idempotencyKey: `refund:${input.ticketOrderId}`,
   });
@@ -91,7 +91,7 @@ export async function openTicketPayment(
   }
   const draft = await createPaymentDraft(db, {
     clientId,
-    merchantName: selected.cinema_name || "影院",
+    merchantName: selected.cinema_name || "示例影城（演示用）",
     itemLabel: selected.film_title ? `电影票《${selected.film_title}》` : "电影票",
     amountCents: body.total_cents,
     idempotencyKey: `ticket:${orderId}`,

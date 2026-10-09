@@ -2,6 +2,8 @@
 
 import { FormEvent, useEffect, useState } from "react";
 
+import { SimpleMarkdown } from "./SimpleMarkdown";
+
 type PlanOptionCard = {
   id: string;
   summary_lines: string[];
@@ -11,51 +13,56 @@ type PlanOptionCard = {
   film_title?: string;
 };
 
-type Contact = { name: string; phone: string };
+type Profile = {
+  display_name: string | null;
+  phone: string | null;
+  onboarded: boolean;
+};
 
-const CONTACT_KEY = "personal_contact_v1";
+type Bubble = { role: "user" | "assistant"; content: string };
 
-function loadContact(): Contact | null {
-  try {
-    const raw = localStorage.getItem(CONTACT_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Contact;
-    if (parsed?.name && parsed?.phone) return parsed;
-  } catch {
-    // ignore
-  }
-  return null;
-}
+const HISTORY_KEY = "personal_chat_history_v1";
 
 function formatYuan(cents: number): string {
   const yuan = cents / 100;
   return Number.isInteger(yuan) ? String(yuan) : yuan.toFixed(2);
 }
 
+function loadHistory(): Bubble[] {
+  try {
+    const raw = sessionStorage.getItem(HISTORY_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as Bubble[];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
 export function PersonalChatClient() {
   const [agentName, setAgentName] = useState("至洵的 Agent");
   const [nameDraft, setNameDraft] = useState("至洵的 Agent");
   const [statusHint, setStatusHint] = useState<string | null>(null);
-  const [contact, setContact] = useState<Contact | null>(null);
-  const [contactName, setContactName] = useState("");
-  const [contactPhone, setContactPhone] = useState("");
+  const [profile, setProfile] = useState<Profile | null>(null);
   const [message, setMessage] = useState("");
-  const [reply, setReply] = useState("");
   const [options, setOptions] = useState<PlanOptionCard[]>([]);
   const [requirements, setRequirements] = useState<Record<string, unknown> | null>(null);
   const [traceId, setTraceId] = useState<string | null>(null);
   const [conversationId, setConversationId] = useState<string | null>(null);
-  const [history, setHistory] = useState<Array<{ role: "user" | "assistant"; content: string }>>([]);
+  const [history, setHistory] = useState<Bubble[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [onboardStep, setOnboardStep] = useState(0);
+  const [displayName, setDisplayName] = useState("");
+  const [phone, setPhone] = useState("");
+  const [dietary, setDietary] = useState("");
+  const [taste, setTaste] = useState("");
+  const [companionLabel, setCompanionLabel] = useState("");
+  const [companionDietary, setCompanionDietary] = useState("");
+  const [budget, setBudget] = useState("");
 
   useEffect(() => {
-    const saved = loadContact();
-    setContact(saved);
-    if (saved) {
-      setContactName(saved.name);
-      setContactPhone(saved.phone);
-    }
+    setHistory(loadHistory());
     void fetch("/api/personal/identity")
       .then((r) => r.json())
       .then((body: { name?: string; token_ready?: boolean; hint?: string | null }) => {
@@ -68,7 +75,31 @@ export function PersonalChatClient() {
         }
       })
       .catch(() => setStatusHint("无法连接个人 Agent 服务"));
+    void fetch("/api/personal/profile")
+      .then((r) => r.json())
+      .then((body: Profile & { dietary?: string | null; taste?: string | null; default_budget_yuan?: number | null; companions?: Array<{ label: string; dietary: string | null }> }) => {
+        setProfile(body);
+        setDisplayName(body.display_name ?? "");
+        setPhone(body.phone ?? "");
+        setDietary(body.dietary ?? "");
+        setTaste(body.taste ?? "");
+        setBudget(body.default_budget_yuan ? String(body.default_budget_yuan) : "");
+        const first = body.companions?.[0];
+        if (first) {
+          setCompanionLabel(first.label);
+          setCompanionDietary(first.dietary ?? "");
+        }
+      })
+      .catch(() => setError("读不到资料"));
   }, []);
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(HISTORY_KEY, JSON.stringify(history));
+    } catch {
+      // ignore
+    }
+  }, [history]);
 
   async function saveIdentity(event: FormEvent) {
     event.preventDefault();
@@ -88,12 +119,61 @@ export function PersonalChatClient() {
     setAgentName(body.name);
   }
 
-  function saveContact(event: FormEvent) {
+  async function persistOnboarding(onboarded: boolean) {
+    const budgetNumber = budget.trim() ? Number(budget) : null;
+    const response = await fetch("/api/personal/profile", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        display_name: displayName.trim() || null,
+        phone: phone.trim() || null,
+        dietary: dietary.trim() || null,
+        taste: taste.trim() || null,
+        default_budget_yuan: budgetNumber && budgetNumber > 0 ? budgetNumber : null,
+        onboarded,
+        companions: companionLabel.trim()
+          ? [{ label: companionLabel.trim(), dietary: companionDietary.trim() || null }]
+          : [],
+      }),
+    });
+    if (!response.ok) {
+      setError("保存失败");
+      return;
+    }
+    const saved = (await response.json()) as Profile;
+    setProfile(saved);
+  }
+
+  function skipOnboard() {
+    if (onboardStep >= 4) {
+      void persistOnboarding(true);
+      return;
+    }
+    setOnboardStep((n) => n + 1);
+  }
+
+  function nextOnboard(event: FormEvent) {
     event.preventDefault();
-    const next = { name: contactName.trim(), phone: contactPhone.trim() };
-    if (!next.name || next.phone.length < 5) return;
-    localStorage.setItem(CONTACT_KEY, JSON.stringify(next));
-    setContact(next);
+    if (onboardStep >= 4) {
+      void persistOnboarding(true);
+      return;
+    }
+    setOnboardStep((n) => n + 1);
+  }
+
+  function newChat() {
+    setHistory([]);
+    setOptions([]);
+    setRequirements(null);
+    setTraceId(null);
+    setConversationId(null);
+    setError(null);
+    setMessage("");
+    try {
+      sessionStorage.removeItem(HISTORY_KEY);
+    } catch {
+      // ignore
+    }
   }
 
   async function send(event: FormEvent) {
@@ -103,14 +183,24 @@ export function PersonalChatClient() {
     setBusy(true);
     setError(null);
     const nextHistory = [...history, { role: "user" as const, content: text }];
+    setHistory(nextHistory);
+    setMessage("");
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 55_000);
     try {
       const response = await fetch("/api/personal/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
         body: JSON.stringify({
           message: text,
           history,
-          ...(contact ? { contact_name: contact.name, contact_phone: contact.phone } : {}),
+          ...(profile?.display_name
+            ? {
+                contact_name: profile.display_name,
+                contact_phone: profile.phone ?? "",
+              }
+            : {}),
           ...(conversationId ? { conversation_id: conversationId } : {}),
           ...(traceId ? { trace_id: traceId } : {}),
           ...(requirements ? { requirements } : {}),
@@ -128,10 +218,10 @@ export function PersonalChatClient() {
       };
       if (!response.ok) {
         setError(body.message ?? body.error ?? "发送失败");
+        setHistory([...nextHistory, { role: "assistant", content: body.message ?? "刚才去问商家时卡住了，我再帮你试一次就好" }]);
         return;
       }
       const answer = body.reply ?? "";
-      setReply(answer);
       setHistory([...nextHistory, { role: "assistant", content: answer }]);
       if (body.options_replaced !== false && Array.isArray(body.options)) {
         setOptions(body.options);
@@ -139,17 +229,26 @@ export function PersonalChatClient() {
       if (body.requirements) setRequirements(body.requirements);
       if (body.trace_id) setTraceId(body.trace_id);
       if (body.conversation_id) setConversationId(body.conversation_id);
-      setMessage("");
-    } catch {
-      setError("网络失败");
+    } catch (err) {
+      const aborted = err instanceof Error && err.name === "AbortError";
+      const msg = aborted
+        ? "问得有点久，先停一下。你可以再说一遍，或换个说法。"
+        : "网络失败";
+      setError(msg);
+      setHistory([...nextHistory, { role: "assistant", content: msg }]);
     } finally {
+      clearTimeout(timer);
       setBusy(false);
     }
   }
 
   async function choose(option: PlanOptionCard, index: number) {
-    if (!contact || !requirements) {
-      setError("请先填写称呼和手机，并说出约会或吃饭的需求");
+    if (!profile?.display_name) {
+      setError("请先在资料里填写你的称呼（手机可空）");
+      return;
+    }
+    if (!requirements) {
+      setError("请先说出约会或吃饭的需求");
       return;
     }
     setBusy(true);
@@ -163,8 +262,8 @@ export function PersonalChatClient() {
           requirements,
           options,
           selected_index: index,
-          contact_name: contact.name,
-          contact_phone: contact.phone,
+          contact_name: profile.display_name,
+          contact_phone: profile.phone ?? "",
           ...(traceId ? { trace_id: traceId } : {}),
         }),
       });
@@ -181,17 +280,26 @@ export function PersonalChatClient() {
     }
   }
 
+  if (!profile) {
+    return <p className="text-sm text-neutral-500">加载中…</p>;
+  }
+
+  const showWizard = !profile.onboarded;
+
   return (
     <div className="flex flex-col gap-4">
       <header className="space-y-2">
         <p className="text-xs text-neutral-500">个人 Agent · 在商家系统之外</p>
-        <p className="flex gap-3 text-sm">
+        <p className="flex flex-wrap gap-3 text-sm">
           <a className="underline" href="/profile">
             我的资料
           </a>
           <a className="underline" href="/wallet">
             虚拟钱包
           </a>
+          <button type="button" className="underline" onClick={newChat}>
+            新开对话
+          </button>
         </p>
         <h1 className="text-2xl font-semibold">{agentName}</h1>
         <p className="text-sm text-neutral-600">
@@ -199,7 +307,7 @@ export function PersonalChatClient() {
         </p>
         <form className="flex flex-wrap items-center gap-2 text-sm" onSubmit={(e) => void saveIdentity(e)}>
           <label className="text-neutral-600">
-            名字
+            Agent 的名字
             <input
               className="ml-2 rounded border border-neutral-300 px-2 py-1"
               value={nameDraft}
@@ -211,36 +319,128 @@ export function PersonalChatClient() {
             改名
           </button>
         </form>
+        {profile.display_name ? (
+          <p className="text-sm text-neutral-600">
+            你的称呼：{profile.display_name}
+            {profile.phone ? ` · 手机 ${profile.phone}` : " · 手机未填（可选）"}
+            {" · "}
+            <a className="underline" href="/profile">
+              改资料
+            </a>
+          </p>
+        ) : !showWizard ? (
+          <p className="text-sm text-amber-700">
+            还没填你的称呼。请先去{" "}
+            <a className="underline" href="/profile">
+              我的资料
+            </a>{" "}
+            填写（手机可空）。
+          </p>
+        ) : null}
         {statusHint ? <p className="text-sm text-amber-700">{statusHint}</p> : null}
       </header>
 
-      {contact ? (
-        <p className="text-sm text-neutral-600">
-          以 {contact.name} 的身份联系店家（{contact.phone}）
-        </p>
-      ) : (
-        <form className="flex flex-wrap gap-2 text-sm" onSubmit={saveContact}>
-          <input
-            className="rounded border border-neutral-300 px-2 py-1"
-            placeholder="称呼"
-            value={contactName}
-            onChange={(e) => setContactName(e.target.value)}
-          />
-          <input
-            className="rounded border border-neutral-300 px-2 py-1"
-            placeholder="手机"
-            value={contactPhone}
-            onChange={(e) => setContactPhone(e.target.value)}
-          />
-          <button type="submit" className="rounded bg-neutral-900 px-3 py-1 text-white">
-            保存
-          </button>
+      {showWizard ? (
+        <form className="space-y-3 rounded-xl border border-neutral-200 bg-white p-4" onSubmit={nextOnboard}>
+          <p className="text-xs text-neutral-500">第一次打开：第 {onboardStep + 1} / 5 个问题，都可以跳过</p>
+          {onboardStep === 0 ? (
+            <label className="block text-sm">
+              你的称呼？
+              <input
+                className="mt-1 w-full rounded border border-neutral-300 px-2 py-1"
+                value={displayName}
+                onChange={(e) => setDisplayName(e.target.value)}
+              />
+            </label>
+          ) : null}
+          {onboardStep === 1 ? (
+            <label className="block text-sm">
+              手机号（可以空着）
+              <input
+                className="mt-1 w-full rounded border border-neutral-300 px-2 py-1"
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+              />
+            </label>
+          ) : null}
+          {onboardStep === 2 ? (
+            <div className="space-y-2 text-sm">
+              <label className="block">
+                忌口
+                <input
+                  className="mt-1 w-full rounded border border-neutral-300 px-2 py-1"
+                  value={dietary}
+                  onChange={(e) => setDietary(e.target.value)}
+                  placeholder="例如不吃香菜"
+                />
+              </label>
+              <label className="block">
+                口味
+                <input
+                  className="mt-1 w-full rounded border border-neutral-300 px-2 py-1"
+                  value={taste}
+                  onChange={(e) => setTaste(e.target.value)}
+                />
+              </label>
+            </div>
+          ) : null}
+          {onboardStep === 3 ? (
+            <div className="space-y-2 text-sm">
+              <p>常去的人，只记称呼和忌口（之后可在资料里加多个）</p>
+              <input
+                className="w-full rounded border border-neutral-300 px-2 py-1"
+                placeholder="例如女朋友"
+                value={companionLabel}
+                onChange={(e) => setCompanionLabel(e.target.value)}
+              />
+              <input
+                className="w-full rounded border border-neutral-300 px-2 py-1"
+                placeholder="例如不吃辣"
+                value={companionDietary}
+                onChange={(e) => setCompanionDietary(e.target.value)}
+              />
+            </div>
+          ) : null}
+          {onboardStep === 4 ? (
+            <label className="block text-sm">
+              默认预算（元）
+              <input
+                className="mt-1 w-full rounded border border-neutral-300 px-2 py-1"
+                value={budget}
+                onChange={(e) => setBudget(e.target.value)}
+                inputMode="numeric"
+              />
+            </label>
+          ) : null}
+          <div className="flex gap-2">
+            <button type="submit" className="rounded bg-neutral-900 px-3 py-2 text-sm text-white">
+              {onboardStep >= 4 ? "保存" : "下一题"}
+            </button>
+            <button type="button" className="rounded border border-neutral-400 px-3 py-2 text-sm" onClick={skipOnboard}>
+              跳过
+            </button>
+          </div>
         </form>
-      )}
+      ) : null}
 
-      {reply ? (
-        <section className="whitespace-pre-wrap rounded-xl border border-neutral-200 bg-white p-4 text-sm">
-          {reply}
+      {history.length > 0 ? (
+        <section className="flex flex-col gap-3">
+          {history.map((bubble, index) => (
+            <div
+              key={`${bubble.role}-${index}`}
+              className={
+                bubble.role === "user"
+                  ? "ml-8 rounded-xl bg-neutral-900 px-4 py-3 text-sm text-white"
+                  : "mr-4 rounded-xl border border-neutral-200 bg-white px-4 py-3"
+              }
+            >
+              {bubble.role === "assistant" ? (
+                <SimpleMarkdown text={bubble.content} />
+              ) : (
+                <p className="whitespace-pre-wrap text-sm">{bubble.content}</p>
+              )}
+            </div>
+          ))}
         </section>
       ) : null}
 
@@ -259,7 +459,7 @@ export function PersonalChatClient() {
                 ))}
               </ul>
               <p className="mt-2 text-neutral-600">
-                合计约 {formatYuan(option.total_cents)} 元
+                合计约 {formatYuan(option.total_cents)} 元（虚拟币预估）
                 {option.within_budget ? "，在预算内" : ""}
               </p>
               <button

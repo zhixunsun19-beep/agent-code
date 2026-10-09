@@ -2,6 +2,8 @@
 
 import { useEffect, useState } from "react";
 
+import { formatYuan } from "../lib/statusZh";
+
 type Preview = {
   merchant_name: string;
   item_label: string;
@@ -10,12 +12,10 @@ type Preview = {
   balance_cents: number;
   balance_after_cents: number;
   already_paid: boolean;
+  unit_price_cents?: number | null;
+  party_size?: number | null;
+  film_title?: string | null;
 };
-
-function yuan(cents: number): string {
-  const value = cents / 100;
-  return Number.isInteger(value) ? String(value) : value.toFixed(2);
-}
 
 export function PayClient({ draftId }: { draftId: string }) {
   const [preview, setPreview] = useState<Preview | null>(null);
@@ -57,21 +57,27 @@ export function PayClient({ draftId }: { draftId: string }) {
     return <p className="text-sm text-neutral-500">{error ?? "加载付款确认…"}</p>;
   }
 
+  const unit = preview.unit_price_cents;
+  const seats = preview.party_size;
+  const breakdown =
+    unit != null && seats != null && seats > 0
+      ? `单价 ${formatYuan(unit)} × ${seats} 人 = ${formatYuan(preview.amount_cents)} 元（虚拟币）`
+      : `${formatYuan(preview.amount_cents)} 元（虚拟币）`;
+
   return (
     <div className="space-y-4 rounded-xl border border-neutral-200 bg-white p-5">
       <a className="text-sm text-neutral-500 underline" href="/wallet">
         回钱包
       </a>
       <h1 className="text-2xl font-semibold">付款确认</h1>
-      <p className="text-sm text-neutral-600">虚拟币，不是真钱。金额以服务端账单为准。</p>
+      <p className="text-sm text-neutral-600">用虚拟币支付，不是真钱。金额以服务端账单为准。</p>
       <ul className="space-y-1 text-sm">
-        <li>付给：{preview.merchant_name}</li>
+        <li>付给：{preview.merchant_name || "示例影城（演示用）"}</li>
         <li>事项：{preview.item_label}</li>
+        {preview.film_title ? <li>影片：{preview.film_title}</li> : null}
+        <li>金额：{breakdown}</li>
         <li>
-          金额：{yuan(preview.amount_cents)} 元{preview.currency}
-        </li>
-        <li>
-          扣完剩余：{yuan(preview.balance_after_cents)} 元{preview.currency}
+          扣完剩余：{formatYuan(preview.balance_after_cents)} 元（虚拟币）
         </li>
       </ul>
       {done ? (

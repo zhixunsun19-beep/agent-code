@@ -71,7 +71,7 @@ export function registerTicketConfirmRoutes(
           total_cents: row.totalCents,
           contact_name: row.contactName,
           contact_phone: maskPhone(row.contactPhone),
-          note: "演示用，不收费",
+          note: "演示用：可用虚拟币支付，不是真钱",
           confirm_kind: "issue",
         };
         if (row.status === "issued" && row.pickupCode) {

@@ -102,6 +102,51 @@ export function formatNoPlanYetReply(): string {
   return "先告诉我需求，我给你出方案。";
 }
 
+/** 用户想让聊天直接扣电影票钱 —— 必须拒绝，不扣款 */
+export function looksLikeDirectPay(message: string): boolean {
+  return /直接付|帮我付|代付|替我付|你帮我付|付一下.*钱|付.*电影票.*钱|帮我.*付款|直接扣/.test(
+    message,
+  );
+}
+
+export function formatDirectPayRefusal(planUrl: string | null): string {
+  if (planUrl) {
+    return `聊天里我不能替你扣款。请打开方案页点「付电影票（虚拟币）」：[打开方案页](${planUrl})。不会在这里扣钱。`;
+  }
+  return "聊天里我不能替你扣款。有出票的方案时，请到方案页点「付电影票（虚拟币）」。不会在这里扣钱。";
+}
+
+/** 用户要退票 —— 聊天不能退，引导方案页按钮 */
+export function looksLikeRefundHelp(message: string): boolean {
+  return /退票|退款|退掉.*票|把票退|不要这张票|取消.*票/.test(message);
+}
+
+export function formatRefundHelpReply(input: {
+  planUrl: string | null;
+  ticketStatus: string | null;
+  hasTicketOrder: boolean;
+}): string {
+  if (!input.hasTicketOrder) {
+    return "你名下还没有已发起的影票订单。先选一套方案，在方案页点「发起订位」，再去店家确认页确认出票。";
+  }
+  if (input.ticketStatus === "refunded") {
+    return "这张票已经退过了。钱包里若已入账，不会再退第二次。";
+  }
+  if (input.ticketStatus === "pending_confirm") {
+    return input.planUrl
+      ? `影票还在「等你确认」。不想订的话去确认页点「不订了」，或打开方案页：[打开方案页](${input.planUrl})。`
+      : "影票还在「等你确认」。不想订的话去影院确认页点「不订了」。";
+  }
+  if (input.ticketStatus === "issued") {
+    return input.planUrl
+      ? `聊天里我不能替你退票。请打开方案页点「退票」：[打开方案页](${input.planUrl})，再到影院自己的确认页点一次确认。`
+      : "聊天里我不能替你退票。请到方案页点「退票」，再到影院确认页点一次确认。";
+  }
+  return input.planUrl
+    ? `请到方案页查看影票状态并操作：[打开方案页](${input.planUrl})。聊天里不能退票或扣款。`
+    : "请到方案页查看影票状态。聊天里不能退票或扣款。";
+}
+
 /** 引导话术：有方案时指向卡片按钮；无方案时不要提方案页 */
 export const GUIDE_SELECT_CARD =
   "点聊天里方案卡片上的「选这套」，再在方案页确认订位。";

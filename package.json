@@ -21,6 +21,7 @@
     "demo:personal": "tsx scripts/demo-personal.ts",
     "assistant:init": "tsx scripts/assistant-init.ts",
     "personal:init": "tsx scripts/personal-init.ts",
+    "personal:wallet-reset": "tsx scripts/personal-wallet-reset.ts",
     "check:assistant-secrets": "tsx scripts/check-no-assistant-secrets.ts"
   },
   "devDependencies": {

@@ -286,9 +286,13 @@ export async function preparePersonalTurn(
   }
 
   const joined = [...notes, replyNote].filter(Boolean).join("\n");
-  if (Object.keys(overrides).length === 0 && !joined) return null;
+  const contact = profile.display_name
+    ? { name: profile.display_name, phone: profile.phone ?? "" }
+    : null;
+  if (Object.keys(overrides).length === 0 && !joined && !contact) return null;
   return {
     overrides: Object.keys(overrides).length > 0 ? overrides : null,
     replyNote: joined || null,
+    contact,
   };
 }

@@ -93,7 +93,7 @@ export function registerAssistantPlanRoutes(
       schema: {
         body: {
           type: "object",
-          required: ["option", "requirements", "contact_name", "contact_phone"],
+          required: ["option", "requirements", "contact_name"],
           additionalProperties: true,
           properties: {
             option: { type: "object" },
@@ -101,7 +101,8 @@ export function registerAssistantPlanRoutes(
             options: { type: "array" },
             selected_index: { type: "integer" },
             contact_name: { type: "string", minLength: 1, maxLength: 40 },
-            contact_phone: { type: "string", minLength: 5, maxLength: 20 },
+            // 手机可选；订位时若仍空则用占位号走商家接口
+            contact_phone: { type: "string", minLength: 0, maxLength: 20 },
             // 前端首轮选方案时可能仍发 null（尚未拿到 chat 的 trace）
             trace_id: { type: ["string", "null"] },
           },
@@ -153,7 +154,7 @@ export function registerAssistantPlanRoutes(
           status: "draft",
           note: JSON.stringify({
             contact_name: request.body.contact_name,
-            contact_phone: request.body.contact_phone,
+            contact_phone: request.body.contact_phone ?? "",
           }),
           createdAt: now(),
           updatedAt: now(),
@@ -191,7 +192,7 @@ export function registerAssistantPlanRoutes(
           additionalProperties: true,
           properties: {
             contact_name: { type: "string", minLength: 1, maxLength: 40 },
-            contact_phone: { type: "string", minLength: 5, maxLength: 20 },
+            contact_phone: { type: "string", minLength: 0, maxLength: 20 },
           },
         },
       },
@@ -234,22 +235,31 @@ export function registerAssistantPlanRoutes(
       const option = plan.selectedOption as DatePlanOption;
       let contactName = request.body?.contact_name;
       let contactPhone = request.body?.contact_phone;
-      if ((!contactName || !contactPhone) && plan.note) {
+      if ((!contactName || contactPhone == null || contactPhone === "") && plan.note) {
         try {
           const parsed = JSON.parse(plan.note) as {
             contact_name?: string;
             contact_phone?: string;
           };
           contactName = contactName || parsed.contact_name;
-          contactPhone = contactPhone || parsed.contact_phone;
+          if (contactPhone == null || contactPhone === "") {
+            contactPhone = parsed.contact_phone ?? "";
+          }
         } catch {
           // ignore
         }
       }
-      if (!contactName || !contactPhone) {
-        reply.code(400).send({ error: "contact_required", message: "需要称呼和电话才能订位" });
+      if (!contactName) {
+        reply.code(400).send({
+          error: "contact_required",
+          message: "需要称呼才能订位；手机可空，店家接口会用占位号",
+        });
         return;
       }
+      const phoneForMerchant =
+        contactPhone && contactPhone.trim().length >= 5
+          ? contactPhone.trim()
+          : "00000000000";
 
       const client = buildAssistantHttpClient({
         apiBaseUrl: options.apiBaseUrl,
@@ -263,7 +273,7 @@ export function registerAssistantPlanRoutes(
         option,
         contact: {
           contact_name: contactName,
-          contact_phone: contactPhone,
+          contact_phone: phoneForMerchant,
         },
         fetchImpl: options.fetchImpl,
         apiBaseUrl: options.apiBaseUrl,
@@ -637,6 +647,99 @@ export function registerAssistantPlanRoutes(
       }
 
       reply.send({ ok: true, id: plan.id });
+    },
+  );
+
+  /** 对已出票订单发起退票（公开 request_refund）；真人仍须在影院确认页点一次 */
+  app.post<{ Params: { id: string } }>(
+    `${prefix}/plans/:id/refund`,
+    {
+      schema: {
+        params: {
+          type: "object",
+          required: ["id"],
+          properties: { id: { type: "string", format: "uuid" } },
+        },
+      },
+    },
+    async (request, reply) => {
+      const token = resolveToken(options);
+      if (!token) {
+        reply.code(503).send({ error: "assistant_token_missing" });
+        return;
+      }
+      const auth = await resolveExternalClient(db, `Bearer ${token}`);
+      if (!auth.ok) {
+        reply.code(401).send({ error: "unauthorized" });
+        return;
+      }
+      const [plan] = await db
+        .select()
+        .from(assistantPlans)
+        .where(eq(assistantPlans.id, request.params.id))
+        .limit(1);
+      if (!plan || plan.clientId !== auth.client.id) {
+        reply.code(404).send({ error: "plan_not_found" });
+        return;
+      }
+      if (!plan.ticketOrderId) {
+        reply.code(409).send({ error: "no_ticket", message: "这份方案没有影票订单" });
+        return;
+      }
+      const selected = plan.selectedOption as DatePlanOption;
+      if (!selected?.cinema_agent_id) {
+        reply.code(409).send({ error: "no_cinema", message: "找不到影院 Agent" });
+        return;
+      }
+      const client = buildAssistantHttpClient({
+        apiBaseUrl: options.apiBaseUrl,
+        clientToken: token,
+        traceId: plan.traceId,
+        fetchImpl: options.fetchImpl,
+      });
+      const refreshed = await refreshPlanStatuses({
+        client,
+        restaurantAgentId: selected.restaurant_agent_id,
+        cinemaAgentId: selected.cinema_agent_id,
+        reservationId: plan.reservationId,
+        ticketOrderId: plan.ticketOrderId,
+      });
+      if (refreshed.ticket_status === "refunded") {
+        reply.send({
+          ok: true,
+          already_refunded: true,
+          ticket_status: "refunded",
+          message: "已经退过了",
+        });
+        return;
+      }
+      if (refreshed.ticket_status !== "issued") {
+        reply.code(409).send({
+          error: "not_issued",
+          ticket_status: refreshed.ticket_status,
+          message: "只有已出票的订单才能退票；未确认的请在确认页点「不订了」",
+        });
+        return;
+      }
+      const refund = await client.callSkill(selected.cinema_agent_id, "request_refund", {
+        order_id: plan.ticketOrderId,
+      });
+      if (refund.status < 200 || refund.status >= 300) {
+        reply.code(409).send({
+          error: "refund_failed",
+          body: refund.body,
+          message: "发起退票失败",
+        });
+        return;
+      }
+      const confirmUrl = String(
+        (refund.body as { confirm_url?: string }).confirm_url ?? "",
+      );
+      reply.send({
+        ok: true,
+        ticket_refund_url: confirmUrl || null,
+        message: "已发起退票；请在影院确认页再点一次确认",
+      });
     },
   );
 

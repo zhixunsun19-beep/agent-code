@@ -2,6 +2,8 @@
 
 import { useEffect, useState } from "react";
 
+import { formatBeijingChinese, formatYuan } from "../lib/statusZh";
+
 type Entry = {
   id: string;
   at: string;
@@ -9,6 +11,7 @@ type Entry = {
   item_label: string;
   amount_cents: number;
   status: string;
+  kind?: string;
 };
 
 type Wallet = {
@@ -17,10 +20,15 @@ type Wallet = {
   entries: Entry[];
 };
 
-function yuan(cents: number): string {
-  const value = cents / 100;
-  const text = Number.isInteger(value) ? String(value) : value.toFixed(2);
-  return text;
+function merchantLabel(entry: Entry): string {
+  if (entry.merchant_name && entry.merchant_name !== "—" && entry.merchant_name !== "-") {
+    if (entry.merchant_name === "影院") return "示例影城（演示用）";
+    return entry.merchant_name;
+  }
+  if (entry.kind === "seed" || /首次启用|虚拟币/.test(entry.item_label)) {
+    return "虚拟钱包";
+  }
+  return "示例影城（演示用）";
 }
 
 export function WalletClient() {
@@ -41,13 +49,14 @@ export function WalletClient() {
           回首页
         </a>
         <h1 className="mt-2 text-2xl font-semibold">虚拟钱包</h1>
-        <p className="text-sm text-neutral-600">这是虚拟币，不是真钱，不能提现。</p>
+        <p className="text-sm text-neutral-600">这是虚拟币，不是真钱，不能提现。时间按北京时间显示。</p>
       </header>
       {error ? <p className="text-sm text-red-600">{error}</p> : null}
       {wallet ? (
         <>
           <p className="text-3xl font-semibold">
-            {yuan(wallet.balance_cents)} <span className="text-base font-normal">元{wallet.currency}</span>
+            {formatYuan(wallet.balance_cents)}{" "}
+            <span className="text-base font-normal">元（虚拟币）</span>
           </p>
           <table className="w-full text-left text-sm">
             <thead className="text-neutral-500">
@@ -62,12 +71,12 @@ export function WalletClient() {
             <tbody>
               {wallet.entries.map((entry) => (
                 <tr key={entry.id} className="border-t border-neutral-200">
-                  <td className="py-2">{new Date(entry.at).toLocaleString()}</td>
-                  <td>{entry.merchant_name ?? "—"}</td>
+                  <td className="py-2">{formatBeijingChinese(entry.at)}</td>
+                  <td>{merchantLabel(entry)}</td>
                   <td>{entry.item_label}</td>
                   <td>
                     {entry.amount_cents > 0 ? "+" : ""}
-                    {yuan(entry.amount_cents)}
+                    {formatYuan(entry.amount_cents)} 元（虚拟币）
                   </td>
                   <td>{entry.status === "posted" ? "已入账" : entry.status}</td>
                 </tr>

@@ -29,6 +29,18 @@ type TicketView = {
   pending_action?: string;
 };
 
+function statusToZh(status: string): string {
+  const map: Record<string, string> = {
+    pending_confirm: "等你确认",
+    confirmed: "已确认",
+    issued: "已出票",
+    expired: "已过期",
+    cancelled: "已取消",
+    refunded: "已退款",
+  };
+  return map[status] ?? status;
+}
+
 function ticketTypeLabel(type: string): string {
   if (type === "student") return "学生票";
   if (type === "child") return "儿童票";
@@ -130,7 +142,7 @@ export function TicketConfirmClient({ token }: { token: string }) {
   return (
     <main className="mx-auto flex min-h-screen max-w-md flex-col justify-center px-6 py-10">
       <h1 className="text-xl font-semibold">{title}</h1>
-      <p className="mt-2 text-sm text-amber-800">演示用，不收费</p>
+      <p className="mt-2 text-sm text-amber-800">演示用：可用虚拟币支付，不是真钱</p>
       <dl className="mt-6 space-y-2 text-sm">
         <div className="flex justify-between gap-4">
           <dt className="text-neutral-500">影院</dt>
@@ -182,7 +194,7 @@ export function TicketConfirmClient({ token }: { token: string }) {
         </div>
         <div className="flex justify-between gap-4">
           <dt className="text-neutral-500">状态</dt>
-          <dd>{data.status}</dd>
+          <dd>{statusToZh(data.status)}</dd>
         </div>
         {data.pickup_code ? (
           <div className="flex justify-between gap-4">
@@ -224,7 +236,7 @@ export function TicketConfirmClient({ token }: { token: string }) {
             onClick={() => void act("cancel")}
             className="flex-1 rounded border border-neutral-300 px-3 py-2 disabled:opacity-50"
           >
-            不要了
+            {isRefund || isExchange ? "不订了" : "不订了"}
           </button>
         </div>
       ) : null}

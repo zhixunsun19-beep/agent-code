@@ -16,17 +16,6 @@ type Profile = {
   memories: Memory[];
 };
 
-const EMPTY: Profile = {
-  display_name: null,
-  phone: null,
-  dietary: null,
-  taste: null,
-  default_budget_yuan: null,
-  onboarded: false,
-  companions: [],
-  memories: [],
-};
-
 export function ProfileClient() {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [step, setStep] = useState(0);
@@ -34,8 +23,9 @@ export function ProfileClient() {
   const [phone, setPhone] = useState("");
   const [dietary, setDietary] = useState("");
   const [taste, setTaste] = useState("");
-  const [companionLabel, setCompanionLabel] = useState("");
-  const [companionDietary, setCompanionDietary] = useState("");
+  const [companions, setCompanions] = useState<Companion[]>([]);
+  const [newLabel, setNewLabel] = useState("");
+  const [newDietary, setNewDietary] = useState("");
   const [budget, setBudget] = useState("");
   const [error, setError] = useState<string | null>(null);
 
@@ -49,17 +39,14 @@ export function ProfileClient() {
         setDietary(body.dietary ?? "");
         setTaste(body.taste ?? "");
         setBudget(body.default_budget_yuan ? String(body.default_budget_yuan) : "");
-        const first = body.companions[0];
-        if (first) {
-          setCompanionLabel(first.label);
-          setCompanionDietary(first.dietary ?? "");
-        }
+        setCompanions(body.companions ?? []);
       })
       .catch(() => setError("读不到资料"));
   }, []);
 
-  async function persist(onboarded: boolean) {
+  async function persist(onboarded: boolean, nextCompanions?: Companion[]) {
     const budgetNumber = budget.trim() ? Number(budget) : null;
+    const list = nextCompanions ?? companions;
     const response = await fetch("/api/personal/profile", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
@@ -70,16 +57,21 @@ export function ProfileClient() {
         taste: taste.trim() || null,
         default_budget_yuan: budgetNumber && budgetNumber > 0 ? budgetNumber : null,
         onboarded,
-        companions: companionLabel.trim()
-          ? [{ label: companionLabel.trim(), dietary: companionDietary.trim() || null }]
-          : [],
+        companions: list
+          .filter((item) => item.label.trim())
+          .map((item) => ({
+            label: item.label.trim(),
+            dietary: item.dietary?.trim() || null,
+          })),
       }),
     });
     if (!response.ok) {
       setError("保存失败");
       return;
     }
-    setProfile((await response.json()) as Profile);
+    const saved = (await response.json()) as Profile;
+    setProfile(saved);
+    setCompanions(saved.companions);
     setStep(0);
   }
 
@@ -96,6 +88,30 @@ export function ProfileClient() {
     );
   }
 
+  async function removeCompanion(id: string | undefined, index: number) {
+    if (id) {
+      const response = await fetch(`/api/personal/companions/${id}`, { method: "DELETE" });
+      if (!response.ok) {
+        setError("删除失败");
+        return;
+      }
+    }
+    const next = companions.filter((_, i) => i !== index);
+    setCompanions(next);
+    await persist(true, next);
+  }
+
+  function addCompanion(event: FormEvent) {
+    event.preventDefault();
+    const label = newLabel.trim();
+    if (!label) return;
+    const next = [...companions, { label, dietary: newDietary.trim() || null }];
+    setCompanions(next);
+    setNewLabel("");
+    setNewDietary("");
+    void persist(true, next);
+  }
+
   function skip() {
     if (step >= 4) {
       void persist(true);
@@ -106,6 +122,14 @@ export function ProfileClient() {
 
   function next(event: FormEvent) {
     event.preventDefault();
+    if (step === 3 && newLabel.trim()) {
+      setCompanions((list) => [
+        ...list,
+        { label: newLabel.trim(), dietary: newDietary.trim() || null },
+      ]);
+      setNewLabel("");
+      setNewDietary("");
+    }
     if (step >= 4) {
       void persist(true);
       return;
@@ -126,7 +150,7 @@ export function ProfileClient() {
           回首页
         </a>
         <h1 className="text-2xl font-semibold">我的资料</h1>
-        <p className="text-sm text-neutral-600">没填的就空着。这里记的是虚拟资料，不是真实证件。</p>
+        <p className="text-sm text-neutral-600">没填的就空着。这里记的是虚拟资料，不是真实证件。称呼与手机以这里为准。</p>
       </header>
       {error ? <p className="text-sm text-red-600">{error}</p> : null}
 
@@ -135,7 +159,7 @@ export function ProfileClient() {
           <p className="text-xs text-neutral-500">第 {step + 1} / 5 个问题，都可以跳过</p>
           {step === 0 ? (
             <label className="block text-sm">
-              怎么称呼你？
+              你的称呼？
               <input
                 className="mt-1 w-full rounded border border-neutral-300 px-2 py-1"
                 value={displayName}
@@ -180,14 +204,14 @@ export function ProfileClient() {
               <input
                 className="w-full rounded border border-neutral-300 px-2 py-1"
                 placeholder="例如女朋友"
-                value={companionLabel}
-                onChange={(e) => setCompanionLabel(e.target.value)}
+                value={newLabel}
+                onChange={(e) => setNewLabel(e.target.value)}
               />
               <input
                 className="w-full rounded border border-neutral-300 px-2 py-1"
                 placeholder="例如不吃辣"
-                value={companionDietary}
-                onChange={(e) => setCompanionDietary(e.target.value)}
+                value={newDietary}
+                onChange={(e) => setNewDietary(e.target.value)}
               />
             </div>
           ) : null}
@@ -212,39 +236,97 @@ export function ProfileClient() {
           </div>
         </form>
       ) : (
-        <form className="space-y-3 rounded-xl border border-neutral-200 bg-white p-4 text-sm" onSubmit={(e) => { e.preventDefault(); void persist(true); }}>
-          <label className="block">
-            称呼
-            <input className="mt-1 w-full rounded border px-2 py-1" value={displayName} onChange={(e) => setDisplayName(e.target.value)} />
-          </label>
-          <label className="block">
-            手机号
-            <input className="mt-1 w-full rounded border px-2 py-1" value={phone} onChange={(e) => setPhone(e.target.value)} />
-          </label>
-          <label className="block">
-            忌口
-            <input className="mt-1 w-full rounded border px-2 py-1" value={dietary} onChange={(e) => setDietary(e.target.value)} />
-          </label>
-          <label className="block">
-            口味
-            <input className="mt-1 w-full rounded border px-2 py-1" value={taste} onChange={(e) => setTaste(e.target.value)} />
-          </label>
-          <label className="block">
-            常去的人
-            <input className="mt-1 w-full rounded border px-2 py-1" value={companionLabel} onChange={(e) => setCompanionLabel(e.target.value)} />
-          </label>
-          <label className="block">
-            这个人的忌口
-            <input className="mt-1 w-full rounded border px-2 py-1" value={companionDietary} onChange={(e) => setCompanionDietary(e.target.value)} />
-          </label>
-          <label className="block">
-            默认预算（元）
-            <input className="mt-1 w-full rounded border px-2 py-1" value={budget} onChange={(e) => setBudget(e.target.value)} />
-          </label>
-          <button type="submit" className="rounded bg-neutral-900 px-3 py-2 text-white">
-            保存资料
-          </button>
-        </form>
+        <>
+          <form
+            className="space-y-3 rounded-xl border border-neutral-200 bg-white p-4 text-sm"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void persist(true);
+            }}
+          >
+            <label className="block">
+              你的称呼
+              <input
+                className="mt-1 w-full rounded border px-2 py-1"
+                value={displayName}
+                onChange={(e) => setDisplayName(e.target.value)}
+              />
+            </label>
+            <label className="block">
+              手机号（可选）
+              <input
+                className="mt-1 w-full rounded border px-2 py-1"
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+              />
+            </label>
+            <label className="block">
+              忌口
+              <input
+                className="mt-1 w-full rounded border px-2 py-1"
+                value={dietary}
+                onChange={(e) => setDietary(e.target.value)}
+              />
+            </label>
+            <label className="block">
+              口味
+              <input
+                className="mt-1 w-full rounded border px-2 py-1"
+                value={taste}
+                onChange={(e) => setTaste(e.target.value)}
+              />
+            </label>
+            <label className="block">
+              默认预算（元）
+              <input
+                className="mt-1 w-full rounded border px-2 py-1"
+                value={budget}
+                onChange={(e) => setBudget(e.target.value)}
+              />
+            </label>
+            <button type="submit" className="rounded bg-neutral-900 px-3 py-2 text-white">
+              保存资料
+            </button>
+          </form>
+
+          <section className="rounded-xl border border-neutral-200 bg-white p-4 text-sm">
+            <h2 className="font-medium">常去的人</h2>
+            <ul className="mt-2 space-y-2">
+              {companions.map((item, index) => (
+                <li key={item.id ?? `${item.label}-${index}`} className="flex items-center justify-between gap-2">
+                  <span>
+                    {item.label}
+                    {item.dietary ? `（${item.dietary}）` : ""}
+                  </span>
+                  <button
+                    type="button"
+                    className="text-red-600 underline"
+                    onClick={() => void removeCompanion(item.id, index)}
+                  >
+                    删除
+                  </button>
+                </li>
+              ))}
+            </ul>
+            <form className="mt-3 flex flex-wrap gap-2" onSubmit={addCompanion}>
+              <input
+                className="rounded border px-2 py-1"
+                placeholder="称呼"
+                value={newLabel}
+                onChange={(e) => setNewLabel(e.target.value)}
+              />
+              <input
+                className="rounded border px-2 py-1"
+                placeholder="忌口"
+                value={newDietary}
+                onChange={(e) => setNewDietary(e.target.value)}
+              />
+              <button type="submit" className="rounded border border-neutral-400 px-3 py-1">
+                添加
+              </button>
+            </form>
+          </section>
+        </>
       )}
 
       <section className="rounded-xl border border-neutral-200 bg-white p-4 text-sm">

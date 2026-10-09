@@ -71,6 +71,8 @@ export type DateChatResult = {
 };
 
 function looksLikeDateRequest(message: string): boolean {
+  // 付款/退票由路由层短路，不要当成约会排程把「查商家中」挂住
+  if (/直接付|帮我付|代付|替我付|退票|退款/.test(message)) return false;
   return /吃饭|看电影|约会|影院|餐厅|预算|开场|场次|订位|改成|换成|不吃辣|方案|就吃饭|团聚/.test(
     message,
   );

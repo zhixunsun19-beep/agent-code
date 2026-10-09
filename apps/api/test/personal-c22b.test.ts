@@ -159,11 +159,58 @@ describe("C22b 资料与记忆", () => {
       requirements: { party_size: number; no_spicy?: boolean; budget_yuan: number };
     };
     expect(body.reply).toContain("按你资料里她不吃辣排的");
+    expect(body.reply.indexOf("按你资料里她不吃辣排的")).toBeLessThan(
+      body.reply.indexOf("方案") === -1 ? body.reply.length : body.reply.indexOf("方案"),
+    );
     expect(body.options.length).toBeGreaterThanOrEqual(1);
     expect(body.requirements.party_size).toBe(2);
     expect(body.requirements.no_spicy).toBe(true);
     expect(body.requirements.budget_yuan).toBe(400);
     expect(body.reply).not.toMatch(/几位/);
+
+    const plan = await personalApp.inject({
+      method: "POST",
+      url: "/api/personal/plans",
+      payload: {
+        option: body.options[0],
+        requirements: body.requirements,
+        options: body.options,
+        selected_index: 0,
+        contact_name: "至洵",
+        contact_phone: "",
+        trace_id: (chat.json() as { trace_id: string }).trace_id,
+      },
+    });
+    expect(plan.statusCode).toBe(201);
+  });
+
+  it("可以添加多个常去的人，并逐个删除", async () => {
+    const saved = await personalApp.inject({
+      method: "PUT",
+      url: "/api/personal/profile",
+      payload: {
+        display_name: "至洵",
+        phone: null,
+        onboarded: true,
+        companions: [
+          { label: "女朋友", dietary: "不吃辣" },
+          { label: "妈妈", dietary: "不吃香菜" },
+        ],
+      },
+    });
+    expect(saved.statusCode).toBe(200);
+    const companions = (saved.json() as { companions: Array<{ id: string; label: string }> })
+      .companions;
+    expect(companions).toHaveLength(2);
+    const removed = await personalApp.inject({
+      method: "DELETE",
+      url: `/api/personal/companions/${companions[0]!.id}`,
+    });
+    expect(removed.statusCode).toBe(200);
+    const after = await personalApp.inject({ method: "GET", url: "/api/personal/profile" });
+    expect((after.json() as { companions: Array<{ label: string }> }).companions.map((c) => c.label)).toEqual([
+      "妈妈",
+    ]);
   });
 
   it("新偏好先问，同意才存，可以删；拒绝不存", async () => {

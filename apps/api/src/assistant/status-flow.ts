@@ -21,13 +21,18 @@ export function looksLikeStatusCheck(message: string): boolean {
 
 export async function findLatestPlanForConversation(
   db: Db,
-  input: { clientId: string; conversationId?: string | null; traceId?: string | null },
+  input: {
+    clientId: string;
+    conversationId?: string | null;
+    traceId?: string | null;
+    /** 个人 Agent：对话对不上时回落到该凭证最近一份方案 */
+    fallbackToClientLatest?: boolean;
+  },
 ): Promise<typeof assistantPlans.$inferSelect | null> {
   const keys = [input.conversationId, input.traceId]
     .map((k) => (typeof k === "string" ? k.trim() : ""))
     .filter(Boolean);
 
-  // 只按本对话的 conversation_id / trace_id 找（方案存的是发起时的 trace_id）
   for (const key of keys) {
     const [byTrace] = await db
       .select()
@@ -40,6 +45,16 @@ export async function findLatestPlanForConversation(
     if (byTrace) return byTrace;
   }
 
+  if (input.fallbackToClientLatest) {
+    const [latest] = await db
+      .select()
+      .from(assistantPlans)
+      .where(eq(assistantPlans.clientId, input.clientId))
+      .orderBy(desc(assistantPlans.createdAt))
+      .limit(1);
+    if (latest) return latest;
+  }
+
   return null;
 }
 
@@ -49,12 +64,22 @@ export async function checkPlanStatusForChat(input: {
   clientId: string;
   conversationId?: string | null;
   traceId?: string | null;
-}): Promise<{ reply: string; found: boolean; skillCalls: string[] }> {
+  planPublicBase?: string;
+  fallbackToClientLatest?: boolean;
+}): Promise<{
+  reply: string;
+  found: boolean;
+  skillCalls: string[];
+  plan: typeof assistantPlans.$inferSelect | null;
+  ticket_status: string | null;
+  reservation_status: string | null;
+}> {
   const skillCalls: string[] = [];
   const plan = await findLatestPlanForConversation(input.db, {
     clientId: input.clientId,
     conversationId: input.conversationId,
     traceId: input.traceId,
+    fallbackToClientLatest: input.fallbackToClientLatest,
   });
 
   if (!plan || (!plan.reservationId && !plan.ticketOrderId)) {
@@ -62,6 +87,9 @@ export async function checkPlanStatusForChat(input: {
       reply: "你还没在方案页发起订位。要订的话请先选一套方案，在方案页点按钮。",
       found: false,
       skillCalls,
+      plan: plan ?? null,
+      ticket_status: null,
+      reservation_status: null,
     };
   }
 
@@ -71,6 +99,9 @@ export async function checkPlanStatusForChat(input: {
       reply: "你还没在方案页发起订位。要订的话请先选一套方案，在方案页点按钮。",
       found: false,
       skillCalls,
+      plan,
+      ticket_status: null,
+      reservation_status: null,
     };
   }
 
@@ -101,5 +132,12 @@ export async function checkPlanStatusForChat(input: {
     parts.push("还需要你在确认链接里点一下确认。");
   }
 
-  return { reply: parts.join(""), found: true, skillCalls };
+  return {
+    reply: parts.join(""),
+    found: true,
+    skillCalls,
+    plan,
+    ticket_status: refreshed.ticket_status,
+    reservation_status: refreshed.reservation_status,
+  };
 }
