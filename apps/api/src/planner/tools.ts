@@ -182,8 +182,8 @@ export async function runAssistantTool(
           error: writeBlocked ? "skill_write_blocked_in_chat" : "skill_not_allowed_locally",
           skill,
           message: writeBlocked
-            ? "聊天里不能订位、锁座、取消或退票；要订位请在方案页点按钮。未发 HTTP"
-            : "该能力不在私人助理聊天白名单，未发 HTTP",
+            ? "聊天里不能订位、锁座、取消、退票或扣款；要办事请在页面上点按钮。未发 HTTP"
+            : "该能力不在聊天白名单，未发 HTTP",
         }),
         blockedLocally: true,
       };

@@ -1,16 +1,15 @@
-import { AssistantChatClient } from "../../components/AssistantChatClient";
+const personalWeb = process.env.PERSONAL_WEB_BASE_URL ?? "http://localhost:3002";
 
 export default function AssistantPage() {
   return (
-    <main className="mx-auto flex min-h-screen max-w-2xl flex-col gap-4 px-4 py-8">
-      <header className="space-y-1">
-        <h1 className="text-2xl font-semibold text-neutral-900">私人助理</h1>
-        <p className="text-xs text-neutral-500">演示数据</p>
-        <p className="text-sm text-neutral-600">
-          说出你的约会需求，助理会去商场、餐厅、影院公开接口商量方案。确认订位和出票请在各家店自己的页面完成。
-        </p>
-      </header>
-      <AssistantChatClient />
+    <main className="mx-auto flex min-h-screen max-w-xl flex-col gap-4 px-4 py-16">
+      <h1 className="text-2xl font-semibold text-neutral-900">这里不再聊天了</h1>
+      <p className="text-neutral-700">
+        商场配的私人助理已经停用。请改用至洵自己的个人 Agent，它在商家系统外面。
+      </p>
+      <a className="text-lg underline" href={personalWeb}>
+        打开个人 Agent（{personalWeb}）
+      </a>
     </main>
   );
 }

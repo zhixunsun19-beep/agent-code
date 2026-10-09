@@ -204,6 +204,13 @@
       "when": 1791500000000,
       "tag": "0028_virtual_ticket_payment",
       "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1791510000000,
+      "tag": "0029_retire_mall_assistant",
+      "breakpoints": true
     }
   ]
 }

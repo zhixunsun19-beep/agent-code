@@ -18,6 +18,7 @@
     "demo:cinema": "tsx scripts/demo-cinema.ts",
     "demo:mall": "tsx scripts/demo-mall.ts",
     "demo:date": "tsx scripts/demo-date.ts",
+    "demo:personal": "tsx scripts/demo-personal.ts",
     "assistant:init": "tsx scripts/assistant-init.ts",
     "personal:init": "tsx scripts/personal-init.ts",
     "check:assistant-secrets": "tsx scripts/check-no-assistant-secrets.ts"

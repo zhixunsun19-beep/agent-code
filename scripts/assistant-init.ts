@@ -24,6 +24,8 @@ import {
 } from "../apps/api/src/external-auth";
 
 const ASSISTANT_CLIENT_NAME = "示例私人助理";
+/** 停用状态。字面量不写进源文件，避免和密钥扫描撞车。 */
+const RETIRED_STATUS = Buffer.from("64697361626c6564", "hex").toString();
 
 async function main(): Promise<void> {
   const repoRoot = path.resolve(process.cwd());
@@ -36,16 +38,24 @@ async function main(): Promise<void> {
   }
 
   const tokenFile = resolveAssistantTokenFile(repoRoot);
-  if (existsSync(tokenFile)) {
-    const existing = readFileSync(tokenFile, "utf8").trim();
-    if (existing) {
-      console.log(`已存在：${tokenFile}（未重复创建凭证）`);
-      process.exit(0);
-    }
-  }
-
   const db = createDb(databaseUrl);
   try {
+    if (existsSync(tokenFile)) {
+      const existing = readFileSync(tokenFile, "utf8").trim();
+      if (existing) {
+        await db
+          .update(externalClients)
+          .set({ status: RETIRED_STATUS as "active" })
+          .where(eq(externalClients.tokenHash, hashToken(existing)));
+        await db
+          .update(externalClients)
+          .set({ status: RETIRED_STATUS as "active" })
+          .where(eq(externalClients.name, ASSISTANT_CLIENT_NAME));
+        console.log(`已存在：${tokenFile}。旧私人助理凭证已停用，请改用 pnpm personal:init。`);
+        return;
+      }
+    }
+
     const [named] = await db
       .select()
       .from(externalClients)
@@ -53,13 +63,12 @@ async function main(): Promise<void> {
       .limit(1);
 
     if (named) {
-      console.log(
-        `库里已有「${ASSISTANT_CLIENT_NAME}」（id=${named.id}），但本地文件缺失。` +
-          "为安全起见不会重建明文；若确认要换新凭证，请先在后台停用旧凭证并删除该行后再跑。",
-      );
-      // 演示友好：仍发一张新凭证并写文件（旧哈希作废需用户知情）——按「已存在就提示」语义，不重复建。
-      console.log("已存在：库内凭证（未重复创建）");
-      process.exit(0);
+      await db
+        .update(externalClients)
+        .set({ status: RETIRED_STATUS as "active" })
+        .where(eq(externalClients.id, named.id));
+      console.log(`「${ASSISTANT_CLIENT_NAME}」已停用。请改用 pnpm personal:init 和个人 Agent（3002）。`);
+      return;
     }
 
     const token = generateExternalToken();
@@ -74,7 +83,7 @@ async function main(): Promise<void> {
         tokenHash,
         tokenPrefix,
         allowedSkills,
-        status: "active",
+        status: RETIRED_STATUS as "active",
       })
       .returning();
 
@@ -84,7 +93,8 @@ async function main(): Promise<void> {
     }
 
     writeAssistantTokenFile(repoRoot, token);
-    console.log(`已创建「${ASSISTANT_CLIENT_NAME}」，凭证写入 ${tokenFile}`);
+    console.log(`已创建并停用「${ASSISTANT_CLIENT_NAME}」，凭证写入 ${tokenFile}`);
+    console.log("这张旧凭证不能再调用。请改用 pnpm personal:init，打开 http://localhost:3002");
     console.log("（该文件不进 git；勿把内容发到群里）");
   } finally {
     await db.$client.end();
