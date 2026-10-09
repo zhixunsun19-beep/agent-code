@@ -8,6 +8,7 @@ import { registerAdminRoutes } from "./admin";
 import { registerAgentCardRoutes } from "./agent-card";
 import { registerAssistantPlanRoutes } from "./assistant/plan-routes";
 import { registerAssistantRoutes } from "./assistant/routes";
+import { registerPersonalRoutes } from "./personal/routes";
 import { registerCodeRoutes } from "./codes";
 import { registerConversationRoutes } from "./conversation";
 import type { RateLimiter } from "./external-rate-limit";
@@ -49,6 +50,12 @@ export type BuildAppOptions = {
   assistantModelTimeoutMs?: number;
   assistantMerchantTimeoutMs?: number;
   assistantTotalTimeoutMs?: number;
+  /** 个人 Agent 页面根，默认 http://localhost:3002 */
+  personalWebBaseUrl?: string;
+  /** 个人 Agent 凭证覆盖（测试用）；不传则读 .local/personal-token */
+  personalClientToken?: string | null;
+  /** 个人 Agent 对外 HTTP（测试用）；默认同 assistantFetch */
+  personalFetch?: typeof fetch;
 };
 
 /**
@@ -159,6 +166,20 @@ export function buildApp(options: BuildAppOptions = {}) {
       clientTokenOverride: options.assistantClientToken,
       repoRoot: options.repoRoot,
       now: options.externalNow,
+    });
+    registerPersonalRoutes(app, {
+      db: options.db,
+      chatModel: options.chatModel ?? createFakeChatModel(),
+      apiBaseUrl: options.apiBaseUrl ?? DEFAULT_API_BASE_URL,
+      webBaseUrl: options.webBaseUrl ?? DEFAULT_WEB_BASE_URL,
+      personalWebBaseUrl: options.personalWebBaseUrl,
+      fetchImpl: options.personalFetch ?? options.assistantFetch,
+      clientTokenOverride: options.personalClientToken,
+      repoRoot: options.repoRoot,
+      now: options.externalNow,
+      modelTimeoutMs: options.assistantModelTimeoutMs,
+      merchantTimeoutMs: options.assistantMerchantTimeoutMs,
+      totalTimeoutMs: options.assistantTotalTimeoutMs,
     });
   }
 

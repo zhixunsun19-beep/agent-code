@@ -45,6 +45,12 @@ import {
   ASSISTANT_TOTAL_TIMEOUT_MS,
 } from "./timeouts";
 
+export type TokenReadResult = {
+  token: string | null;
+  source: "env" | "file" | "override" | null;
+  hint: string | null;
+};
+
 export type AssistantRoutesOptions = {
   chatModel: ChatModel;
   apiBaseUrl: string;
@@ -62,6 +68,15 @@ export type AssistantRoutesOptions = {
   modelTimeoutMs?: number;
   merchantTimeoutMs?: number;
   totalTimeoutMs?: number;
+  /**
+   * 路由前缀。商场助理默认 /api/assistant；个人 Agent 复用同一套规划代码时传 /api/personal。
+   */
+  routePrefix?: string;
+  /** 方案页公开地址前缀，不含末尾斜杠。默认 {web}/assistant/plan */
+  planPublicBase?: string;
+  /** 覆盖凭证读取（个人 Agent 读自己的文件） */
+  readToken?: () => TokenReadResult;
+  missingTokenMessage?: string;
 };
 
 function resolveRepoRoot(explicit?: string): string {
@@ -115,12 +130,23 @@ export function registerAssistantRoutes(
   const repoRoot = resolveRepoRoot(options.repoRoot);
   const now = options.now ?? (() => new Date());
   const webBaseUrl = (options.webBaseUrl ?? "http://localhost:3000").replace(/\/$/, "");
+  const prefix = options.routePrefix ?? "/api/assistant";
+  const planPublicBase = (
+    options.planPublicBase ?? `${webBaseUrl}/assistant/plan`
+  ).replace(/\/$/, "");
+  const missingTokenMessage =
+    options.missingTokenMessage ?? "尚未配置私人助理凭证，请先运行 pnpm assistant:init";
 
-  app.get("/api/assistant/status", async () => {
+  function currentToken(): TokenReadResult {
     if (options.clientTokenOverride) {
-      return { ok: true, token_ready: true, source: "override" };
+      return { token: options.clientTokenOverride, source: "override", hint: null };
     }
-    const resolved = readAssistantToken({ repoRoot, env: process.env });
+    if (options.readToken) return options.readToken();
+    return readAssistantToken({ repoRoot, env: process.env });
+  }
+
+  app.get(`${prefix}/status`, async () => {
+    const resolved = currentToken();
     return {
       ok: true,
       token_ready: Boolean(resolved.token),
@@ -140,7 +166,7 @@ export function registerAssistantRoutes(
       trace_id?: string | null;
     };
   }>(
-    "/api/assistant/chat",
+    `${prefix}/chat`,
     {
       schema: {
         body: {
@@ -186,14 +212,12 @@ export function registerAssistantRoutes(
       const started = Date.now();
 
       try {
-        const token =
-          options.clientTokenOverride ??
-          readAssistantToken({ repoRoot, env: process.env }).token;
+        const token = currentToken().token;
 
         if (!token) {
           reply.code(503).send({
             error: "assistant_token_missing",
-            message: "尚未配置私人助理凭证，请先运行 pnpm assistant:init",
+            message: missingTokenMessage,
             trace_id: traceId,
           });
           return;
@@ -354,7 +378,7 @@ export function registerAssistantRoutes(
             })
             .returning();
 
-          const planUrl = `${webBaseUrl}/assistant/plan/${plan!.id}`;
+          const planUrl = `${planPublicBase}/${plan!.id}`;
           setConversationDraftPlan(convId, {
             planId: plan!.id,
             planUrl,

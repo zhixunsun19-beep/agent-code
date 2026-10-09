@@ -1,0 +1,127 @@
+/**
+ * 至洵个人 Agent 的 HTTP 入口（C22a）。
+ * 听需求、查商场、排时间、出方案全部复用 planner（经 assistant 路由注册器），不复制一份。
+ * 调商家只走公开接口和自己的凭证。
+ */
+
+import path from "node:path";
+
+import { externalClients, type Db } from "@agent-code/db";
+import type { ChatModel } from "@agent-code/agent-core";
+import { eq } from "drizzle-orm";
+import type { FastifyInstance } from "fastify";
+
+import { registerAssistantPlanRoutes } from "../assistant/plan-routes";
+import { registerAssistantRoutes } from "../assistant/routes";
+import { resolveExternalClient } from "../external-auth";
+import { PERSONAL_AGENT_DEFAULT_NAME, PERSONAL_TOKEN_MISSING_HINT, readPersonalToken } from "./token";
+
+export type PersonalRoutesOptions = {
+  chatModel: ChatModel;
+  apiBaseUrl: string;
+  db: Db;
+  /** 商家确认页仍在商场 web（默认 3000） */
+  webBaseUrl?: string;
+  /** 个人 Agent 自己的页面根（默认 3002） */
+  personalWebBaseUrl?: string;
+  repoRoot?: string;
+  fetchImpl?: typeof fetch;
+  clientTokenOverride?: string | null;
+  now?: () => Date;
+  modelTimeoutMs?: number;
+  merchantTimeoutMs?: number;
+  totalTimeoutMs?: number;
+};
+
+function resolveRepoRoot(explicit?: string): string {
+  if (explicit) return explicit;
+  return path.resolve(process.cwd(), "../..");
+}
+
+export function registerPersonalRoutes(app: FastifyInstance, options: PersonalRoutesOptions): void {
+  const repoRoot = resolveRepoRoot(options.repoRoot);
+  const personalWeb = (options.personalWebBaseUrl ?? "http://localhost:3002").replace(/\/$/, "");
+  const readToken = () => readPersonalToken({ repoRoot, env: process.env });
+
+  const shared = {
+    chatModel: options.chatModel,
+    apiBaseUrl: options.apiBaseUrl,
+    db: options.db,
+    webBaseUrl: options.webBaseUrl ?? "http://localhost:3000",
+    repoRoot,
+    fetchImpl: options.fetchImpl,
+    clientTokenOverride: options.clientTokenOverride,
+    now: options.now,
+    routePrefix: "/api/personal",
+    planPublicBase: `${personalWeb}/plan`,
+    readToken,
+    missingTokenMessage: PERSONAL_TOKEN_MISSING_HINT,
+  };
+
+  registerAssistantRoutes(app, {
+    ...shared,
+    modelTimeoutMs: options.modelTimeoutMs,
+    merchantTimeoutMs: options.merchantTimeoutMs,
+    totalTimeoutMs: options.totalTimeoutMs,
+  });
+  registerAssistantPlanRoutes(app, shared);
+
+  app.get("/api/personal/identity", async () => {
+    const resolved = options.clientTokenOverride
+      ? { token: options.clientTokenOverride, hint: null as string | null }
+      : readToken();
+    if (!resolved.token) {
+      return {
+        name: PERSONAL_AGENT_DEFAULT_NAME,
+        token_ready: false,
+        hint: resolved.hint,
+      };
+    }
+    const auth = await resolveExternalClient(options.db, `Bearer ${resolved.token}`);
+    if (!auth.ok) {
+      return {
+        name: PERSONAL_AGENT_DEFAULT_NAME,
+        token_ready: false,
+        hint: "凭证无效或已停用",
+      };
+    }
+    return { name: auth.client.name, token_ready: true, hint: null };
+  });
+
+  app.post<{ Body: { name?: string } }>(
+    "/api/personal/identity",
+    {
+      schema: {
+        body: {
+          type: "object",
+          required: ["name"],
+          additionalProperties: false,
+          properties: {
+            name: { type: "string", minLength: 1, maxLength: 40 },
+          },
+        },
+      },
+    },
+    async (request, reply) => {
+      const token = options.clientTokenOverride ?? readToken().token;
+      if (!token) {
+        reply.code(503).send({
+          error: "assistant_token_missing",
+          message: PERSONAL_TOKEN_MISSING_HINT,
+        });
+        return;
+      }
+      const auth = await resolveExternalClient(options.db, `Bearer ${token}`);
+      if (!auth.ok) {
+        reply.code(401).send({ error: "unauthorized" });
+        return;
+      }
+      const name = String(request.body.name ?? "").trim();
+      await options.db
+        .update(externalClients)
+        .set({ name })
+        .where(eq(externalClients.id, auth.client.id));
+      reply.send({ name });
+    },
+  );
+}

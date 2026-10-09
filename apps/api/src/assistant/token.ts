@@ -15,17 +15,20 @@ export function resolveAssistantTokenFile(repoRoot: string): string {
   return path.join(repoRoot, ASSISTANT_TOKEN_RELATIVE_PATH);
 }
 
-export function readAssistantToken(options: {
+export function readLocalClientToken(options: {
+  envVar: string;
+  relativePath: string;
+  missingHint: string;
   env?: NodeJS.ProcessEnv;
   repoRoot: string;
 }): { token: string | null; source: "env" | "file" | null; hint: string | null } {
   const env = options.env ?? process.env;
-  const fromEnv = (env.ASSISTANT_CLIENT_TOKEN ?? "").trim();
+  const fromEnv = (env[options.envVar] ?? "").trim();
   if (fromEnv) {
     return { token: fromEnv, source: "env", hint: null };
   }
 
-  const filePath = resolveAssistantTokenFile(options.repoRoot);
+  const filePath = path.join(options.repoRoot, options.relativePath);
   if (existsSync(filePath)) {
     const fromFile = readFileSync(filePath, "utf8").trim();
     if (fromFile) {
@@ -33,7 +36,20 @@ export function readAssistantToken(options: {
     }
   }
 
-  return { token: null, source: null, hint: ASSISTANT_TOKEN_MISSING_HINT };
+  return { token: null, source: null, hint: options.missingHint };
+}
+
+export function readAssistantToken(options: {
+  env?: NodeJS.ProcessEnv;
+  repoRoot: string;
+}): { token: string | null; source: "env" | "file" | null; hint: string | null } {
+  return readLocalClientToken({
+    envVar: "ASSISTANT_CLIENT_TOKEN",
+    relativePath: ASSISTANT_TOKEN_RELATIVE_PATH,
+    missingHint: ASSISTANT_TOKEN_MISSING_HINT,
+    env: options.env,
+    repoRoot: options.repoRoot,
+  });
 }
 
 export function writeAssistantTokenFile(repoRoot: string, token: string): string {

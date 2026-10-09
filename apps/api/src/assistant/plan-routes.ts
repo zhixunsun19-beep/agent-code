@@ -19,6 +19,7 @@ import type { DateRequirements } from "./requirements";
 import { readAssistantToken } from "./token";
 import { loadTimelineForClient } from "./timeline";
 import { buildAssistantHttpClient } from "./tools";
+import type { TokenReadResult } from "./routes";
 
 export type PlanRoutesOptions = {
   db: Db;
@@ -28,6 +29,12 @@ export type PlanRoutesOptions = {
   fetchImpl?: typeof fetch;
   clientTokenOverride?: string | null;
   now?: () => Date;
+  /** 默认 /api/assistant；个人 Agent 传 /api/personal */
+  routePrefix?: string;
+  /** 方案页公开地址前缀。默认 {webBaseUrl}/assistant/plan */
+  planPublicBase?: string;
+  readToken?: () => TokenReadResult;
+  missingTokenMessage?: string;
 };
 
 function resolveRepoRoot(explicit?: string): string {
@@ -37,6 +44,7 @@ function resolveRepoRoot(explicit?: string): string {
 
 function resolveToken(options: PlanRoutesOptions): string | null {
   if (options.clientTokenOverride) return options.clientTokenOverride;
+  if (options.readToken) return options.readToken().token;
   return readAssistantToken({
     repoRoot: resolveRepoRoot(options.repoRoot),
     env: process.env,
@@ -49,6 +57,13 @@ export function registerAssistantPlanRoutes(
 ): void {
   const { db } = options;
   const now = options.now ?? (() => new Date());
+  const prefix = options.routePrefix ?? "/api/assistant";
+  const planPublicBase = (
+    options.planPublicBase ??
+    `${options.webBaseUrl.replace(/\/$/, "")}/assistant/plan`
+  ).replace(/\/$/, "");
+  const missingTokenMessage =
+    options.missingTokenMessage ?? "请先运行 pnpm assistant:init";
 
   app.post<{
     Body: {
@@ -61,7 +76,7 @@ export function registerAssistantPlanRoutes(
       trace_id?: string | null;
     };
   }>(
-    "/api/assistant/plans",
+    `${prefix}/plans`,
     {
       schema: {
         body: {
@@ -86,7 +101,7 @@ export function registerAssistantPlanRoutes(
       if (!token) {
         reply.code(503).send({
           error: "assistant_token_missing",
-          message: "请先运行 pnpm assistant:init",
+          message: missingTokenMessage,
         });
         return;
       }
@@ -140,7 +155,7 @@ export function registerAssistantPlanRoutes(
         reservation_confirm_url: null,
         ticket_confirm_url: null,
         steps: [],
-        plan_url: `${options.webBaseUrl.replace(/\/$/, "")}/assistant/plan/${plan!.id}`,
+        plan_url: `${planPublicBase}/${plan!.id}`,
         message: "方案页已生成；请在方案页点「发起订位」后再去店家确认页确认",
       });
     },
@@ -151,7 +166,7 @@ export function registerAssistantPlanRoutes(
     Params: { id: string };
     Body: { contact_name?: string; contact_phone?: string };
   }>(
-    "/api/assistant/plans/:id/book",
+    `${prefix}/plans/:id/book`,
     {
       schema: {
         params: {
@@ -276,7 +291,7 @@ export function registerAssistantPlanRoutes(
   );
 
   app.get<{ Params: { id: string } }>(
-    "/api/assistant/plans/:id",
+    `${prefix}/plans/:id`,
     {
       schema: {
         params: {
@@ -416,7 +431,7 @@ export function registerAssistantPlanRoutes(
   );
 
   app.get<{ Params: { id: string } }>(
-    "/api/assistant/plans/:id/timeline",
+    `${prefix}/plans/:id/timeline`,
     {
       schema: {
         params: {
@@ -457,7 +472,7 @@ export function registerAssistantPlanRoutes(
 
   /** 重新安排失败的那一项 */
   app.post<{ Params: { id: string }; Body: { contact_name: string; contact_phone: string } }>(
-    "/api/assistant/plans/:id/rearrange",
+    `${prefix}/plans/:id/rearrange`,
     {
       schema: {
         params: {
@@ -604,7 +619,7 @@ export function registerAssistantPlanRoutes(
 
   /** 全部取消：已确认项走 request_refund / request_reservation_cancel（仍需真人点确认） */
   app.post<{ Params: { id: string } }>(
-    "/api/assistant/plans/:id/cancel-all",
+    `${prefix}/plans/:id/cancel-all`,
     {
       schema: {
         params: {
