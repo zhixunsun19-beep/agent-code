@@ -338,6 +338,21 @@ describe("「行 / 选方案 N」接上上一轮方案，只给方案页链接",
     expect(body.messages.some((m) => typeof m.plan_url === "string")).toBe(true);
     expect(body.requirements?.no_spicy).toBe(true);
   });
+
+  it("追问「换个餐厅，有川菜吗」：沿用吃饭+看电影、2 人，仍不出辣店", async () => {
+    const res = await chat(ctx.personal, {
+      message: "换个别的餐厅呢，有川菜吗",
+      conversation_id: "fix-confirm",
+    });
+    const req = res.requirements as { activities?: string; party_size?: number; no_spicy?: boolean };
+    expect(req.activities).toBe("both");
+    expect(req.party_size).toBe(2);
+    expect(req.no_spicy).toBe(true);
+    expect(res.reply).not.toMatch(/先按 2 人算/);
+    for (const option of res.options) {
+      expect(option.restaurant_name ?? "").not.toContain("川味");
+    }
+  });
 });
 
 describe("聊天里问付款 / 退票：按票的真实状态回答，并带方案页链接", () => {

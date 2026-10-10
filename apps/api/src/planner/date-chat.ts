@@ -231,12 +231,32 @@ async function extractRequirements(
     };
   }
 
-  const requirements = previous
-    ? mergeDateRequirements(previous, parsed.requirements)
-    : parsed.requirements;
+  if (previous) {
+    // 追问时模型会把整句重新猜一遍；这句话没提到的条件一律沿用上一轮，
+    // 免得「换个餐厅」被猜成只吃饭、人数被重置成默认值。
+    const fresh = { ...parsed.requirements };
+    if (patch.activities === undefined && !/电影|影院|场次|吃饭|用餐|约会/.test(message)) {
+      fresh.activities = previous.activities;
+      fresh.order = previous.order;
+    }
+    if (patch.party_size === undefined && !/\d+\s*(?:个)?人|[两二三四五六七八九十]\s*(?:个)?人|几个人/.test(message)) {
+      fresh.party_size = previous.party_size;
+    }
+    if (patch.budget_yuan === undefined) fresh.budget_yuan = previous.budget_yuan;
+    if (patch.date === undefined && !/周[一二三四五六日天]|星期|后天|\d+\s*[月号日]/.test(message)) {
+      fresh.date = previous.date;
+    }
+    if (patch.evening === undefined) fresh.evening = previous.evening;
+    return {
+      requirements: mergeDateRequirements(previous, fresh),
+      ask: null,
+      defaultedPartySize: false,
+      defaultedBudget: fresh.budget_yuan <= 0,
+    };
+  }
 
   return {
-    requirements,
+    requirements: parsed.requirements,
     ask: null,
     defaultedPartySize,
     defaultedBudget,
