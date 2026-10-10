@@ -262,6 +262,26 @@ describe("C22 UX 修复", () => {
     });
     expect(draftPlan.statusCode).toBe(201);
 
+    // 没填手机：影院公开说明要求手机号 → 方案页请用户补填，绝不发占位号，也不发起任何订单
+    const draftId = (draftPlan.json() as { id: string }).id;
+    const noPhone = await personalApp.inject({
+      method: "POST",
+      url: `/api/personal/plans/${draftId}/book`,
+      payload: { contact_name: "至洵", contact_phone: "" },
+    });
+    expect(noPhone.statusCode).toBe(400);
+    expect(noPhone.json()).toMatchObject({ error: "phone_required" });
+    expect((noPhone.json() as { message: string }).message).toMatch(/手机号/);
+    const fakePhone = await personalApp.inject({
+      method: "POST",
+      url: `/api/personal/plans/${draftId}/book`,
+      payload: { contact_name: "至洵", contact_phone: "00000000000" },
+    });
+    expect(fakePhone.json()).toMatchObject({ error: "phone_required" });
+    const [stillDraft] = await db.select().from(assistantPlans).where(eq(assistantPlans.id, draftId));
+    expect(stillDraft!.status).toBe("draft");
+    expect(stillDraft!.ticketOrderId).toBeNull();
+
     const [plan] = await db
       .insert(assistantPlans)
       .values({
@@ -340,17 +360,49 @@ describe("C22 UX 修复", () => {
     expect((chatRefund.json() as { reply: string }).reply).toMatch(/方案页|退票/);
 
     const refundToken = refundUrl.split("/").pop()!;
-    await gateway.inject({
+    // 退票确认页：影院、影片、影厅、场次都有；文案是退票不是付款
+    const refundPage = await gateway.inject({ method: "GET", url: `/api/tickets/confirm/${refundToken}` });
+    expect(refundPage.statusCode).toBe(200);
+    const rp = refundPage.json() as Record<string, unknown>;
+    expect(rp.confirm_kind).toBe("refund");
+    expect(rp.cinema_name).toBeTruthy();
+    expect(rp.film_title).toBeTruthy();
+    expect(rp.hall_name).toBeTruthy();
+    expect(Number.isNaN(Date.parse(String(rp.starts_at)))).toBe(false);
+    expect(rp.contact_name).toBe("至洵");
+    expect(String(rp.note)).toMatch(/退回/);
+    expect(String(rp.note)).not.toMatch(/用虚拟币付/);
+
+    const doneRefund = await gateway.inject({
       method: "POST",
       url: `/api/tickets/confirm/${refundToken}`,
       payload: { action: "confirm" },
     });
+    expect(doneRefund.statusCode).toBe(200);
+
+    // 确认后再打开同一链接：显示「已退票」，不是「链接无效」
+    const afterPage = await gateway.inject({ method: "GET", url: `/api/tickets/confirm/${refundToken}` });
+    expect(afterPage.statusCode).toBe(200);
+    expect(afterPage.json()).toMatchObject({
+      status: "refunded",
+      action_outcome: "refunded",
+      pending_action: null,
+      refund_cents: held.total_cents,
+    });
+    // 再点一次不会重复执行
+    const again = await gateway.inject({
+      method: "POST",
+      url: `/api/tickets/confirm/${refundToken}`,
+      payload: { action: "confirm" },
+    });
+    expect(again.statusCode).toBe(409);
+    expect(again.json()).toMatchObject({ error: "action_already_done" });
 
     const viewed = await personalApp.inject({
       method: "GET",
       url: `/api/personal/plans/${plan!.id}`,
     });
-    expect(viewed.json()).toMatchObject({ ticket_status: "refunded" });
+    expect(viewed.json()).toMatchObject({ ticket_status: "refunded", refund_cents: held.total_cents });
 
     const wallet = await personalApp.inject({ method: "GET", url: "/api/personal/wallet" });
     expect((wallet.json() as { balance_cents: number }).balance_cents).toBe(SEED_CENTS);

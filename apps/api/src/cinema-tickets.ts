@@ -592,6 +592,49 @@ export type TicketOrderConfirmView = {
   ratingNote: string;
 };
 
+/** 按订单编号取完整展示信息（影院、影片、影厅、场次）；退票 / 改签确认页也用 */
+export async function loadTicketOrderDetailById(
+  db: Db,
+  orderId: string,
+): Promise<TicketOrderConfirmView | null> {
+  const [matched] = await db
+    .select({
+      order: ticketOrders,
+      cinemaName: cinemas.name,
+      filmTitle: films.title,
+      ratingNote: films.ratingNote,
+      durationMinutes: films.durationMinutes,
+      hallName: halls.name,
+      startsAt: showtimes.startsAt,
+      language: showtimes.language,
+      format: showtimes.format,
+      trailerMinutes: cinemas.trailerMinutes,
+    })
+    .from(ticketOrders)
+    .innerJoin(cinemas, eq(cinemas.id, ticketOrders.cinemaId))
+    .innerJoin(showtimes, eq(showtimes.id, ticketOrders.showtimeId))
+    .innerJoin(films, eq(films.id, showtimes.filmId))
+    .innerJoin(halls, eq(halls.id, showtimes.hallId))
+    .where(eq(ticketOrders.id, orderId))
+    .limit(1);
+  if (!matched) return null;
+  return {
+    order: matched.order,
+    cinemaName: matched.cinemaName,
+    filmTitle: matched.filmTitle,
+    hallName: matched.hallName,
+    startsAt: matched.startsAt,
+    endsAt: computeShowEndsAt(
+      matched.startsAt,
+      matched.durationMinutes,
+      matched.trailerMinutes ?? DEFAULT_TRAILER_MINUTES,
+    ),
+    language: matched.language,
+    format: matched.format,
+    ratingNote: matched.ratingNote,
+  };
+}
+
 export async function loadTicketOrderByConfirmToken(
   db: Db,
   token: string,

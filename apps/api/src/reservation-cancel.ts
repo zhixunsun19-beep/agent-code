@@ -103,7 +103,7 @@ export async function applyReservationCancelByActionToken(
       status: "cancelled",
       cancelledAt: now,
       pendingAction: null,
-      actionTokenHash: null,
+      // 令牌留着只供查看结果（动作已清空，再点不会重复执行）
       updatedAt: now,
     })
     .where(and(eq(reservations.id, row.id), eq(reservations.status, "confirmed")))
@@ -127,7 +127,7 @@ export async function dismissReservationCancelByActionToken(
   }
   await db
     .update(reservations)
-    .set({ pendingAction: null, actionTokenHash: null, updatedAt: now })
+    .set({ pendingAction: null, updatedAt: now })
     .where(eq(reservations.id, row.id));
   return {
     status: 200,

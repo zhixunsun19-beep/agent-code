@@ -24,8 +24,8 @@ export type ReservationConfirmOptions = {
   now?: () => Date;
 };
 
-function maskPhone(phone: string): string {
-  return phone.replace(/(1\d{2})\d{4}(\d{4})/, "$1****$2");
+function maskPhone(phone: string | null | undefined): string {
+  return (phone ?? "").replace(/(1\d{2})\d{4}(\d{4})/, "$1****$2");
 }
 
 export function registerReservationConfirmRoutes(
@@ -49,7 +49,7 @@ export function registerReservationConfirmRoutes(
     },
     async (request, reply) => {
       const actionRow = await loadReservationByActionToken(db, request.params.token);
-      if (actionRow && actionRow.pendingAction === "cancel") {
+      if (actionRow) {
         const [restaurant] = await db
           .select({ name: restaurants.name })
           .from(restaurants)
@@ -64,8 +64,14 @@ export function registerReservationConfirmRoutes(
           contact_name: actionRow.contactName,
           contact_phone: maskPhone(actionRow.contactPhone),
           note: actionRow.note,
-          pending_action: "cancel",
+          pending_action: actionRow.pendingAction,
           confirm_kind: "cancel",
+          // 已处理过的取消链接：显示结果，不再给按钮
+          action_outcome: actionRow.pendingAction
+            ? "pending"
+            : actionRow.status === "cancelled"
+              ? "cancelled"
+              : "kept",
         };
       }
 
@@ -121,6 +127,10 @@ export function registerReservationConfirmRoutes(
             ? await applyReservationCancelByActionToken(db, request.params.token, now())
             : await dismissReservationCancelByActionToken(db, request.params.token, now());
         reply.code(outcome.status).send(outcome.body);
+        return;
+      }
+      if (actionRow) {
+        reply.code(409).send({ error: "action_already_done", status: actionRow.status });
         return;
       }
 
