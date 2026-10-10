@@ -25,6 +25,7 @@ import { ASSISTANT_ALLOWED_SKILLS } from "../src/assistant/whitelist";
 import { clearConversationState } from "../src/assistant/conversation-state";
 import { createRateLimiter } from "../src/external-rate-limit";
 import { beijingWallToUtc } from "../src/opening-at";
+import { dropOffPlanSuggestions } from "../src/planner/date-chat";
 import {
   formatDirectPayRefusal,
   formatRefundHelpReply,
@@ -388,5 +389,19 @@ describe("聊天里问付款 / 退票：按票的真实状态回答，并带方�
       });
       expect(text).toContain(`](${url})`);
     }
+  });
+});
+
+describe("语气段不能把被忌口排除的店推回来", () => {
+  it("去掉提到方案外店名、或在忌辣时建议换川菜的句子", () => {
+    const text =
+      "结论：首推方案 1，IMAX 体验更好。有川菜，可换成「川味小馆」。不过它偏辣。若想吃川菜直接选它替换即可。";
+    const out = dropOffPlanSuggestions(
+      text,
+      [{ restaurant_name: "示例日料", film_title: "星云饼干奇遇记", cinema_name: "示例影城" } as never],
+      { no_spicy: true },
+    );
+    expect(out).toContain("首推方案 1");
+    expect(out).not.toMatch(/川味小馆|换成|川菜/);
   });
 });

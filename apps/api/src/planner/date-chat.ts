@@ -288,6 +288,36 @@ function formatCardsHeadline(input: {
   return parts.join("\n\n");
 }
 
+/**
+ * 语气段只能谈已排出的方案：提到方案外的店名（「川味小馆」）或在忌辣时建议换川菜的句子整句去掉。
+ * 忌口是硬过滤，文字也不能把被排除的店再推回来。
+ */
+export function dropOffPlanSuggestions(
+  text: string,
+  options: DatePlanOption[],
+  requirements: { no_spicy?: boolean; vegetarian?: boolean; no_cilantro?: boolean },
+): string {
+  const known = new Set<string>();
+  for (const o of options) {
+    for (const name of [o.restaurant_name, o.film_title, o.cinema_name]) {
+      if (name) known.add(name);
+    }
+  }
+  const sentences = text.match(/[^。！？!?\n]+[。！？!?]?|\n/g) ?? [text];
+  return sentences
+    .filter((sentence) => {
+      const quoted = [...sentence.matchAll(/[「《]([^」》]+)[」》]/g)].map((m) => m[1]!);
+      if (quoted.some((q) => ![...known].some((k) => k.includes(q) || q.includes(k)))) return false;
+      if (requirements.no_spicy && /川菜|川味|湘菜|火锅|麻辣|辣/.test(sentence) && /换|改|选|可以|推荐|试试/.test(sentence)) {
+        return false;
+      }
+      return true;
+    })
+    .join("")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
 function looksLikeFreshPlan(message: string): boolean {
   return /吃饭.*电影|电影.*吃饭|约会|预算\s*\d+/.test(message);
 }
@@ -650,7 +680,7 @@ export async function runDatePlanningChat(input: {
         const explain = await callModelOnce(
           input.chatModel,
           {
-            system: `现在是 ${formatBeijingNowForPrompt(now)}。用一两句中文解释推荐取舍。不要复述或修改具体时间和价格数字。不要说「演示数据」「演示用」。不要说你没有时钟。不要问用户今天日期。不要输出 Markdown 表格或含 | 的表格行。不要提「摘要」「代码」「接口」「系统」这类词。不要提议替用户订位、锁座、出票或付款，也不要问「要不要重排/改时间」；用户自己会在方案页点按钮。不要提用户没说过的忌口。先给结论，不要问句。`,
+            system: `现在是 ${formatBeijingNowForPrompt(now)}。用一两句中文解释推荐取舍。不要复述或修改具体时间和价格数字。不要说「演示数据」「演示用」。不要说你没有时钟。不要问用户今天日期。不要输出 Markdown 表格或含 | 的表格行。不要提「摘要」「代码」「接口」「系统」这类词。不要提议替用户订位、锁座、出票或付款，也不要问「要不要重排/改时间」；用户自己会在方案页点按钮。不要提用户没说过的忌口。忌口是硬性要求：只谈下面列出的方案，不要推荐、也不要建议换成任何没列出的餐厅（包括辣的店）。先给结论，不要问句。`,
             history: [],
             message: `用户说：${input.message}\n已排好的方案：\n${alt.paths.length > 0 ? formatAlternativePathsForReply(alt) : formatPlansForReply(alt.primary)}`,
           },
@@ -659,7 +689,11 @@ export async function runDatePlanningChat(input: {
           true,
         );
         if (explain.content.trim()) {
-          let tone = stripAgentOverreach(explain.content.trim());
+          let tone = dropOffPlanSuggestions(
+            stripAgentOverreach(explain.content.trim()),
+            options,
+            requirements,
+          );
           // 模型常瞎说「两套路」；实际只有一条替代路时删掉这种话
           if (alt.paths.length < 2) {
             tone = tone
