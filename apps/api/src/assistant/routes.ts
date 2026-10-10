@@ -465,7 +465,11 @@ export function registerAssistantRoutes(
           let planLabel: string | null = null;
           if (selected) {
             const idx = getConversationOptions(convId).findIndex((o) => o.id === selected.id);
-            if (idx >= 0) planLabel = `方案 ${idx + 1}`;
+            if (idx >= 0) {
+              planLabel = selected.film_title
+                ? `方案 ${idx + 1}（《${selected.film_title}》）`
+                : `方案 ${idx + 1}`;
+            }
             else {
               const parts = [
                 selected.restaurant_name,

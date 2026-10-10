@@ -194,7 +194,7 @@ export function formatDirectPayRefusal(input: TicketChatState | string | null): 
       ? input
       : { planUrl: input, ticketStatus: null, hasTicketOrder: Boolean(input) };
   const link = planLink(state.planUrl);
-  const which = state.planLabel ? `${state.planLabel}的` : "这张";
+  const which = state.planLabel ? `${state.planLabel} 的` : "这张";
   const lead = "聊天里我不能替你扣款，这里不会扣钱。";
   if (!state.hasTicketOrder) {
     return state.planUrl
@@ -225,7 +225,7 @@ export function looksLikeRefundHelp(message: string): boolean {
 
 export function formatRefundHelpReply(input: TicketChatState): string {
   const link = planLink(input.planUrl);
-  const which = input.planLabel ? `${input.planLabel}的` : "这张";
+  const which = input.planLabel ? `${input.planLabel} 的` : "这张";
   if (!input.hasTicketOrder) {
     return input.planUrl
       ? `${input.planLabel ?? "这套方案"}还没有出票，没有可退的票。方案页在这：${link}。`
@@ -242,7 +242,7 @@ export function formatRefundHelpReply(input: TicketChatState): string {
     return `${which}票还在「等你确认」，还没出票也没扣钱。不想要的话去影院确认页点「不订了」，或打开方案页：${link}。`;
   }
   if (input.ticketStatus === "issued") {
-    return `聊天里我不能替你退票。${input.planLabel ? `${input.planLabel}的票` : "要退的话"}请打开方案页点「退票」：${link}，再到影院自己的退票确认页点一次确认，钱会退回钱包。`;
+    return `聊天里我不能替你退票。${input.planLabel ? `${input.planLabel} 的票` : "要退的话"}请打开方案页点「退票」：${link}，再到影院自己的退票确认页点一次确认，钱会退回钱包。`;
   }
   return `请到方案页查看${which}影票状态并操作：${link}。聊天里不能退票或扣款。`;
 }
