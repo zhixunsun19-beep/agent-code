@@ -80,6 +80,20 @@ export function stripMarkdownTables(text: string): string {
   return out.join("\n").replace(/\n{3,}/g, "\n\n").trim();
 }
 
+/**
+ * 聊天只能查不能写：模型若主动提议「我帮你订位/锁票/付款/退票」或「要不要重排」，
+ * 整句去掉；同时去掉「用代码算好了」「摘要里」这类开发者口吻。
+ */
+const OVERREACH_SENTENCE =
+  /(要|需要|要不要|是否需要)我.{0,10}(订位|订座|订好|预订|锁座|锁.{0,3}票|出票|下单|付款|扣款|退票|代付)|我(现在|这就|马上|可以|来|先)?(帮你|替你|给你)(订|预订|锁|出票|下单|付|扣|退)|(重排|重新排|改排).{0,4}(吗|？|\?)/;
+const DEV_PHRASE = /用代码算好了?|按公开接口查完、?|摘要里的?|方案摘要|代码算|接口返回/g;
+
+export function stripAgentOverreach(text: string): string {
+  const sentences = text.split(/(?<=[。！？!?\n])/);
+  const kept = sentences.filter((sentence) => !OVERREACH_SENTENCE.test(sentence));
+  return kept.join("").replace(DEV_PHRASE, "").replace(/\n{3,}/g, "\n\n").trim();
+}
+
 export function asksUserForDate(text: string): boolean {
   return DATE_ASK.test(text);
 }
@@ -139,6 +153,7 @@ export function alignReplyAmountsToAuthority(
 
 export function sanitizeAssistantReply(text: string, options?: { stripBold?: boolean }): string {
   let out = stripDemoPhrases(text);
+  out = out.replace(DEV_PHRASE, "");
   out = stripMarkdownTables(out);
   out = replaceInternalStatusWords(out);
   if (options?.stripBold !== false) {

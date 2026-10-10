@@ -8,7 +8,7 @@ import { randomUUID } from "node:crypto";
 
 import type { ChatModel } from "@agent-code/agent-core";
 
-import { formatBeijingNowForPrompt, beijingYmd } from "../beijing-time";
+import { beijingHm, beijingYmd, formatBeijingNowForPrompt } from "../beijing-time";
 import {
   getConversationOptions,
   getConversationRequirements,
@@ -25,6 +25,7 @@ import { buildAssistantHttpClient } from "./tools";
 import {
   buildDatePlansWithAlternatives,
   formatAlternativePathsForReply,
+  formatChineseDateLabel,
   formatPlansForReply,
   formatShowtimesList,
   type DatePlanOption,
@@ -38,7 +39,11 @@ import {
   parseDateRequirements,
   type DateRequirements,
 } from "./requirements";
-import { asksUserForDate, sanitizeAssistantReply } from "./reply-sanitize";
+import {
+  asksUserForDate,
+  sanitizeAssistantReply,
+  stripAgentOverreach,
+} from "./reply-sanitize";
 import { beijingHmFromIso, hmToMinutes } from "./schedule";
 import {
   ASSISTANT_MERCHANT_TIMEOUT_MS,
@@ -238,6 +243,31 @@ async function extractRequirements(
   };
 }
 
+/** cards 模式：一两句结论 + 指向卡片；细节不在文字里重复 */
+function formatCardsHeadline(input: {
+  prefix: string;
+  options: DatePlanOption[];
+  onlyOneNote: string | null;
+}): string {
+  const days = new Set(
+    input.options
+      .map((o) => o.dinner_start ?? o.show_start)
+      .filter((iso): iso is string => Boolean(iso))
+      .map((iso) => beijingYmd(new Date(iso))),
+  );
+  const dateLabel = days.size === 1 ? formatChineseDateLabel([...days][0]!) : "";
+  const parts: string[] = [];
+  if (input.prefix.trim()) parts.push(input.prefix.trim());
+  const count = input.options.length;
+  parts.push(
+    `给你排了 ${count} 套${dateLabel ? `（${dateLabel}）` : ""}，细节在下面的方案卡片里；看中哪套点卡片上的「选这套」，或者直接回我「选方案 N」。`,
+  );
+  if (input.onlyOneNote && (count === 1 || input.onlyOneNote.startsWith("合适的餐厅只有"))) {
+    parts.push(`（${input.onlyOneNote}）`);
+  }
+  return parts.join("\n\n");
+}
+
 function looksLikeFreshPlan(message: string): boolean {
   return /吃饭.*电影|电影.*吃饭|约会|预算\s*\d+/.test(message);
 }
@@ -302,7 +332,7 @@ async function runShowtimeLookup(input: {
 }
 
 function finalizeReply(text: string): string {
-  let out = sanitizeAssistantReply(text);
+  let out = sanitizeAssistantReply(stripAgentOverreach(text));
   if (asksUserForDate(out)) {
     // 守卫：不应再问日期；改成用当前日期说明
     out = out
@@ -335,6 +365,11 @@ export async function runDatePlanningChat(input: {
   requirementOverrides?: Partial<
     Pick<DateRequirements, "party_size" | "budget_yuan" | "no_spicy" | "vegetarian" | "no_cilantro">
   > | null;
+  /**
+   * full：方案逐条写进回复（商场助理旧行为）。
+   * cards：前端有方案卡片，回复只写一两句结论，细节只在卡片里出现一次。
+   */
+  replyStyle?: "full" | "cards";
 }): Promise<DateChatResult> {
   const now = input.now ?? new Date();
   const traceId = input.traceId ?? randomUUID();
@@ -546,6 +581,26 @@ export async function runDatePlanningChat(input: {
       reply = formatPlansForReply(alt.primary);
       options = alt.primary.options;
     }
+    if (input.replyStyle === "cards" && options.length > 0) {
+      reply = formatCardsHeadline({
+        prefix: alt.paths.length > 0 ? alt.reply_prefix : "",
+        options,
+        onlyOneNote:
+          alt.paths.length > 0
+            ? alt.paths[0]?.result.only_one_note ?? null
+            : alt.primary.only_one_note ?? null,
+      });
+    }
+
+    // 凌晨说「今晚」：按今天晚上排，并明说
+    if (
+      options.length > 0 &&
+      requirements.evening &&
+      requirements.date === beijingYmd(now) &&
+      Number(beijingHm(now).slice(0, 2)) < 5
+    ) {
+      reply = `现在是凌晨 ${beijingHm(now)}，「今晚」按今天（${formatChineseDateLabel(requirements.date)}）晚上排。\n\n${reply}`;
+    }
 
     // 一家店一套；若只有 N 家能坐得下，补一句
     if (
@@ -575,16 +630,16 @@ export async function runDatePlanningChat(input: {
         const explain = await callModelOnce(
           input.chatModel,
           {
-            system: `现在是 ${formatBeijingNowForPrompt(now)}。用一两句中文解释推荐取舍。不要复述或修改具体时间和价格数字。不要说「演示数据」「演示用」。不要说你没有时钟。不要问用户今天日期。不要输出 Markdown 表格或含 | 的表格行。一轮最多一个问句。先给结论。`,
+            system: `现在是 ${formatBeijingNowForPrompt(now)}。用一两句中文解释推荐取舍。不要复述或修改具体时间和价格数字。不要说「演示数据」「演示用」。不要说你没有时钟。不要问用户今天日期。不要输出 Markdown 表格或含 | 的表格行。不要提「摘要」「代码」「接口」「系统」这类词。不要提议替用户订位、锁座、出票或付款，也不要问「要不要重排/改时间」；用户自己会在方案页点按钮。不要提用户没说过的忌口。先给结论，不要问句。`,
             history: [],
-            message: `用户说：${input.message}\n方案摘要：\n${reply}`,
+            message: `用户说：${input.message}\n已排好的方案：\n${alt.paths.length > 0 ? formatAlternativePathsForReply(alt) : formatPlansForReply(alt.primary)}`,
           },
           Math.min(modelTimeoutMs, deadline - Date.now()),
           metrics,
           true,
         );
         if (explain.content.trim()) {
-          let tone = explain.content.trim();
+          let tone = stripAgentOverreach(explain.content.trim());
           // 模型常瞎说「两套路」；实际只有一条替代路时删掉这种话
           if (alt.paths.length < 2) {
             tone = tone
@@ -617,7 +672,10 @@ export async function runDatePlanningChat(input: {
           false,
         );
         if (retry.content.trim() && !asksUserForDate(retry.content)) {
-          reply = `${formatPlansForReply(alt.primary)}\n\n${retry.content.trim()}`;
+          reply =
+            input.replyStyle === "cards"
+              ? reply.replace(/[^\n]*(没有时钟|今天的日期|YYYY-MM-DD)[^\n]*/g, "").trim()
+              : `${formatPlansForReply(alt.primary)}\n\n${retry.content.trim()}`;
         }
       } catch {
         // ignore

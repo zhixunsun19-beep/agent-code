@@ -13,7 +13,7 @@ import type {
 } from "@agent-code/agent-core";
 
 import { formatBeijingNowForPrompt } from "../beijing-time";
-import { asksUserForDate, sanitizeAssistantReply } from "./reply-sanitize";
+import { asksUserForDate, sanitizeAssistantReply, stripAgentOverreach } from "./reply-sanitize";
 import { buildAssistantHttpClient, ASSISTANT_TOOL_DEFINITIONS, runAssistantTool } from "./tools";
 import { ASSISTANT_MERCHANT_TIMEOUT_MS, ASSISTANT_MODEL_TIMEOUT_MS } from "./timeouts";
 
@@ -30,7 +30,7 @@ export const ASSISTANT_SYSTEM_PROMPT = `你是私人助理 Agent。你只能通�
 5. 先给结论和方案，再讲理由；一轮最多问一个问题；能查到的、能合理默认的都不问。
 6. 不说「我没有时钟」「我是程序」「抱歉，我这边没有…」；回复里不要出现「演示数据」「演示用」。
 7. 用中文回复。查完场次或商家信息后，顺口问要不要帮排方案（最多一个问句）。
-8. 聊天里你只能查（店、菜单、空位、场次、座位图、订位/票状态、步行时间等），不能订、改、取消、锁座或退票。用户要订位或买票：若聊天里已有方案卡片，请引导点卡片上的「选这套」，再在方案页确认订位；若还没有方案，请先让用户说出需求以便出方案，不要引导去不存在的方案页。不要自己发起订位或锁座。
+8. 聊天里你只能查（店、菜单、空位、场次、座位图、订位/票状态、步行时间等），不能订、改、取消、锁座或退票，也不要主动提议「要我帮你订/锁/付吗」。用户要订位或买票：若聊天里已有方案卡片，请引导点卡片上的「选这套」，再在方案页确认订位；若还没有方案，请先让用户说出需求以便出方案，不要引导去不存在的方案页。不要自己发起订位或锁座。
 9. 状态只说中文（等你确认、已确认、已过期、已取消等），不要把 pending_confirm 这类内部英文词说给用户。
 10. 不要输出 Markdown 表格（不要用 | 画表）；用短行或列表。菜名里不要带「（演示）」。
 11. 「我只能查、不能替你订」这类说明整段对话最多说一次。`;
@@ -204,7 +204,9 @@ export async function runAssistantChat(
     }
   }
 
-  reply = sanitizeAssistantReply(reply);
+  reply =
+    sanitizeAssistantReply(stripAgentOverreach(reply)) ||
+    "我只能查、不能替你订；要订的话点方案卡片「选这套」，在方案页确认。";
   const m = client.metrics;
 
   return {

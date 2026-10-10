@@ -32,7 +32,22 @@ export type DateRequirements = {
   dinner_minutes: number;
   /** 只吃饭 / 只看电影 / 都要；说不清时默认 both */
   activities: DateActivities;
+  /** 用户说了「今晚/晚上/明晚」：吃饭和开场都不早于 EVENING_START_HM（北京时间） */
+  evening?: boolean;
 };
+
+/** 「晚上」从几点算起（北京时间） */
+export const EVENING_START_HM = "17:00";
+
+/** 明说白天（中午/下午/上午）时取消「晚上」 */
+export function mentionsDaytime(message: string): boolean {
+  return /中午|下午|上午|白天|午饭|午餐/.test(message);
+}
+
+/** 用户这句话是不是在说晚上（今晚/晚上/明晚/晚饭） */
+export function mentionsEvening(message: string): boolean {
+  return /今晚|今天晚上|明晚|明天晚上|晚上|晚饭|晚餐|夜场/.test(message);
+}
 
 export type RequirementsParseResult =
   | { ok: true; requirements: DateRequirements }
@@ -59,7 +74,7 @@ export function resolveRelativeDatePhrase(
   if (raw === "今晚" || raw === "今天" || raw === "today" || raw === "tonight") {
     return beijingYmd(now);
   }
-  if (raw === "明天" || raw === "tomorrow") {
+  if (raw === "明天" || raw === "明晚" || raw === "tomorrow") {
     return addBeijingDays(beijingYmd(now), 1);
   }
   if (raw === "后天") {
@@ -254,6 +269,11 @@ export function parseDateRequirements(
       order,
       dinner_minutes,
       activities,
+      ...(obj.evening === true || obj.evening === "true"
+        ? { evening: true }
+        : obj.evening === false || obj.evening === "false"
+          ? { evening: false }
+          : {}),
     },
   };
 }
@@ -326,6 +346,12 @@ export function mergeDateRequirements(
     order: next.order ?? previous.order,
     dinner_minutes: next.dinner_minutes || previous.dinner_minutes,
     activities: next.activities ?? previous.activities ?? "both",
+    // 改了日期但没再说晚上时，沿用上一轮的「晚上」
+    ...(next.evening !== undefined
+      ? { evening: next.evening }
+      : previous.evening !== undefined
+        ? { evening: previous.evening }
+        : {}),
   };
 }
 
@@ -355,7 +381,9 @@ export function extractRequirementPatch(
   if (budget?.[1]) patch.budget_yuan = Number(budget[1]);
 
   if (/今晚|今天/.test(message)) patch.date = beijingYmd(now);
-  if (/明天/.test(message)) patch.date = addBeijingDays(beijingYmd(now), 1);
+  if (/明天|明晚/.test(message)) patch.date = addBeijingDays(beijingYmd(now), 1);
+  if (mentionsEvening(message)) patch.evening = true;
+  else if (mentionsDaytime(message)) patch.evening = false;
 
   const film = message.match(/《([^》]+)》/) ?? message.match(/看(?:成)?[《"]?([^\s》"]+电影|[^\s》"]{2,12})/);
   if (/改成看|换成看|想看|改看/.test(message) && film?.[1]) {
@@ -448,7 +476,9 @@ export function heuristicExtractRequirements(
   const film = message.match(/《([^》]+)》/);
   if (film?.[1]) out.film_keyword = film[1];
 
-  if (/明天/.test(message)) out.date = "明天";
+  if (/明天|明晚/.test(message)) out.date = "明天";
+  if (mentionsEvening(message)) out.evening = true;
+  else if (mentionsDaytime(message)) out.evening = false;
   void now;
   return out;
 }

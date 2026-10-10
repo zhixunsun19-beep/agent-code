@@ -233,7 +233,12 @@ function companionSentence(label: string, flags: ReturnType<typeof dietaryFlags>
 export async function preparePersonalTurn(
   db: Db,
   clientId: string,
-  input: { message: string; conversationId: string },
+  input: {
+    message: string;
+    conversationId: string;
+    /** 同一对话里之前的话；提到过的同伴，后面追问（「行」「换成 9 点后」）也按她的忌口排 */
+    history?: Array<{ role: "user" | "assistant"; content: string }>;
+  },
 ): Promise<PersonalTurnAugment | null> {
   const profile = await loadProfile(db, clientId);
   const pending = getPendingMemory(input.conversationId);
@@ -267,7 +272,14 @@ export async function preparePersonalTurn(
   if (owner.no_cilantro) overrides.no_cilantro = true;
   if (owner.vegetarian) overrides.vegetarian = true;
 
-  const mentioned = profile.companions.filter((item) => text.includes(item.label));
+  const earlierUserText = (input.history ?? [])
+    .filter((turn) => turn.role === "user")
+    .map((turn) => turn.content)
+    .join("\n");
+  const mentioned = profile.companions.filter(
+    (item) => text.includes(item.label) || earlierUserText.includes(item.label),
+  );
+  const mentionedNow = profile.companions.filter((item) => text.includes(item.label));
   for (const companion of mentioned) {
     const flags = dietaryFlags(companion.dietary);
     if (flags.no_spicy) overrides.no_spicy = true;
@@ -277,8 +289,10 @@ export async function preparePersonalTurn(
     if (sentence) notes.push(sentence);
   }
 
-  if (mentioned.length > 0 && inferPartySize(text) == null) {
-    overrides.party_size = mentioned.length + 1 > 20 ? 20 : Math.max(2, mentioned.length + 1);
+  // 人数只在本句点名同伴时推断，避免追问里把用户改过的人数又改回去
+  if (mentionedNow.length > 0 && inferPartySize(text) == null) {
+    overrides.party_size =
+      mentionedNow.length + 1 > 20 ? 20 : Math.max(2, mentionedNow.length + 1);
   }
 
   if (!messageHasBudget(text) && profile.default_budget_yuan && profile.default_budget_yuan > 0) {

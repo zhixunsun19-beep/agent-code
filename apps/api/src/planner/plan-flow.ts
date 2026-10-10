@@ -12,8 +12,9 @@ import {
   parseYmd,
 } from "../beijing-time";
 import type { AssistantHttpClient } from "./http-client";
-import type { DateActivities, DateRequirements } from "./requirements";
+import { EVENING_START_HM, type DateActivities, type DateRequirements } from "./requirements";
 import {
+  beijingHmFromIso,
   buildEatThenWatchTimeline,
   buildWatchThenEatTimeline,
   formatYuanFromCents,
@@ -164,9 +165,48 @@ function beijingDateHmLabel(iso: string): string {
 /** 忌口：标签或店名含辣/川 → 跳过 */
 export function isSpicyMerchant(merchant: { name: string; tags?: string[] }): boolean {
   const tags = merchant.tags ?? [];
-  if (tags.some((t) => /辣|川菜|川味/.test(t))) return true;
-  if (/川味|麻辣|火锅|香辣/.test(merchant.name)) return true;
+  if (tags.some((t) => /辣|川菜|川味|湘菜/.test(t))) return true;
+  if (/川味|川菜|麻辣|火锅|香辣|湘菜/.test(merchant.name)) return true;
   return false;
+}
+
+/** 一看名字就辣的菜（店家没回辣度时的兜底核对） */
+const SPICY_DISH = /辣|麻婆|口水|水煮|毛血旺|剁椒|干锅|泡椒|椒麻|麻辣|红油|酸菜鱼|小龙虾|担担/;
+const CILANTRO_DISH = /香菜|芫荽/;
+const MEAT_DISH = /鸡|鸭|鹅|牛|羊|猪|肉|排骨|鱼|虾|蟹|贝|鳗|培根|火腿|三文|金枪|刺身|寿司/;
+
+/**
+ * 忌口硬过滤（用户本人 + 资料里提到的同伴）：店家配的菜里只要有一道犯忌，
+ * 整家店这一轮就不出方案，不拿「放宽」凑数。返回犯忌的菜名，没有则 null。
+ */
+export function dietaryViolation(
+  req: Pick<DateRequirements, "no_spicy" | "no_cilantro" | "vegetarian">,
+  dishNames: string[],
+): string | null {
+  for (const name of dishNames) {
+    if (req.no_spicy && SPICY_DISH.test(name)) return name;
+    if (req.no_cilantro && CILANTRO_DISH.test(name)) return name;
+    if (req.vegetarian && MEAT_DISH.test(name)) return name;
+  }
+  return null;
+}
+
+function hasDietaryConstraint(req: DateRequirements): boolean {
+  return Boolean(req.no_spicy || req.no_cilantro || req.vegetarian);
+}
+
+function dietaryLabel(req: DateRequirements): string {
+  const parts: string[] = [];
+  if (req.no_spicy) parts.push("不吃辣");
+  if (req.no_cilantro) parts.push("不吃香菜");
+  if (req.vegetarian) parts.push("吃素");
+  return parts.join("、");
+}
+
+/** 「今晚/晚上」：只要 17:00 以后（北京时间）的饭点和场次 */
+function eveningOk(iso: string, req: Pick<DateRequirements, "evening">): boolean {
+  if (!req.evening) return true;
+  return hmToMinutes(beijingHmFromIso(iso)) >= hmToMinutes(EVENING_START_HM);
 }
 
 function buildSummary(option: DatePlanOption): string[] {
@@ -479,6 +519,34 @@ async function loadRestaurantBundle(
     recommend && recommend.status === 200 ? (recommend.body as RecommendBody) : null,
     req.party_size,
   );
+
+  // 忌口是硬条件：配不出合规菜单、或菜单里有犯忌的菜，这家店这轮就不出
+  if (hasDietaryConstraint(req)) {
+    if (!recommend || recommend.status !== 200 || pricing.menuItems.length === 0) {
+      return {
+        restaurant,
+        restaurantAgentId,
+        slots: [],
+        ...emptyMenu,
+        walkMinutes: 3,
+        skipped: `「${restaurant.name}」按忌口（${dietaryLabel(req)}）配不出菜，已跳过`,
+      };
+    }
+    const bad = dietaryViolation(req, [
+      ...pricing.menuItems.map((i) => i.name),
+      ...pricing.menuHighlights.map((h) => h.name),
+    ]);
+    if (bad) {
+      return {
+        restaurant,
+        restaurantAgentId,
+        slots: [],
+        ...emptyMenu,
+        walkMinutes: 3,
+        skipped: `「${restaurant.name}」配的菜里有「${bad}」，不符合忌口（${dietaryLabel(req)}），已跳过`,
+      };
+    }
+  }
   const walkMinutes =
     walkRes && walkRes.status === 200
       ? Number((walkRes.body as { minutes?: number }).minutes ?? 3)
@@ -533,6 +601,34 @@ function diversifyOptions(
       .map((o) => o.restaurant_merchant_id)
       .filter((id): id is string => Boolean(id)),
   );
+
+  // 餐厅不够凑 2–3 套时（例如按忌口只剩一家），吃饭+电影按「不同的片 / 不同的开场」补足，
+  // 每套必须真不一样：片名不同，或开场相差至少 60 分钟。
+  const minWanted = Math.min(2, maxOptions);
+  let filledByShow = false;
+  if (selected.length < minWanted && selected.every((o) => o.activities === "both")) {
+    for (const opt of options) {
+      if (selected.length >= maxOptions) break;
+      if (opt.activities !== "both" || selected.includes(opt)) continue;
+      const distinct = selected.every((picked) => {
+        if (picked.showtime_id === opt.showtime_id) return false;
+        if (picked.film_title !== opt.film_title) return true;
+        const gap = Math.abs(Date.parse(picked.show_start ?? "") - Date.parse(opt.show_start ?? ""));
+        return Number.isFinite(gap) && gap >= 60 * 60_000;
+      });
+      if (!distinct) continue;
+      selected.push(opt);
+      filledByShow = true;
+    }
+  }
+  if (filledByShow && uniqueRestaurants.size === 1) {
+    const name = selected[0]?.restaurant_name ?? "这家";
+    return {
+      selected,
+      onlyOneNote: `合适的餐厅只有「${name}」这一家，按不同场次给你配了 ${selected.length} 套`,
+    };
+  }
+
   let onlyOneNote: string | null = null;
   if (selected.length === 1 && uniqueRestaurants.size <= 1) {
     onlyOneNote = "只有这一家合适";
@@ -603,14 +699,22 @@ async function tryBuildEatOnly(input: {
 
   let restaurants = restResult.merchants;
   if (req.no_spicy) {
-    const filtered = restaurants.filter((m) => !isSpicyMerchant(m));
-    if (filtered.length > 0) restaurants = filtered;
+    // 硬过滤：辣店一家都不留，哪怕只剩零家
+    const spicy = restaurants.filter((m) => isSpicyMerchant(m));
+    restaurants = restaurants.filter((m) => !isSpicyMerchant(m));
+    if (spicy.length > 0) {
+      skipped_notes.push(
+        `${spicy.map((m) => `「${m.name}」`).join("")}偏辣，按忌口（不吃辣）没排`,
+      );
+    }
   }
   if (restaurants.length === 0) {
     return {
       requirements: req,
       options: [],
-      failure_reason: "商场里没有营业中的餐厅",
+      failure_reason: req.no_spicy
+        ? "按忌口（不吃辣）商场里没有合适的餐厅"
+        : "商场里没有营业中的餐厅",
       suggestions: ["换一天或放宽时间"],
       skipped_notes,
     };
@@ -629,7 +733,7 @@ async function tryBuildEatOnly(input: {
     if (bundle.slots.length === 0) continue;
 
     const futureSlots = bundle.slots
-      .filter((s) => Date.parse(s) > input.now.getTime())
+      .filter((s) => Date.parse(s) > input.now.getTime() && eveningOk(s, req))
       .sort((a, b) => Date.parse(a) - Date.parse(b));
     // 一家店只出一套：选最早可订时段，其他时段一句话带过
     const slot = futureSlots[0];
@@ -688,8 +792,8 @@ async function tryBuildEatOnly(input: {
       timeline: null,
       summary_lines: [],
       relaxed: input.relaxed ?? null,
-      reason_note: req.no_spicy
-        ? `推荐「${bundle.restaurant.name}」：避开偏辣的店（你说了不吃辣）`
+      reason_note: hasDietaryConstraint(req)
+        ? `推荐「${bundle.restaurant.name}」：按忌口（${dietaryLabel(req)}）避开了辣店和犯忌的菜`
         : null,
     };
     option.summary_lines = buildSummary(option);
@@ -795,7 +899,8 @@ async function tryBuildWatchOnly(input: {
     (s) =>
       withinShowWindow(s.starts_at, req.earliest_show_start, req.latest_show_start) &&
       (s.remaining_seats == null || s.remaining_seats >= req.party_size) &&
-      Date.parse(s.starts_at) > input.now.getTime(),
+      Date.parse(s.starts_at) > input.now.getTime() &&
+      eveningOk(s.starts_at, req),
   );
   if (req.film_keyword) {
     showtimes = showtimes.filter((s) => s.film_title.includes(req.film_keyword!));
@@ -928,8 +1033,14 @@ async function tryBuildBoth(input: {
 
   let restaurants = restResult.merchants;
   if (req.no_spicy) {
-    const filtered = restaurants.filter((m) => !isSpicyMerchant(m));
-    if (filtered.length > 0) restaurants = filtered;
+    // 硬过滤：辣店一家都不留，哪怕只剩零家
+    const spicy = restaurants.filter((m) => isSpicyMerchant(m));
+    restaurants = restaurants.filter((m) => !isSpicyMerchant(m));
+    if (spicy.length > 0) {
+      skipped_notes.push(
+        `${spicy.map((m) => `「${m.name}」`).join("")}偏辣，按忌口（不吃辣）没排`,
+      );
+    }
   }
 
   const cinemas = cinemaResult.merchants;
@@ -937,7 +1048,9 @@ async function tryBuildBoth(input: {
     return {
       requirements: req,
       options: [],
-      failure_reason: "商场里没有营业中的餐厅",
+      failure_reason: req.no_spicy
+        ? "按忌口（不吃辣）商场里没有合适的餐厅"
+        : "商场里没有营业中的餐厅",
       suggestions: ["换一天或放宽时间"],
       skipped_notes,
     };
@@ -980,7 +1093,9 @@ async function tryBuildBoth(input: {
   let showtimes = ((showtimesRes.body as { showtimes?: Showtime[] }).showtimes ?? []).filter(
     (s) =>
       withinShowWindow(s.starts_at, req.earliest_show_start, req.latest_show_start) &&
-      (s.remaining_seats == null || s.remaining_seats >= req.party_size),
+      (s.remaining_seats == null || s.remaining_seats >= req.party_size) &&
+      Date.parse(s.starts_at) > now.getTime() &&
+      eveningOk(s.starts_at, req),
   );
   if (req.film_keyword) {
     const kw = req.film_keyword;
@@ -993,10 +1108,20 @@ async function tryBuildBoth(input: {
     req.date === beijingYmd(now) &&
     hmToMinutes(nowHm) > hmToMinutes(req.latest_show_start!);
 
+  const eveningAllPassed =
+    Boolean(req.evening) &&
+    req.date === beijingYmd(now) &&
+    showtimes.length === 0 &&
+    ((showtimesRes.body as { showtimes?: Showtime[] }).showtimes ?? []).some((s) =>
+      eveningOk(s.starts_at, req),
+    );
+
   if (showtimes.length === 0) {
     const reason = latestAlreadyPassed
       ? `现在已经 ${nowHm}，今晚 ${req.latest_show_start} 前开场的场次都开过了`
-      : "没有符合开场时间/人数的场次";
+      : eveningAllPassed
+        ? `现在已经 ${nowHm}，今晚剩下的场次都排不上了`
+        : "没有符合开场时间/人数的场次";
     return {
       requirements: req,
       options: [],
@@ -1072,7 +1197,7 @@ async function tryBuildBoth(input: {
             showStartIso: show.starts_at,
             showEndIso: show.ends_at,
           });
-          if (tl.ok && Date.parse(slot) > now.getTime()) {
+          if (tl.ok && Date.parse(slot) > now.getTime() && eveningOk(slot, req)) {
             dinnerStart = slot;
             timeline = tl;
             break;
@@ -1087,7 +1212,7 @@ async function tryBuildBoth(input: {
             dinnerStartIso: slot,
             dinnerMinutes: req.dinner_minutes,
           });
-          if (tl.ok && Date.parse(slot) > now.getTime()) {
+          if (tl.ok && Date.parse(slot) > now.getTime() && eveningOk(slot, req)) {
             dinnerStart = slot;
             timeline = tl;
             break;
@@ -1105,8 +1230,8 @@ async function tryBuildBoth(input: {
       const total = bundle.menuEstimateCents + ticketTotal;
       const hasBudget = budgetCents > 0;
       const within = !hasBudget || total <= budgetCents;
-      const reasonNote = req.no_spicy
-        ? `推荐「${bundle.restaurant.name}」：避开偏辣的店（你说了不吃辣）`
+      const reasonNote = hasDietaryConstraint(req)
+        ? `推荐「${bundle.restaurant.name}」：按忌口（${dietaryLabel(req)}）避开了辣店和犯忌的菜`
         : null;
       const option: DatePlanOption = {
         id: `${bundle.restaurant.id}:${show.id}:${dinnerStart}`,
@@ -1466,10 +1591,11 @@ export function formatPlansForReply(result: PlanFlowResult): string {
   const skipped =
     skippedNotes.length > 0 ? `\n\n另：${skippedNotes.slice(0, 3).join("；")}` : "";
   const onlyOne =
-    result.only_one_note && result.options.length === 1
+    result.only_one_note &&
+    (result.options.length === 1 || result.only_one_note.startsWith("合适的餐厅只有"))
       ? `\n\n（${result.only_one_note}）`
       : "";
-  return `先说结论：下面几套方案可以直接选。时间和价格都按公开接口查完、用代码算好了。\n\n${blocks.join("\n\n")}${onlyOne}${skipped}`;
+  return `先说结论：下面${result.options.length > 1 ? `这 ${result.options.length} 套` : "这套"}方案可以直接选，时间和价格以店家报价为准。\n\n${blocks.join("\n\n")}${onlyOne}${skipped}`;
 }
 
 /** 替代方案回复：有几条路就说几条；只有一条时绝不说「两条路」 */
