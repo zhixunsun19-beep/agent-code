@@ -421,7 +421,8 @@ export function registerAssistantPlanRoutes(
           .where(eq(assistantPlans.id, plan.id));
       } else if (
         activities === "both" &&
-        status === "pending_confirm" &&
+        // 已安排好之后又退了票 / 取消了订位，也要按此刻的真实状态改过来
+        (status === "pending_confirm" || status === "arranged") &&
         ((reservation_status &&
           ["cancelled", "expired"].includes(reservation_status) &&
           ticket_status === "issued") ||
@@ -490,7 +491,17 @@ export function registerAssistantPlanRoutes(
         arranged: status === "arranged",
         message:
           status === "arranged"
-            ? "约会安排好了"
+            ? ticket_status === "refunded"
+              ? reservation_status === "confirmed"
+                ? "电影票已退，餐厅订位还在"
+                : "电影票已退"
+              : // 个人 Agent 里电影票要用虚拟币付：出了票还没付，就不能说「安排好了」
+                options.onTicketObserved &&
+              activities !== "eat_only" &&
+              ticket_status === "issued" &&
+              payment_status !== "paid_virtual"
+              ? "已出票，待付款（虚拟币）"
+              : "约会安排好了"
             : status === "partial_failed"
               ? partialNote ?? readableNote(plan.note) ?? "有一项未完成"
               : null,

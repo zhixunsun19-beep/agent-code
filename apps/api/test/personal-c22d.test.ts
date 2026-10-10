@@ -212,6 +212,10 @@ describe("C22d 电影票虚拟付款和退款", () => {
       })
       .returning();
 
+    // 出了票还没付：不说「约会安排好了」
+    const unpaidView = await personalApp.inject({ method: "GET", url: `/api/personal/plans/${plan!.id}` });
+    expect(unpaidView.json()).toMatchObject({ message: "已出票，待付款（虚拟币）" });
+
     const opened = await personalApp.inject({
       method: "POST",
       url: "/api/personal/ticket-payments",
@@ -295,7 +299,7 @@ describe("C22d 电影票虚拟付款和退款", () => {
       url: `/api/personal/plans/${plan!.id}`,
     });
     expect(viewed.statusCode).toBe(200);
-    expect(viewed.json()).toMatchObject({ ticket_status: "refunded" });
+    expect(viewed.json()).toMatchObject({ ticket_status: "refunded", message: "电影票已退" });
 
     const wallet = await personalApp.inject({ method: "GET", url: "/api/personal/wallet" });
     expect((wallet.json() as { balance_cents: number }).balance_cents).toBe(SEED_CENTS);
