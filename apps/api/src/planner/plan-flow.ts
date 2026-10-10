@@ -131,8 +131,20 @@ type Showtime = {
   starts_at: string;
   ends_at: string;
   price_cents: number;
+  /** 影院按时段/票种算好的实际单价；有就以它为准（普通票 = adult） */
+  prices_by_ticket_type?: { adult?: number; student?: number; child?: number };
   remaining_seats?: number;
 };
+
+/** 方案里写的票价必须和出票时影院收的一致：优先用影院给的普通票实际单价 */
+export function adultUnitPriceCents(show: {
+  price_cents?: number;
+  prices_by_ticket_type?: { adult?: number };
+}): number {
+  const adult = show.prices_by_ticket_type?.adult;
+  if (typeof adult === "number" && Number.isFinite(adult) && adult > 0) return adult;
+  return Number(show.price_cents ?? 0);
+}
 
 function parseAgentId(cardUrl: string): string | null {
   const match = cardUrl.match(/\/api\/agents\/([^/]+)\/card/);
@@ -923,7 +935,7 @@ async function tryBuildWatchOnly(input: {
     const picked = pickContiguousSeats(seats, req.party_size);
     if (!picked) continue;
 
-    const ticketUnit = Number(show.price_cents ?? 0);
+    const ticketUnit = adultUnitPriceCents(show);
     const ticketTotal = ticketUnit * req.party_size;
     const hasBudget = budgetCents > 0;
     const within = !hasBudget || ticketTotal <= budgetCents;
@@ -1225,7 +1237,7 @@ async function tryBuildBoth(input: {
         continue;
       }
 
-      const ticketUnit = Number(show.price_cents ?? 0);
+      const ticketUnit = adultUnitPriceCents(show);
       const ticketTotal = ticketUnit * req.party_size;
       const total = bundle.menuEstimateCents + ticketTotal;
       const hasBudget = budgetCents > 0;
@@ -1664,6 +1676,7 @@ export function formatShowtimesList(input: {
     ends_at?: string;
     format?: string | null;
     price_cents?: number;
+    prices_by_ticket_type?: { adult?: number };
     hall_name?: string;
   }>;
 }): string {
@@ -1673,7 +1686,9 @@ export function formatShowtimesList(input: {
   const lines = input.showtimes.map((s) => {
     const hm = beijingHmLabel(s.starts_at);
     const price =
-      s.price_cents != null ? `，票价约 ${formatYuanFromCents(s.price_cents)} 元` : "";
+      s.price_cents != null || s.prices_by_ticket_type?.adult != null
+        ? `，票价约 ${formatYuanFromCents(adultUnitPriceCents(s))} 元`
+        : "";
     const hall = s.hall_name ? `，${s.hall_name}` : "";
     const fmt = s.format ? `（${s.format}）` : "";
     return `· ${hm} 《${s.film_title}》${fmt}${hall}${price}`;

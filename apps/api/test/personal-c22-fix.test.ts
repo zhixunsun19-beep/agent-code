@@ -405,3 +405,11 @@ describe("语气段不能把被忌口排除的店推回来", () => {
     expect(out).not.toMatch(/川味小馆|换成|川菜/);
   });
 });
+
+describe("方案票价 = 影院实际收的价", () => {
+  it("优先用影院按时段算好的普通票单价", async () => {
+    const { adultUnitPriceCents } = await import("../src/planner/plan-flow.js");
+    expect(adultUnitPriceCents({ price_cents: 4500, prices_by_ticket_type: { adult: 5500 } })).toBe(5500);
+    expect(adultUnitPriceCents({ price_cents: 4500 })).toBe(4500);
+  });
+});
