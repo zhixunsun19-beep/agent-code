@@ -182,6 +182,7 @@ export function registerTicketConfirmRoutes(
         reply.code(409).send({
           error: "action_already_done",
           status: actionOrder.status,
+          message: "这一步已经处理过了，不会重复操作",
           action_outcome: actionOutcome(actionOrder),
         });
         return;

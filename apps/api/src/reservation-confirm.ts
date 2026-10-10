@@ -130,7 +130,11 @@ export function registerReservationConfirmRoutes(
         return;
       }
       if (actionRow) {
-        reply.code(409).send({ error: "action_already_done", status: actionRow.status });
+        reply.code(409).send({
+          error: "action_already_done",
+          status: actionRow.status,
+          message: "这一步已经处理过了，不会重复操作",
+        });
         return;
       }
 
