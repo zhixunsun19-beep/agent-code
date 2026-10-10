@@ -31,6 +31,23 @@ function merchantLabel(entry: Entry): string {
   return "示例影城（演示用）";
 }
 
+/** 扣款、退回、冲回、首次发放分开写，不再一律「已入账」 */
+export function walletEntryStatus(entry: Pick<Entry, "kind" | "status" | "amount_cents">): string {
+  if (entry.status !== "posted") return "处理中";
+  switch (entry.kind) {
+    case "debit":
+      return "已扣款";
+    case "refund":
+      return "已退回";
+    case "reversal":
+      return "已冲回";
+    case "seed":
+      return "已发放";
+    default:
+      return entry.amount_cents < 0 ? "已扣款" : "已入账";
+  }
+}
+
 export function WalletClient() {
   const [wallet, setWallet] = useState<Wallet | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -78,7 +95,7 @@ export function WalletClient() {
                     {entry.amount_cents < 0 ? "-" : entry.amount_cents > 0 ? "+" : ""}
                     {formatYuan(Math.abs(entry.amount_cents))} 元（虚拟币）
                   </td>
-                  <td>{entry.status === "posted" ? "已入账" : entry.status}</td>
+                  <td>{walletEntryStatus(entry)}</td>
                 </tr>
               ))}
             </tbody>

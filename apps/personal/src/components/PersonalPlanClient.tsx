@@ -2,7 +2,7 @@
 
 import { FormEvent, useCallback, useEffect, useState } from "react";
 
-import { formatBeijingChinese, statusToZh } from "../lib/statusZh";
+import { formatBeijingChinese, formatChineseDay, formatYuan, statusToZh } from "../lib/statusZh";
 
 type TimelineEntry = {
   at: string;
@@ -40,6 +40,7 @@ type PlanView = {
   ticket_status?: string | null;
   ticket_order_id?: string | null;
   payment_status?: string | null;
+  refund_cents?: number | null;
   pickup_code?: string | null;
   selected_option?: SelectedOption | null;
   requirements?: { date?: string } | null;
@@ -58,6 +59,8 @@ export function PersonalPlanClient({ planId }: { planId: string }) {
   const [needPhone, setNeedPhone] = useState(false);
   const [refundUrl, setRefundUrl] = useState<string | null>(null);
   const [askSavePhone, setAskSavePhone] = useState<string | null>(null);
+  const [phoneAsk, setPhoneAsk] = useState<string | null>(null);
+  const [cancelUrl, setCancelUrl] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     const response = await fetch(`/api/personal/plans/${encodeURIComponent(planId)}`);
@@ -134,8 +137,11 @@ export function PersonalPlanClient({ planId }: { planId: string }) {
       });
       const body = (await response.json()) as { message?: string; error?: string };
       if (!response.ok) {
-        if (body.error === "contact_required") {
+        if (body.error === "phone_required") {
+          // 店家要求手机号：就在这里补填，再点一次
           setNeedPhone(true);
+          setPhoneAsk(body.message ?? "店家需要留手机号才能确认，请在下面填一下");
+        } else if (body.error === "contact_required") {
           setError(body.message ?? "需要称呼才能订位");
         } else {
           setError(body.message ?? "发起订位失败");
@@ -143,6 +149,7 @@ export function PersonalPlanClient({ planId }: { planId: string }) {
         return;
       }
       setNeedPhone(false);
+      setPhoneAsk(null);
       if (phone && phone !== (profile?.phone ?? "").trim()) {
         setAskSavePhone(phone);
       }
@@ -197,6 +204,25 @@ export function PersonalPlanClient({ planId }: { planId: string }) {
     }
   }
 
+  async function cancelReservation() {
+    setBusy(true);
+    setError(null);
+    try {
+      const response = await fetch(`/api/personal/plans/${encodeURIComponent(planId)}/cancel-all`, {
+        method: "POST",
+      });
+      const body = (await response.json()) as { reservation_cancel_url?: string; message?: string };
+      if (!response.ok) {
+        setError(body.message ?? "发起取消失败");
+        return;
+      }
+      if (body.reservation_cancel_url) setCancelUrl(body.reservation_cancel_url);
+      await load();
+    } finally {
+      setBusy(false);
+    }
+  }
+
   if (error && !data) {
     return (
       <main className="mx-auto max-w-xl px-4 py-10">
@@ -219,10 +245,10 @@ export function PersonalPlanClient({ planId }: { planId: string }) {
 
   const opt = data.selected_option;
   const dateIso = opt?.dinner_start || opt?.show_start || null;
-  const dateLabel = data.requirements?.date
-    ? data.requirements.date
-    : dateIso
-      ? formatBeijingChinese(dateIso).split(" ")[0]
+  const dateLabel = dateIso
+    ? formatChineseDay(dateIso)
+    : data.requirements?.date
+      ? formatChineseDay(`${data.requirements.date}T12:00:00+08:00`)
       : null;
   const seats = opt?.seat_labels?.length ? opt.seat_labels.join("、") : null;
   const places: string[] = [];
@@ -244,6 +270,17 @@ export function PersonalPlanClient({ planId }: { planId: string }) {
   const paidVirtual = data.payment_status === "paid_virtual";
   const showPay = ticketIssued && !paidVirtual && Boolean(data.ticket_order_id);
   const showRefund = ticketIssued && !ticketRefunded && Boolean(data.ticket_order_id);
+  const refundCents = data.refund_cents ?? 0;
+  const ticketLabel = ticketRefunded
+    ? refundCents > 0
+      ? `已退款 ¥${formatYuan(refundCents)}（已退回钱包）`
+      : "已退票（没付过款，不涉及退钱）"
+    : paidVirtual
+      ? "已付（虚拟币）"
+      : statusToZh(data.ticket_status);
+  const tableStillBooked = ticketRefunded && data.reservation_status === "confirmed";
+  const fullyArranged = (data.arranged || data.status === "arranged") && !ticketRefunded;
+  const dinnerLabel = opt?.dinner_start ? formatBeijingChinese(opt.dinner_start) : null;
 
   return (
     <main className="mx-auto flex min-h-screen max-w-xl flex-col gap-6 px-4 py-10">
@@ -252,8 +289,12 @@ export function PersonalPlanClient({ planId }: { planId: string }) {
           回首页
         </a>
         <h1 className="mt-2 text-2xl font-semibold">方案</h1>
-        {data.arranged || data.status === "arranged" ? (
+        {fullyArranged ? (
           <p className="mt-2 text-lg text-emerald-700">约会安排好了</p>
+        ) : data.status === "cancelled" ? (
+          <p className="mt-2 text-sm text-neutral-600">这套方案已取消。</p>
+        ) : tableStillBooked ? (
+          <p className="mt-2 text-sm text-neutral-600">电影票已退，餐厅订位还在。</p>
         ) : data.status === "draft" ? (
           <p className="mt-2 text-sm text-neutral-600">
             方案已选好。点「发起订位」后，再分别去店家确认页点一次确认。
@@ -302,8 +343,11 @@ export function PersonalPlanClient({ planId }: { planId: string }) {
             <p className="text-neutral-600">
               以资料里的称呼「{profile?.display_name ?? "（请先去资料填写）"}」订位。手机可选，店家需要时可在此填写。
             </p>
+            {phoneAsk ? (
+              <p className="rounded border border-amber-300 bg-amber-50 p-2 text-amber-800">{phoneAsk}</p>
+            ) : null}
             <label className="block">
-              手机（可选，仅本次订位）
+              {needPhone ? "手机（店家要求，仅本次订位）" : "手机（可选，仅本次订位）"}
               <input
                 className="mt-1 w-full rounded border border-neutral-300 px-2 py-1"
                 value={phoneDraft}
@@ -315,7 +359,6 @@ export function PersonalPlanClient({ planId }: { planId: string }) {
               {busy ? "发起中…" : "发起订位"}
             </button>
           </form>
-          {needPhone ? <p className="text-sm text-amber-700">店家需要称呼；请确认资料里已填称呼。</p> : null}
         </div>
       ) : null}
 
@@ -354,14 +397,7 @@ export function PersonalPlanClient({ planId }: { planId: string }) {
           ) : null}
         </div>
         <div className="space-y-3 rounded-xl border border-neutral-200 bg-white p-4 text-sm">
-          <p className="font-medium">
-            电影票：
-            {ticketRefunded
-              ? "已退款"
-              : paidVirtual
-                ? "已付（虚拟币）"
-                : statusToZh(data.ticket_status)}
-          </p>
+          <p className="font-medium">电影票：{ticketLabel}</p>
           {ticketPending && data.ticket_confirm_url ? (
             <a
               className="inline-block rounded bg-neutral-900 px-3 py-2 text-white"
@@ -395,6 +431,29 @@ export function PersonalPlanClient({ planId }: { planId: string }) {
           ) : null}
         </div>
       </section>
+
+      {tableStillBooked ? (
+        <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm">
+          <p>
+            提醒：电影票已经退了，但{opt?.restaurant_name ? `「${opt.restaurant_name}」` : "餐厅"}的订位还保留着
+            {dinnerLabel ? `（${dinnerLabel}）` : ""}。还去吃饭就不用管；不去了可以申请取消订位，再到餐厅确认页点一次。
+          </p>
+          {cancelUrl ? (
+            <a className="mt-2 inline-block text-emerald-700 underline" href={cancelUrl}>
+              打开餐厅取消确认页
+            </a>
+          ) : (
+            <button
+              type="button"
+              disabled={busy}
+              className="mt-2 rounded border border-neutral-400 px-3 py-1 disabled:opacity-50"
+              onClick={() => void cancelReservation()}
+            >
+              不去吃了，申请取消订位
+            </button>
+          )}
+        </div>
+      ) : null}
 
       {data.pickup_code ? (
         <p className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm">取票码：{data.pickup_code}</p>

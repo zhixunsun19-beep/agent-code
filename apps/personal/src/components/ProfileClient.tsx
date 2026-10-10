@@ -19,6 +19,7 @@ type Profile = {
 export function ProfileClient() {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [step, setStep] = useState(0);
+  const [savedHint, setSavedHint] = useState<string | null>(null);
   const [displayName, setDisplayName] = useState("");
   const [phone, setPhone] = useState("");
   const [dietary, setDietary] = useState("");
@@ -66,13 +67,16 @@ export function ProfileClient() {
       }),
     });
     if (!response.ok) {
-      setError("保存失败");
+      setSavedHint(null);
+      setError("保存失败，请稍后再试");
       return;
     }
     const saved = (await response.json()) as Profile;
     setProfile(saved);
     setCompanions(saved.companions);
     setStep(0);
+    setError(null);
+    setSavedHint(`已保存 ${new Date().toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Shanghai" })}`);
   }
 
   async function removeMemory(id: string) {
@@ -284,9 +288,16 @@ export function ProfileClient() {
                 onChange={(e) => setBudget(e.target.value)}
               />
             </label>
-            <button type="submit" className="rounded bg-neutral-900 px-3 py-2 text-white">
-              保存资料
-            </button>
+            <div className="flex items-center gap-3">
+              <button type="submit" className="rounded bg-neutral-900 px-3 py-2 text-white">
+                保存资料
+              </button>
+              {savedHint ? (
+                <span role="status" className="text-emerald-700">
+                  {savedHint}
+                </span>
+              ) : null}
+            </div>
           </form>
 
           <section className="rounded-xl border border-neutral-200 bg-white p-4 text-sm">

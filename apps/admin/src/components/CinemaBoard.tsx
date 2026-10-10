@@ -33,6 +33,7 @@ type TicketOrderRow = {
   pickup_code: string | null;
   payment_status?: string;
   payment_label?: string | null;
+  status_label?: string | null;
 };
 
 type FilmRow = {
@@ -616,12 +617,19 @@ export function CinemaBoard() {
           <tbody>
             {orders.map((row) => (
               <tr key={row.id} className="border-t border-zinc-800">
-                <td className="py-2">{row.payment_label ?? row.status}</td>
+                <td className="py-2">{row.status_label ?? row.payment_label ?? row.status}</td>
                 <td>
                   {row.film_title} · {row.hall_name}
                   <br />
                   <span className="text-xs text-zinc-400">
-                    {new Date(row.starts_at).toLocaleString()}
+                    {new Date(row.starts_at).toLocaleString("zh-CN", {
+                      timeZone: "Asia/Shanghai",
+                      month: "numeric",
+                      day: "numeric",
+                      hour: "2-digit",
+                      minute: "2-digit",
+                      hour12: false,
+                    })}
                   </span>
                 </td>
                 <td>{row.seats.join(", ")}</td>

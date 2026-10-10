@@ -279,6 +279,20 @@ describe("C22d 电影票虚拟付款和退款", () => {
     const again = await personalApp.inject({ method: "GET", url: "/api/personal/wallet" });
     expect((again.json() as { balance_cents: number }).balance_cents).toBe(SEED_CENTS);
 
+    // 后台：退款后状态是中文「已退票 · 已退款（虚拟）」
+    const adminAfter = await gateway.inject({
+      method: "GET",
+      url: `/api/admin/cinema/ticket-orders?date=${ymd}`,
+      headers: { authorization: `Bearer ${ADMIN_TOKEN}` },
+    });
+    const afterRow = (
+      adminAfter.json() as {
+        ticket_orders: Array<{ id: string; payment_label: string | null; status_label: string }>;
+      }
+    ).ticket_orders.find((row) => row.id === held.order_id);
+    expect(afterRow?.payment_label).toBe("已退款（虚拟）");
+    expect(afterRow?.status_label).toBe("已退票 · 已退款（虚拟）");
+
     const rows = await db.select().from(walletLedger).where(eq(walletLedger.clientId, clientId));
     expect(rows.filter((row) => row.kind === "debit")).toHaveLength(1);
     expect(rows.filter((row) => row.kind === "refund")).toHaveLength(1);
