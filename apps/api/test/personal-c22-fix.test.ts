@@ -13,6 +13,7 @@ import {
   personalCompanions,
   personalMemories,
   personalProfile,
+  plannerConversations,
   walletLedger,
 } from "@agent-code/db";
 import { eq } from "drizzle-orm";
@@ -24,7 +25,14 @@ import { ASSISTANT_ALLOWED_SKILLS } from "../src/assistant/whitelist";
 import { clearConversationState } from "../src/assistant/conversation-state";
 import { createRateLimiter } from "../src/external-rate-limit";
 import { beijingWallToUtc } from "../src/opening-at";
+import {
+  formatDirectPayRefusal,
+  formatRefundHelpReply,
+  looksLikePlanConfirm,
+  parsePlanChoice,
+} from "../src/planner/confirm-flow";
 import { dietaryViolation } from "../src/planner/plan-flow";
+import { stripAgentOverreach } from "../src/planner/reply-sanitize";
 
 const repoRoot = path.resolve(process.cwd(), "../..");
 config({ path: path.join(repoRoot, ".env") });
@@ -140,6 +148,7 @@ const apps: Array<ReturnType<typeof buildApp>> = [];
 afterAll(async () => {
   for (const app of apps) await app.close();
   for (const id of createdClientIds) {
+    await db.delete(plannerConversations).where(eq(plannerConversations.clientId, id));
     await db.delete(assistantPlans).where(eq(assistantPlans.clientId, id));
     await db.delete(walletLedger).where(eq(walletLedger.clientId, id));
     await db.delete(personalMemories).where(eq(personalMemories.clientId, id));
@@ -241,10 +250,128 @@ describe("「今晚」= 今天晚上，给 2–3 套不同方案", () => {
   });
 
   it("模型提议代订/重排的句子会被去掉", async () => {
-    const { stripAgentOverreach } = await import("../src/planner/reply-sanitize");
     const out = stripAgentOverreach(
       "这套最稳。要我现在帮你订位并锁两张票吗？要按今晚晚场重排吗？时间按摘要里的场次。",
     );
     expect(out).toBe("这套最稳。时间按场次。");
+  });
+});
+
+describe("「行 / 选方案 N」接上上一轮方案，只给方案页链接", () => {
+  it("认得各种表态", () => {
+    expect(parsePlanChoice("行")).toEqual({ confirm: true, index: null });
+    expect(parsePlanChoice("行，就选方案 1")).toEqual({ confirm: true, index: 1 });
+    expect(parsePlanChoice("好的，第二套吧")).toEqual({ confirm: true, index: 2 });
+    expect(parsePlanChoice("就这个")).toEqual({ confirm: true, index: null });
+    expect(parsePlanChoice("选方案三")).toEqual({ confirm: true, index: 3 });
+    expect(parsePlanChoice("好的谢谢")).toEqual({ confirm: false, index: null });
+    expect(looksLikePlanConfirm("行，就选方案 1")).toBe(true);
+    expect(looksLikePlanConfirm("今晚和女朋友吃饭看电影")).toBe(false);
+  });
+
+  let ctx: Awaited<ReturnType<typeof setupPersonal>>;
+  let first: ChatBody;
+  beforeAll(async () => {
+    clearConversationState();
+    ctx = await setupPersonal(beijingWallToUtc("2026-10-11", "10:00"));
+    apps.push(ctx.gateway, ctx.personal);
+    first = await chat(ctx.personal, {
+      message: "今晚和女朋友吃饭看电影，预算400",
+      conversation_id: "fix-confirm",
+    });
+  });
+
+  it("出方案时文字只写结论，细节只在卡片里", () => {
+    expect(first.options.length).toBeGreaterThanOrEqual(2);
+    expect(first.reply).toMatch(/方案卡片/);
+    for (const line of first.options[0]!.summary_lines) {
+      expect(first.reply).not.toContain(line);
+    }
+  });
+
+  it("「行」→ 选推荐那套，回一句话 + 方案页链接，不提议代订", async () => {
+    const res = await chat(ctx.personal, { message: "行", conversation_id: "fix-confirm" });
+    expect(res.plan_url).toMatch(/^http:\/\/localhost:3002\/plan\//);
+    expect(res.reply).toContain(`](${res.plan_url})`);
+    expect(res.reply).toMatch(/就定方案 1/);
+    expect(res.reply).not.toMatch(/先告诉我需求|要我.*订|锁两张票/);
+  });
+
+  it("服务重启后（进程里没状态）「行，就选方案 2」照样接上，不重新出方案", async () => {
+    clearConversationState();
+    const res = await chat(ctx.personal, {
+      message: "行，就选方案 2",
+      conversation_id: "fix-confirm",
+    });
+    expect(res.plan_url).toBeTruthy();
+    expect(res.reply).toMatch(/就定方案 2/);
+    expect(res.reply.length).toBeLessThan(160);
+    expect(res.reply).not.toMatch(/要我现在帮你订位|锁两张票|川味/);
+    const planId = res.plan_url!.split("/").pop()!;
+    const [plan] = await db.select().from(assistantPlans).where(eq(assistantPlans.id, planId));
+    expect((plan!.selectedOption as { id: string }).id).toBe(first.options[1]!.id);
+    expect(plan!.status).toBe("draft");
+    expect(plan!.reservationId).toBeNull();
+    expect(plan!.ticketOrderId).toBeNull();
+    // 不塞占位手机号
+    expect(plan!.note ?? "").not.toContain("00000000000");
+  });
+
+  it("说了没有的第 N 套：不瞎选", async () => {
+    const res = await chat(ctx.personal, { message: "选方案 9", conversation_id: "fix-confirm" });
+    expect(res.plan_url ?? null).toBeNull();
+    expect(res.reply).toMatch(/只有 \d 套方案/);
+  });
+
+  it("刷新页面：对话记录和方案卡片能从服务端取回", async () => {
+    const res = await ctx.personal.inject({
+      method: "GET",
+      url: "/api/personal/conversations/fix-confirm",
+    });
+    expect(res.statusCode).toBe(200);
+    const body = res.json() as {
+      messages: Array<{ role: string; content: string; options?: unknown[]; plan_url?: string }>;
+      requirements: { no_spicy?: boolean } | null;
+    };
+    expect(body.messages[0]).toMatchObject({ role: "user", content: "今晚和女朋友吃饭看电影，预算400" });
+    expect(body.messages[1]?.options?.length).toBe(first.options.length);
+    expect(body.messages.some((m) => typeof m.plan_url === "string")).toBe(true);
+    expect(body.requirements?.no_spicy).toBe(true);
+  });
+});
+
+describe("聊天里问付款 / 退票：按票的真实状态回答，并带方案页链接", () => {
+  const url = "http://localhost:3002/plan/abc";
+  it("退过票再问付款：不再叫人去点「付电影票」", () => {
+    const text = formatDirectPayRefusal({
+      planUrl: url,
+      ticketStatus: "refunded",
+      paymentStatus: "paid_virtual",
+      refundCents: 7600,
+      hasTicketOrder: true,
+    });
+    expect(text).not.toContain("付电影票");
+    expect(text).toContain("¥76 已退回钱包");
+    expect(text).toContain(`](${url})`);
+  });
+  it("已付过：说已付", () => {
+    const text = formatDirectPayRefusal({
+      planUrl: url,
+      ticketStatus: "issued",
+      paymentStatus: "paid_virtual",
+      hasTicketOrder: true,
+    });
+    expect(text).toMatch(/已经用虚拟币付过了/);
+  });
+  it("退票问答都带链接", () => {
+    for (const ticketStatus of ["issued", "refunded", "pending_confirm", null]) {
+      const text = formatRefundHelpReply({
+        planUrl: url,
+        ticketStatus,
+        hasTicketOrder: true,
+        refundCents: 7600,
+      });
+      expect(text).toContain(`](${url})`);
+    }
   });
 });

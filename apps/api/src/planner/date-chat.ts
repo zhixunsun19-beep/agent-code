@@ -648,6 +648,17 @@ export async function runDatePlanningChat(input: {
               .replace(/两条路你挑一条[^。\n]*[。\n]?/g, "")
               .trim();
           }
+          if (input.replyStyle === "cards") {
+            // 卡片里已有时间和价钱：语气段里带具体数字/逐条复述的行全部丢掉，避免文字和卡片重复
+            tone = tone
+              .split("\n")
+              .filter(
+                (line) =>
+                  !/\d{1,2}[:：]\d{2}|\d+\s*元|¥\s*\d|^\s*[·•\-*]|方案\s*\d\s*[：:]|推荐「/.test(line),
+              )
+              .join("\n")
+              .trim();
+          }
           if (tone) {
             reply = `${reply}\n\n${tone}`;
           }

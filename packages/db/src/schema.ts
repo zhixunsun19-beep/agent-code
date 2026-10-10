@@ -995,3 +995,26 @@ export const personalPaymentDrafts = pgTable(
 export type WalletLedgerEntry = typeof walletLedger.$inferSelect;
 export type PersonalPaymentDraft = typeof personalPaymentDrafts.$inferSelect;
 
+
+/**
+ * 规划对话（个人 Agent / 助理共用）：按对话编号存条件、上一轮方案、已生成的方案页，
+ * 以及给前端恢复用的聊天记录（含当轮方案卡片）。重启服务或刷新页面后能接着聊。
+ * 只存助理侧数据，不存商家订单本身。
+ */
+export const plannerConversations = pgTable(
+  'planner_conversations',
+  {
+    id: text('id').primaryKey(),
+    clientId: uuid('client_id').references(() => externalClients.id, { onDelete: 'cascade' }),
+    state: jsonb('state').$type<unknown>().notNull().default(sql`'{}'::jsonb`),
+    messages: jsonb('messages').$type<unknown>().notNull().default(sql`'[]'::jsonb`),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow()
+      .$onUpdate(() => new Date()),
+  },
+  (table) => [index('planner_conversations_client_updated_idx').on(table.clientId, table.updatedAt)],
+);
+
+export type PlannerConversation = typeof plannerConversations.$inferSelect;

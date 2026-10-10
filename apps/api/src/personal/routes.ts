@@ -13,6 +13,8 @@ import type { FastifyInstance } from "fastify";
 
 import { registerAssistantPlanRoutes } from "../assistant/plan-routes";
 import { registerAssistantRoutes } from "../assistant/routes";
+import { getConversationOptions } from "../planner/conversation-state";
+import { hydrateConversation, loadStoredConversation } from "../planner/conversation-store";
 import { buildAssistantHttpClient } from "../assistant/tools";
 import { resolveExternalClient } from "../external-auth";
 import {
@@ -73,6 +75,8 @@ export function registerPersonalRoutes(app: FastifyInstance, options: PersonalRo
     modelTimeoutMs: options.modelTimeoutMs,
     merchantTimeoutMs: options.merchantTimeoutMs,
     totalTimeoutMs: options.totalTimeoutMs,
+    // 前端有方案卡片：文字只写结论，细节不重复
+    planReplyStyle: "cards",
     augmentTurn: async (input) => {
       const token = options.clientTokenOverride ?? readToken().token;
       if (!token) return null;
@@ -286,6 +290,37 @@ export function registerPersonalRoutes(app: FastifyInstance, options: PersonalRo
         return;
       }
       reply.send({ ok: true });
+    },
+  );
+
+  /** 刷新页面后恢复对话：聊天记录（含当轮方案卡片）+ 当前条件。只读。 */
+  app.get<{ Params: { id: string } }>(
+    "/api/personal/conversations/:id",
+    {
+      schema: {
+        params: {
+          type: "object",
+          required: ["id"],
+          properties: { id: { type: "string", minLength: 1, maxLength: 80 } },
+        },
+      },
+    },
+    async (request, reply) => {
+      const client = await requireClient(reply);
+      if (!client) return;
+      const loaded = await loadStoredConversation(options.db, request.params.id, client.id);
+      if (!loaded) {
+        reply.code(404).send({ error: "conversation_not_found" });
+        return;
+      }
+      await hydrateConversation(options.db, request.params.id, client.id);
+      reply.send({
+        conversation_id: loaded.id,
+        messages: loaded.messages,
+        requirements: loaded.state.requirements ?? null,
+        has_options: getConversationOptions(loaded.id).length > 0,
+        updated_at: loaded.updatedAt.toISOString(),
+      });
     },
   );
 

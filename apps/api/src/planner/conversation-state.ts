@@ -128,6 +128,54 @@ export function setConversationDraftPlan(
   state.draftPlanOptionId = draft.optionId;
 }
 
+/** 存库用的那部分状态（不含联系人：联系人每轮从资料重新读） */
+export type PersistedConversationState = Pick<
+  ConversationSessionState,
+  | "requirements"
+  | "options"
+  | "recommendedOptionId"
+  | "saidQueryOnlyLimit"
+  | "draftPlanId"
+  | "draftPlanUrl"
+  | "draftPlanOptionId"
+  | "pendingMemory"
+>;
+
+export function exportConversationState(
+  conversationId: string,
+): PersistedConversationState | null {
+  const state = store.get(conversationId);
+  if (!state) return null;
+  return {
+    requirements: state.requirements,
+    options: state.options,
+    recommendedOptionId: state.recommendedOptionId,
+    saidQueryOnlyLimit: state.saidQueryOnlyLimit,
+    draftPlanId: state.draftPlanId,
+    draftPlanUrl: state.draftPlanUrl,
+    draftPlanOptionId: state.draftPlanOptionId,
+    pendingMemory: state.pendingMemory,
+  };
+}
+
+/** 进程里没有这段对话时，用库里存的恢复（服务重启后接着聊） */
+export function importConversationState(
+  conversationId: string,
+  persisted: Partial<PersistedConversationState> | null | undefined,
+): void {
+  if (!persisted || store.has(conversationId)) return;
+  const state = emptyState();
+  state.requirements = persisted.requirements ?? null;
+  state.options = Array.isArray(persisted.options) ? persisted.options : [];
+  state.recommendedOptionId = persisted.recommendedOptionId ?? null;
+  state.saidQueryOnlyLimit = Boolean(persisted.saidQueryOnlyLimit);
+  state.draftPlanId = persisted.draftPlanId ?? null;
+  state.draftPlanUrl = persisted.draftPlanUrl ?? null;
+  state.draftPlanOptionId = persisted.draftPlanOptionId ?? null;
+  state.pendingMemory = persisted.pendingMemory ?? null;
+  store.set(conversationId, state);
+}
+
 /** 测试用：清空 */
 export function clearConversationRequirements(): void {
   store.clear();

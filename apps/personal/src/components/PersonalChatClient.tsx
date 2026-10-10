@@ -22,6 +22,31 @@ type Profile = {
 type Bubble = { role: "user" | "assistant"; content: string };
 
 const HISTORY_KEY = "personal_chat_history_v1";
+/** 对话编号存在本机；刷新后用它去服务端取回聊天记录和方案卡片 */
+const CONVERSATION_KEY = "personal_chat_conversation_v1";
+
+type StoredConversation = {
+  conversation_id: string;
+  messages: Array<{ role: "user" | "assistant"; content: string; options?: PlanOptionCard[] }>;
+  requirements: Record<string, unknown> | null;
+};
+
+function readConversationId(): string | null {
+  try {
+    return localStorage.getItem(CONVERSATION_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function writeConversationId(id: string | null) {
+  try {
+    if (id) localStorage.setItem(CONVERSATION_KEY, id);
+    else localStorage.removeItem(CONVERSATION_KEY);
+  } catch {
+    // ignore
+  }
+}
 
 function formatYuan(cents: number): string {
   const yuan = cents / 100;
@@ -63,6 +88,32 @@ export function PersonalChatClient() {
 
   useEffect(() => {
     setHistory(loadHistory());
+    const savedConversation = readConversationId();
+    if (savedConversation) {
+      void fetch(`/api/personal/conversations/${encodeURIComponent(savedConversation)}`)
+        .then(async (r) => {
+          if (r.status === 404) {
+            writeConversationId(null);
+            return null;
+          }
+          return r.ok ? ((await r.json()) as StoredConversation) : null;
+        })
+        .then((body) => {
+          if (!body) return;
+          setConversationId(body.conversation_id);
+          if (body.messages.length > 0) {
+            setHistory(body.messages.map(({ role, content }) => ({ role, content })));
+            const lastWithCards = [...body.messages]
+              .reverse()
+              .find((m) => m.role === "assistant" && Array.isArray(m.options) && m.options.length > 0);
+            if (lastWithCards?.options) setOptions(lastWithCards.options);
+          }
+          if (body.requirements) setRequirements(body.requirements);
+        })
+        .catch(() => {
+          // 取不回就用本页缓存的记录
+        });
+    }
     void fetch("/api/personal/identity")
       .then((r) => r.json())
       .then((body: { name?: string; token_ready?: boolean; hint?: string | null }) => {
@@ -167,6 +218,7 @@ export function PersonalChatClient() {
     setRequirements(null);
     setTraceId(null);
     setConversationId(null);
+    writeConversationId(null);
     setError(null);
     setMessage("");
     try {
@@ -230,7 +282,10 @@ export function PersonalChatClient() {
       }
       if (body.requirements) setRequirements(body.requirements);
       if (body.trace_id) setTraceId(body.trace_id);
-      if (body.conversation_id) setConversationId(body.conversation_id);
+      if (body.conversation_id) {
+        setConversationId(body.conversation_id);
+        writeConversationId(body.conversation_id);
+      }
     } catch (err) {
       const aborted = err instanceof Error && err.name === "AbortError";
       const msg = aborted ? "没查到，点这里重试" : "网络失败，点这里重试";

@@ -16,6 +16,7 @@ import {
   formatConfirmPlanReply,
   formatDirectPayRefusal,
   formatNoPlanYetReply,
+  formatNoSuchPlanReply,
   formatRefundHelpReply,
   GUIDE_NEED_REQUIREMENTS,
   GUIDE_SELECT_CARD,
@@ -38,6 +39,11 @@ import {
   setConversationOptions,
 } from "./conversation-state";
 import { runDatePlanningChat } from "./date-chat";
+import {
+  hydrateConversation,
+  persistConversation,
+  type StoredChatMessage,
+} from "../planner/conversation-store";
 import type { DatePlanOption } from "./plan-flow";
 import type { DateRequirements } from "./requirements";
 import { sanitizeAssistantReply } from "./reply-sanitize";
@@ -103,6 +109,10 @@ export type AssistantRoutesOptions = {
     conversationId: string;
     history: Array<{ role: "user" | "assistant"; content: string }>;
   }) => Promise<PersonalTurnAugment | null>;
+  /**
+   * 方案回复写法：full 把方案逐条写进文字（默认）；cards 文字只写结论，细节只在卡片里出现一次。
+   */
+  planReplyStyle?: "full" | "cards";
   /** 个人 Agent：按钱包余额去掉付不起的方案 */
   adjustPlans?: (input: {
     options: DatePlanOption[];
@@ -115,7 +125,7 @@ function resolveRepoRoot(explicit?: string): string {
   return path.resolve(process.cwd(), "../..");
 }
 
-function serializeOption(opt: DatePlanOption) {
+export function serializeOption(opt: DatePlanOption) {
   return {
     id: opt.id,
     activities: opt.activities,
@@ -269,6 +279,54 @@ export function registerAssistantRoutes(
         const totalTimeoutMs = options.totalTimeoutMs ?? ASSISTANT_TOTAL_TIMEOUT_MS;
 
         const convId = conversationId ?? traceId;
+
+        // 先从库里接上这段对话（服务重启 / 页面刷新后「行」「选方案 N」照样认得上一轮方案）
+        let storeClientId: string | null = null;
+        let storedMessages: StoredChatMessage[] = [];
+        if (options.db) {
+          const early = await resolveExternalClient(options.db, `Bearer ${token}`);
+          if (early.ok) {
+            storeClientId = early.client.id;
+            try {
+              storedMessages = await hydrateConversation(options.db, convId, storeClientId);
+            } catch (error) {
+              request.log.warn(
+                { trace_id: traceId, err: error instanceof Error ? error.message : String(error) },
+                "conversation_hydrate_failed",
+              );
+            }
+          }
+        }
+        const effectiveHistory =
+          request.body.history && request.body.history.length > 0
+            ? request.body.history
+            : storedMessages.slice(-20).map(({ role, content }) => ({ role, content }));
+
+        const send = async (payload: Record<string, unknown>) => {
+          if (options.db && storeClientId) {
+            const at = new Date().toISOString();
+            const replaced = payload.options_replaced === true && Array.isArray(payload.options);
+            try {
+              await persistConversation(options.db, convId, storeClientId, [
+                { role: "user", content: message, at },
+                {
+                  role: "assistant",
+                  content: String(payload.reply ?? ""),
+                  at,
+                  ...(replaced ? { options: payload.options as unknown[] } : {}),
+                  ...(typeof payload.plan_url === "string" ? { plan_url: payload.plan_url } : {}),
+                },
+              ]);
+            } catch (error) {
+              request.log.warn(
+                { trace_id: traceId, err: error instanceof Error ? error.message : String(error) },
+                "conversation_persist_failed",
+              );
+            }
+          }
+          reply.send(payload);
+        };
+
         ensureConversationState(convId);
         const isPersonal = (options.routePrefix ?? "").includes("personal");
         if (request.body.contact_name) {
@@ -282,7 +340,7 @@ export function registerAssistantRoutes(
           ? await options.augmentTurn({
               message,
               conversationId: convId,
-              history: request.body.history ?? [],
+              history: effectiveHistory,
             })
           : null;
         if (turn?.contact?.name) {
@@ -293,7 +351,7 @@ export function registerAssistantRoutes(
         }
         if (turn?.shortCircuitReply) {
           const totalMs = Date.now() - started;
-          reply.send({
+          await send({
             reply: sanitizeAssistantReply(turn.shortCircuitReply),
             model: options.chatModel.modelName,
             trace_id: traceId,
@@ -333,6 +391,8 @@ export function registerAssistantRoutes(
           const planUrl = plan ? `${planPublicBase}/${plan.id}` : null;
           const selected = plan?.selectedOption as DatePlanOption | null;
           let ticketStatus: string | null = null;
+          let paymentStatus: string | null = null;
+          let refundCents: number | null = null;
           if (plan?.ticketOrderId && selected?.cinema_agent_id) {
             const client = buildAssistantHttpClient({
               apiBaseUrl: options.apiBaseUrl,
@@ -347,20 +407,33 @@ export function registerAssistantRoutes(
               { order_id: plan.ticketOrderId },
             );
             if (status.status === 200) {
-              ticketStatus = String(
-                (status.body as { status?: string }).status ?? "",
-              ) || null;
+              const body = status.body as {
+                status?: string;
+                payment_status?: string;
+                refund_cents?: number;
+              };
+              ticketStatus = String(body.status ?? "") || null;
+              paymentStatus = body.payment_status ?? null;
+              refundCents = typeof body.refund_cents === "number" ? body.refund_cents : null;
             }
           }
           const helpReply = looksLikeDirectPay(message)
-            ? formatDirectPayRefusal(planUrl)
+            ? formatDirectPayRefusal({
+                planUrl,
+                ticketStatus,
+                paymentStatus,
+                refundCents,
+                hasTicketOrder: Boolean(plan?.ticketOrderId),
+              })
             : formatRefundHelpReply({
                 planUrl,
                 ticketStatus,
+                paymentStatus,
+                refundCents,
                 hasTicketOrder: Boolean(plan?.ticketOrderId),
               });
           const totalMs = Date.now() - started;
-          reply.send({
+          await send({
             reply: sanitizeAssistantReply(helpReply),
             model: options.chatModel.modelName,
             trace_id: traceId,
@@ -393,7 +466,7 @@ export function registerAssistantRoutes(
 
           if (!optionsList || optionsList.length === 0 || !requirements) {
             const totalMs = Date.now() - started;
-            reply.send({
+            await send({
               reply: sanitizeAssistantReply(formatNoPlanYetReply()),
               model: options.chatModel.modelName,
               trace_id: traceId,
@@ -420,8 +493,8 @@ export function registerAssistantRoutes(
           );
           if (!selected) {
             const totalMs = Date.now() - started;
-            reply.send({
-              reply: sanitizeAssistantReply(formatNoPlanYetReply()),
+            await send({
+              reply: sanitizeAssistantReply(formatNoSuchPlanReply(optionsList.length)),
               model: options.chatModel.modelName,
               trace_id: traceId,
               conversation_id: convId,
@@ -440,6 +513,11 @@ export function registerAssistantRoutes(
             return;
           }
 
+          const picked = {
+            index: Math.max(0, optionsList.findIndex((o) => o.id === selected.id)) + 1,
+            option: selected,
+          };
+
           // 同一对话同一套方案重复「行」→ 同一链接
           if (
             state?.draftPlanUrl &&
@@ -447,8 +525,8 @@ export function registerAssistantRoutes(
             state.draftPlanId
           ) {
             const totalMs = Date.now() - started;
-            reply.send({
-              reply: sanitizeAssistantReply(formatConfirmPlanReply(state.draftPlanUrl)),
+            await send({
+              reply: sanitizeAssistantReply(formatConfirmPlanReply(state.draftPlanUrl, picked)),
               model: options.chatModel.modelName,
               trace_id: traceId,
               conversation_id: convId,
@@ -488,11 +566,12 @@ export function registerAssistantRoutes(
             state?.contact?.name ??
             turn?.contact?.name ??
             "访客";
+          // 没有手机就空着：店家要手机时在方案页当场填，绝不塞占位号
           const contactPhone =
             (request.body.contact_phone && request.body.contact_phone.trim()) ||
             (state?.contact?.phone && state.contact.phone.trim()) ||
             (turn?.contact?.phone && turn.contact.phone.trim()) ||
-            "00000000000";
+            "";
 
           const selectedIndex = Math.max(
             0,
@@ -529,8 +608,8 @@ export function registerAssistantRoutes(
           });
 
           const totalMs = Date.now() - started;
-          reply.send({
-            reply: sanitizeAssistantReply(formatConfirmPlanReply(planUrl)),
+          await send({
+            reply: sanitizeAssistantReply(formatConfirmPlanReply(planUrl, picked)),
             model: options.chatModel.modelName,
             trace_id: traceId,
             conversation_id: convId,
@@ -575,7 +654,7 @@ export function registerAssistantRoutes(
           });
           const totalMs = Date.now() - started;
           const m = client.metrics;
-          reply.send({
+          await send({
             reply: sanitizeAssistantReply(statusResult.reply),
             model: options.chatModel.modelName,
             trace_id: traceId,
@@ -614,6 +693,7 @@ export function registerAssistantRoutes(
           merchantTimeoutMs,
           totalTimeoutMs,
           requirementOverrides: turn?.overrides ?? null,
+          replyStyle: options.planReplyStyle ?? "full",
         });
 
         if (dated.handled) {
@@ -644,7 +724,7 @@ export function registerAssistantRoutes(
               setConversationOptions(convId, visibleOptions, visibleOptions[0]?.id ?? null);
             }
           }
-          reply.send({
+          await send({
             reply: visibleReply,
             model: options.chatModel.modelName,
             trace_id: dated.traceId,
@@ -696,7 +776,7 @@ export function registerAssistantRoutes(
           apiBaseUrl: options.apiBaseUrl,
           clientToken: token,
           message,
-          history: request.body.history ?? [],
+          history: effectiveHistory,
           fetchImpl: options.fetchImpl,
           systemExtra: contactHint,
           now: clock,
@@ -725,7 +805,7 @@ export function registerAssistantRoutes(
           "assistant_chat_timing",
         );
 
-        reply.send({
+        await send({
           reply: sanitizeAssistantReply(result.reply),
           model: result.model,
           trace_id: result.traceId,

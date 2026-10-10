@@ -5,19 +5,62 @@
 import type { DatePlanOption } from "./plan-flow";
 import { formatStoredMenuForReply } from "./plan-flow";
 
+const CN_NUM: Record<string, number> = {
+  一: 1,
+  二: 2,
+  两: 2,
+  三: 3,
+  四: 4,
+  五: 5,
+  六: 6,
+  七: 7,
+  八: 8,
+  九: 9,
+  十: 10,
+};
+
+function parseIndexToken(raw: string): number | null {
+  const n = CN_NUM[raw] ?? Number(raw);
+  return Number.isInteger(n) && n >= 1 ? n : null;
+}
+
+const LEADING_AFFIRM = /^(行吧|行|好的|好吧|好嘞|好|可以的|可以|ok|okay|嗯嗯|嗯|没问题|那就|那|就这样吧?)\s*/i;
+const PICK_THIS = /^(就)?(选|要|定|用|来)?(这个|这套|这一套|它|它吧)(吧|了|啦|就行|就好)?$/;
+const PICK_INDEX =
+  /^(就|那就)?(选|要|定|用|来|订)?\s*(第\s*([一二两三四五六七八九十\d]+)\s*(套|个|种)?(方案)?|方案\s*([一二两三四五六七八九十\d]+))\s*(吧|了|啦|就行|就好|可以)?$/;
+
+/**
+ * 解析用户对上一轮方案的表态（不靠模型）：
+ * 「行」「好」「就这个」→ 选推荐那套；「行，就选方案 1」「第二套吧」→ 选第 N 套。
+ */
+export function parsePlanChoice(message: string): { confirm: boolean; index: number | null } {
+  let t = message
+    .trim()
+    .replace(/[，,。.!！~～、；;]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  let affirmed = false;
+  for (let i = 0; i < 3; i += 1) {
+    const m = t.match(LEADING_AFFIRM);
+    if (!m || m[0].length === 0) break;
+    affirmed = true;
+    t = t.slice(m[0].length).trim();
+  }
+  t = t.replace(/\s+/g, "");
+  if (t === "") return { confirm: affirmed, index: null };
+  if (PICK_THIS.test(t) || /^(就它|就这套|就这个)$/.test(t)) return { confirm: true, index: null };
+  const picked = t.match(PICK_INDEX);
+  if (picked) {
+    const raw = picked[4] ?? picked[7] ?? "";
+    return { confirm: true, index: parseIndexToken(raw) };
+  }
+  return { confirm: false, index: null };
+}
+
 /** 用户确认要出方案页（不靠模型） */
 export function looksLikePlanConfirm(message: string): boolean {
   const t = message.trim();
-  if (
-    /^(行|好|好的|可以|ok|OK|Okay|okay|就这个|就它吧|就它|就这套)[.!！。～~]*$/i.test(
-      t,
-    )
-  ) {
-    return true;
-  }
-  if (/^方案\s*[一二三四五六七八九十\d]+[.!！。～~]*$/.test(t)) {
-    return true;
-  }
+  if (parsePlanChoice(t).confirm) return true;
   if (/^(日料|川味|川菜).{0,6}(那个|这套|吧)?[.!！。～~]*$/.test(t)) {
     return true;
   }
@@ -39,25 +82,14 @@ export function resolveSelectedOption(
 ): DatePlanOption | null {
   if (options.length === 0) return null;
 
-  const schemeMatch = message.match(/方案\s*([一二三四五六七八九十\d]+)/);
-  if (schemeMatch) {
-    const raw = schemeMatch[1]!;
-    const map: Record<string, number> = {
-      一: 1,
-      二: 2,
-      三: 3,
-      四: 4,
-      五: 5,
-      六: 6,
-      七: 7,
-      八: 8,
-      九: 9,
-      十: 10,
-    };
-    const n = map[raw] ?? Number(raw);
-    if (Number.isInteger(n) && n >= 1 && n <= options.length) {
-      return options[n - 1]!;
-    }
+  const choice = parsePlanChoice(message);
+  const schemeMatch =
+    message.match(/方案\s*([一二两三四五六七八九十\d]+)/) ??
+    message.match(/第\s*([一二两三四五六七八九十\d]+)\s*(套|个|种)/);
+  const n = choice.index ?? (schemeMatch ? parseIndexToken(schemeMatch[1]!) : null);
+  if (n != null) {
+    // 说了第 N 套但没有那么多套：不瞎选
+    return n <= options.length ? options[n - 1]! : null;
   }
 
   for (const opt of options) {
@@ -94,8 +126,35 @@ export function formatMenuFollowUpReply(
   return formatStoredMenuForReply(opt);
 }
 
-export function formatConfirmPlanReply(planUrl: string): string {
-  return `方案页在这：[打开方案页](${planUrl})，在里面点订位，再去店家确认页点一次就订好了。`;
+export function formatConfirmPlanReply(
+  planUrl: string,
+  picked?: { index: number; option: DatePlanOption } | null,
+): string {
+  if (!picked) {
+    return `方案页在这：[打开方案页](${planUrl})，在方案页点「发起订位」，再到店家确认页各点一次确认。`;
+  }
+  const opt = picked.option;
+  const names = [opt.restaurant_name, opt.film_title ? `《${opt.film_title}》` : null]
+    .filter(Boolean)
+    .join(" + ");
+  const iso = opt.dinner_start ?? opt.show_start;
+  const when = iso ? formatBeijingDateHm(iso) : "";
+  const label = [names, when].filter(Boolean).join("，");
+  return `好，就定方案 ${picked.index}${label ? `（${label}）` : ""}。请在方案页确认：[打开方案页](${planUrl})。订位和出票都在方案页点按钮，再到店家确认页各点一次。`;
+}
+
+function formatBeijingDateHm(iso: string): string {
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return "";
+  const d = new Date(ms + 8 * 3600_000);
+  const hh = String(d.getUTCHours()).padStart(2, "0");
+  const mm = String(d.getUTCMinutes()).padStart(2, "0");
+  return `${d.getUTCMonth() + 1} 月 ${d.getUTCDate()} 日 ${hh}:${mm}`;
+}
+
+/** 说了「第 N 套」但没有那么多套 */
+export function formatNoSuchPlanReply(count: number): string {
+  return `上一轮只有 ${count} 套方案，回我「选方案 1」到「选方案 ${count}」就行，或者点卡片上的「选这套」。`;
 }
 
 export function formatNoPlanYetReply(): string {
@@ -104,16 +163,56 @@ export function formatNoPlanYetReply(): string {
 
 /** 用户想让聊天直接扣电影票钱 —— 必须拒绝，不扣款 */
 export function looksLikeDirectPay(message: string): boolean {
-  return /直接付|帮我付|代付|替我付|你帮我付|付一下.*钱|付.*电影票.*钱|帮我.*付款|直接扣/.test(
+  return /直接付|帮我付|代付|替我付|你帮我付|付一下.*钱|付.*电影票.*钱|帮我.*付款|直接扣|怎么付|我要付|要付钱|去付款|付票钱|付电影票|把票钱付/.test(
     message,
   );
 }
 
-export function formatDirectPayRefusal(planUrl: string | null): string {
-  if (planUrl) {
-    return `聊天里我不能替你扣款。请打开方案页点「付电影票（虚拟币）」：[打开方案页](${planUrl})。不会在这里扣钱。`;
+export type TicketChatState = {
+  planUrl: string | null;
+  ticketStatus: string | null;
+  paymentStatus?: string | null;
+  refundCents?: number | null;
+  hasTicketOrder: boolean;
+};
+
+function yuan(cents: number): string {
+  const v = cents / 100;
+  return Number.isInteger(v) ? String(v) : v.toFixed(2);
+}
+
+function planLink(planUrl: string | null): string {
+  return planUrl ? `[打开方案页](${planUrl})` : "方案页";
+}
+
+/** 用户想让聊天直接扣电影票钱 —— 必须拒绝，不扣款；按票当前状态指路 */
+export function formatDirectPayRefusal(input: TicketChatState | string | null): string {
+  const state: TicketChatState =
+    typeof input === "object" && input !== null
+      ? input
+      : { planUrl: input, ticketStatus: null, hasTicketOrder: Boolean(input) };
+  const link = planLink(state.planUrl);
+  const lead = "聊天里我不能替你扣款，这里不会扣钱。";
+  if (!state.hasTicketOrder) {
+    return state.planUrl
+      ? `${lead}这套方案还没发起出票：先在方案页点「发起订位」，到影院确认页确认出票后，再回方案页付款：${link}。`
+      : `${lead}现在还没有要付的电影票。先选一套方案，在方案页发起订位并到影院确认出票，再回方案页付款。`;
   }
-  return "聊天里我不能替你扣款。有出票的方案时，请到方案页点「付电影票（虚拟币）」。不会在这里扣钱。";
+  if (state.ticketStatus === "refunded") {
+    const amount =
+      state.refundCents && state.refundCents > 0 ? `，¥${yuan(state.refundCents)} 已退回钱包` : "";
+    return `${lead}这张票已经退了${amount}，不用再付。要重新买票，请重新选一套方案：${link}。`;
+  }
+  if (state.paymentStatus === "paid_virtual") {
+    return `${lead}这张票已经用虚拟币付过了，不用再付。详情看方案页：${link}。`;
+  }
+  if (state.ticketStatus === "pending_confirm") {
+    return `${lead}影票还在「等你确认」：先到影院确认页确认出票，再回方案页点「付电影票（虚拟币）」：${link}。`;
+  }
+  if (state.ticketStatus === "cancelled" || state.ticketStatus === "expired") {
+    return `${lead}这张票已经${state.ticketStatus === "cancelled" ? "取消" : "过期"}了，没有要付的钱。要重新买票，请重新选一套方案：${link}。`;
+  }
+  return `${lead}请打开方案页点「付电影票（虚拟币）」：${link}。`;
 }
 
 /** 用户要退票 —— 聊天不能退，引导方案页按钮 */
@@ -121,30 +220,27 @@ export function looksLikeRefundHelp(message: string): boolean {
   return /退票|退款|退掉.*票|把票退|不要这张票|取消.*票/.test(message);
 }
 
-export function formatRefundHelpReply(input: {
-  planUrl: string | null;
-  ticketStatus: string | null;
-  hasTicketOrder: boolean;
-}): string {
+export function formatRefundHelpReply(input: TicketChatState): string {
+  const link = planLink(input.planUrl);
   if (!input.hasTicketOrder) {
-    return "你名下还没有已发起的影票订单。先选一套方案，在方案页点「发起订位」，再去店家确认页确认出票。";
+    return input.planUrl
+      ? `这套方案还没有出票，没有可退的票。方案页在这：${link}。`
+      : "你名下还没有已发起的影票订单。先选一套方案，在方案页点「发起订位」，再去店家确认页确认出票。";
   }
   if (input.ticketStatus === "refunded") {
-    return "这张票已经退过了。钱包里若已入账，不会再退第二次。";
+    const amount =
+      input.refundCents && input.refundCents > 0
+        ? `¥${yuan(input.refundCents)} 已退回钱包（虚拟币），不会再退第二次`
+        : "钱包里若已入账，不会再退第二次";
+    return `这张票已经退过了，${amount}。方案页：${link}。`;
   }
   if (input.ticketStatus === "pending_confirm") {
-    return input.planUrl
-      ? `影票还在「等你确认」。不想订的话去确认页点「不订了」，或打开方案页：[打开方案页](${input.planUrl})。`
-      : "影票还在「等你确认」。不想订的话去影院确认页点「不订了」。";
+    return `影票还在「等你确认」，还没出票也没扣钱。不想要的话去影院确认页点「不订了」，或打开方案页：${link}。`;
   }
   if (input.ticketStatus === "issued") {
-    return input.planUrl
-      ? `聊天里我不能替你退票。请打开方案页点「退票」：[打开方案页](${input.planUrl})，再到影院自己的确认页点一次确认。`
-      : "聊天里我不能替你退票。请到方案页点「退票」，再到影院确认页点一次确认。";
+    return `聊天里我不能替你退票。请打开方案页点「退票」：${link}，再到影院自己的退票确认页点一次确认，钱会退回钱包。`;
   }
-  return input.planUrl
-    ? `请到方案页查看影票状态并操作：[打开方案页](${input.planUrl})。聊天里不能退票或扣款。`
-    : "请到方案页查看影票状态。聊天里不能退票或扣款。";
+  return `请到方案页查看影票状态并操作：${link}。聊天里不能退票或扣款。`;
 }
 
 /** 引导话术：有方案时指向卡片按钮；无方案时不要提方案页 */
