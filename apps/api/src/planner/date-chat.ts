@@ -638,9 +638,16 @@ export async function runDatePlanningChat(input: {
       } else {
         // 新组合放前面；卡片只给新的
         options = fresh;
+        const lines = fresh.map((o, i) => {
+          const parts = [
+            o.restaurant_name,
+            o.film_title ? `《${o.film_title}》${o.show_start ? ` ${beijingHmFromIso(o.show_start)} 开场` : ""}` : null,
+          ].filter(Boolean);
+          return `方案 ${i + 1}：${parts.join(" + ")}`;
+        });
         reply =
           input.replyStyle === "cards"
-            ? `又找了 ${fresh.length} 套新的组合，细节在下面的方案卡片里；看中哪套点「选这套」，或者回我「选方案 N」。`
+            ? `又找了 ${fresh.length} 套之前没给过的组合：\n${lines.join("\n")}\n细节在下面的卡片里；看中了点「选这套」，或者回我「选方案 N」。`
             : reply;
       }
     }
@@ -648,6 +655,7 @@ export async function runDatePlanningChat(input: {
         // 凌晨说「今晚」：按今天晚上排，并明说
     if (
       options.length > 0 &&
+      !wantsMore &&
       requirements.evening &&
       requirements.date === beijingYmd(now) &&
       Number(beijingHm(now).slice(0, 2)) < 5
@@ -678,7 +686,8 @@ export async function runDatePlanningChat(input: {
     }
 
     // 第二轮模型：只组织语气，不改数字（可失败）；禁止表格
-    if (options.length > 0 && metrics.modelCalls < 2 && Date.now() < deadline - 1000) {
+    // 「还有别的吗」：结论由代码说（新组合是哪几套），不再让模型对着新旧混在一起的方案评论
+    if (options.length > 0 && !wantsMore && metrics.modelCalls < 2 && Date.now() < deadline - 1000) {
       try {
         const explain = await callModelOnce(
           input.chatModel,
