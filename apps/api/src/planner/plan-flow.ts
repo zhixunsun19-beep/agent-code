@@ -224,10 +224,10 @@ function eveningOk(iso: string, req: Pick<DateRequirements, "evening">): boolean
 function buildSummary(option: DatePlanOption): string[] {
   const budgetLine =
     option.budget_cents <= 0
-      ? `总价约 ${formatYuanFromCents(option.total_cents)} 元（未设预算，未做比对）`
+      ? `总价约 ¥${formatYuanFromCents(option.total_cents)}（未设预算，未做比对）`
       : option.within_budget
-        ? `总价约 ${formatYuanFromCents(option.total_cents)} 元，在预算内`
-        : `总价约 ${formatYuanFromCents(option.total_cents)} 元，超出预算 ${formatYuanFromCents(option.over_budget_cents)} 元`;
+        ? `总价约 ¥${formatYuanFromCents(option.total_cents)}，在预算内`
+        : `总价约 ¥${formatYuanFromCents(option.total_cents)}，超出预算 ¥${formatYuanFromCents(option.over_budget_cents)}`;
 
   const lines: string[] = [];
 
@@ -248,7 +248,7 @@ function buildSummary(option: DatePlanOption): string[] {
         `${beijingDateHmLabel(option.timeline.leaveAtIso)} 出发，步行约 ${option.walk_minutes} 分钟到影院`,
       );
       lines.push(
-        `${beijingDateHmLabel(option.show_start)}–${beijingHmLabel(option.show_end)} 看《${option.film_title}》${option.show_format ? `（${option.show_format}）` : ""}，单价 ${formatYuanFromCents(option.ticket_unit_cents)} 元 × ${option.party_size} 人 ≈ ${formatYuanFromCents(option.ticket_total_cents)} 元`,
+        `${beijingDateHmLabel(option.show_start)}–${beijingHmLabel(option.show_end)} 看《${option.film_title}》${option.show_format ? `（${option.show_format}）` : ""}，票价 ¥${formatYuanFromCents(option.ticket_unit_cents)} × ${option.party_size} 人 = ¥${formatYuanFromCents(option.ticket_total_cents)}`,
       );
     } else {
       const cinemaFloor =
@@ -257,7 +257,7 @@ function buildSummary(option: DatePlanOption): string[] {
         ? `${option.cinema_name}，${option.cinema_address}`
         : option.cinema_name;
       lines.unshift(
-        `${beijingDateHmLabel(option.show_start)}–${beijingHmLabel(option.show_end)} 在「${cinemaPlace}」（${cinemaFloor}）看《${option.film_title}》，单价 ${formatYuanFromCents(option.ticket_unit_cents)} 元 × ${option.party_size} 人 ≈ ${formatYuanFromCents(option.ticket_total_cents)} 元`,
+        `${beijingDateHmLabel(option.show_start)}–${beijingHmLabel(option.show_end)} 在「${cinemaPlace}」（${cinemaFloor}）看《${option.film_title}》，票价 ¥${formatYuanFromCents(option.ticket_unit_cents)} × ${option.party_size} 人 = ¥${formatYuanFromCents(option.ticket_total_cents)}`,
       );
       lines.splice(
         1,
@@ -277,7 +277,7 @@ function buildSummary(option: DatePlanOption): string[] {
       ? `${option.cinema_name}，${option.cinema_address}`
       : option.cinema_name;
     lines.push(
-      `${beijingDateHmLabel(option.show_start)}–${beijingHmLabel(option.show_end)} 在「${cinemaPlace}」（${cinemaFloor}）看《${option.film_title}》，单价 ${formatYuanFromCents(option.ticket_unit_cents)} 元 × ${option.party_size} 人 ≈ ${formatYuanFromCents(option.ticket_total_cents)} 元`,
+      `${beijingDateHmLabel(option.show_start)}–${beijingHmLabel(option.show_end)} 在「${cinemaPlace}」（${cinemaFloor}）看《${option.film_title}》，票价 ¥${formatYuanFromCents(option.ticket_unit_cents)} × ${option.party_size} 人 = ¥${formatYuanFromCents(option.ticket_total_cents)}`,
     );
   }
 
@@ -402,7 +402,7 @@ export function buildMenuPricing(
   const names = menuHighlights.map((h) => h.name).filter(Boolean);
   const pricePart =
     perCapitaCents > 0
-      ? `人均约 ${formatYuanFromCents(perCapitaCents)} 元 × ${partySize} 人 ≈ ${formatYuanFromCents(menuEstimateCents)} 元`
+      ? `人均约 ¥${formatYuanFromCents(perCapitaCents)} × ${partySize} 人 ≈ ¥${formatYuanFromCents(menuEstimateCents)}`
       : "按店内推荐估价";
   const menuSummary =
     names.length > 0 ? `${pricePart}（代表菜：${names.join("、")}）` : pricePart;
@@ -425,10 +425,10 @@ export function formatStoredMenuForReply(option: DatePlanOption): string {
   }
   const lines = items.map(
     (i) =>
-      `· ${i.name} ×${i.quantity}｜小计 ${formatYuanFromCents(i.subtotal_cents)} 元`,
+      `· ${i.name} ×${i.quantity}｜小计 ¥${formatYuanFromCents(i.subtotal_cents)}`,
   );
   lines.push(
-    `合计 ${formatYuanFromCents(option.menu_estimate_cents)} 元（人均约 ${formatYuanFromCents(option.menu_per_capita_cents)} 元 × ${option.party_size} 人）`,
+    `合计 ¥${formatYuanFromCents(option.menu_estimate_cents)}（人均约 ¥${formatYuanFromCents(option.menu_per_capita_cents)} × ${option.party_size} 人）`,
   );
   const title = option.restaurant_name ? `「${option.restaurant_name}」` : "本套";
   return `${title}完整菜单（与第一轮同一份）：\n${lines.join("\n")}`;
@@ -599,6 +599,20 @@ function diversifyOptions(
   const selected: DatePlanOption[] = [];
   const usedRestaurants = new Set<string>();
   const usedShowtimes = new Set<string>();
+
+  // 只看电影：先每部片各出一场（尽量不同的片），不够再按不同场次补
+  if (options.every((o) => o.activities === "watch_only")) {
+    for (const pass of ["new_film", "any"] as const) {
+      for (const opt of options) {
+        if (selected.length >= maxOptions) break;
+        const showKey = opt.showtime_id ?? opt.id;
+        if (usedShowtimes.has(showKey)) continue;
+        if (pass === "new_film" && selected.some((p) => p.film_title === opt.film_title)) continue;
+        usedShowtimes.add(showKey);
+        selected.push(opt);
+      }
+    }
+  }
 
   for (const opt of options) {
     if (selected.length >= maxOptions) break;
@@ -1630,7 +1644,7 @@ export function formatPlansForReply(result: PlanFlowResult): string {
         ? "未比对预算"
         : opt.within_budget
           ? "在预算内"
-          : `超出 ${formatYuanFromCents(opt.over_budget_cents)} 元`;
+          : `超出 ¥${formatYuanFromCents(opt.over_budget_cents)}`;
     return [
       `方案 ${index + 1}（${budgetTag}）`,
       ...opt.summary_lines.map((line) => `· ${line}`),
@@ -1676,7 +1690,7 @@ export function formatAlternativePathsForReply(input: {
           ? "未比对预算"
           : opt.within_budget
             ? "在预算内"
-            : `超出 ${formatYuanFromCents(opt.over_budget_cents)} 元`;
+            : `超出 ¥${formatYuanFromCents(opt.over_budget_cents)}`;
       parts.push("");
       parts.push(`方案 ${i + 1}（${budgetTag}）`);
       parts.push(...opt.summary_lines.map((line) => `· ${line}`));
@@ -1723,7 +1737,7 @@ export function formatShowtimesList(input: {
     const hm = beijingHmLabel(s.starts_at);
     const price =
       s.price_cents != null || s.prices_by_ticket_type?.adult != null
-        ? `，票价约 ${formatYuanFromCents(adultUnitPriceCents(s))} 元`
+        ? `，票价约 ¥${formatYuanFromCents(adultUnitPriceCents(s))}`
         : "";
     const hall = s.hall_name ? `，${s.hall_name}` : "";
     const fmt = s.format ? `（${s.format}）` : "";

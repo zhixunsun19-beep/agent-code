@@ -93,7 +93,7 @@ export function WalletClient() {
                   <td>{entry.item_label}</td>
                   <td>
                     {entry.amount_cents < 0 ? "-" : entry.amount_cents > 0 ? "+" : ""}
-                    {formatYuan(Math.abs(entry.amount_cents))} 元（虚拟币）
+                    ¥{formatYuan(Math.abs(entry.amount_cents))}（虚拟币）
                   </td>
                   <td>{walletEntryStatus(entry)}</td>
                 </tr>

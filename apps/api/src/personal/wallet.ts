@@ -224,11 +224,15 @@ export async function loadPaymentPreview(db: Db, clientId: string, draftId: stri
     const selected = plan?.selectedOption as DatePlanOption | null;
     if (selected) {
       party_size = selected.party_size ?? selected.seat_labels?.length ?? null;
+      // 单价和方案卡片 / 方案页同一个来源（影院回的成人票价）；万一和影院实收对不上，
+      // 以实收金额为准反推，保证「¥单价 × 人数 = ¥合计」这一行永远自洽
+      const planUnit = selected.ticket_unit_cents ?? null;
       unit_price_cents =
-        selected.ticket_unit_cents ??
-        (party_size && party_size > 0
-          ? Math.round(draft.amountCents / party_size)
-          : null);
+        planUnit != null && party_size && planUnit * party_size === draft.amountCents
+          ? planUnit
+          : party_size && party_size > 0 && draft.amountCents % party_size === 0
+            ? draft.amountCents / party_size
+            : null;
       film_title = selected.film_title ?? null;
     }
   }
@@ -293,11 +297,11 @@ export async function filterPlansByBalance(
   if (affordable.length === 0) {
     return {
       options: [],
-      reply: `这几套都超过钱包余额（虚拟币 ${yuan} 元），所以先不出方案。`,
+      reply: `这几套都超过钱包余额（虚拟币 ¥${yuan}），所以先不出方案。`,
     };
   }
   return {
     options: affordable,
-    reply: `${input.reply}\n\n有 ${dropped} 套超过钱包余额（虚拟币 ${yuan} 元），已去掉。`,
+    reply: `${input.reply}\n\n有 ${dropped} 套超过钱包余额（虚拟币 ¥${yuan}），已去掉。`,
   };
 }

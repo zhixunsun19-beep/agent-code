@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 
-import { formatYuan } from "../lib/statusZh";
+import { formatYuan, unitTimesLine, yuanLabel } from "../lib/statusZh";
 
 type Preview = {
   merchant_name: string;
@@ -71,8 +71,8 @@ export function PayClient({ draftId }: { draftId: string }) {
   const seats = preview.party_size;
   const breakdown =
     unit != null && seats != null && seats > 0
-      ? `¥${formatYuan(preview.amount_cents)}（${formatYuan(unit)} × ${seats} 人）`
-      : `¥${formatYuan(preview.amount_cents)}（虚拟币）`;
+      ? `${unitTimesLine(unit, seats, preview.amount_cents)}（虚拟币）`
+      : `${yuanLabel(preview.amount_cents)}（虚拟币）`;
 
   return (
     <div className="space-y-4 rounded-xl border border-neutral-200 bg-white p-5">
@@ -87,7 +87,7 @@ export function PayClient({ draftId }: { draftId: string }) {
         {preview.film_title ? <li>影片：{preview.film_title}</li> : null}
         <li>金额：{breakdown}</li>
         <li>
-          扣完剩余：{formatYuan(preview.balance_after_cents)} 元（虚拟币）
+          扣完剩余：{yuanLabel(preview.balance_after_cents)}（虚拟币）
         </li>
       </ul>
       {done ? (

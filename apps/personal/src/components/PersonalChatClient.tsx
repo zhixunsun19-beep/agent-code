@@ -442,7 +442,7 @@ export function PersonalChatClient() {
             ))}
           </ul>
           <p className="mt-2 text-neutral-600">
-            合计约 {formatYuan(option.total_cents)} 元（虚拟币预估）
+            合计约 ¥{formatYuan(option.total_cents)}（虚拟币预估）
             {option.within_budget ? "，在预算内" : ""}
           </p>
           <button
