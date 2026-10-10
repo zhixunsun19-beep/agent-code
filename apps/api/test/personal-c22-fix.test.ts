@@ -51,6 +51,7 @@ type ChatBody = {
   reply: string;
   conversation_id: string;
   plan_url?: string | null;
+  options_replaced?: boolean;
   options: Array<{
     id: string;
     restaurant_name: string | null;

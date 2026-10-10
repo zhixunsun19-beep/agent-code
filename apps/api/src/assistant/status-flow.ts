@@ -4,7 +4,7 @@
  */
 
 import { assistantPlans, type Db } from "@agent-code/db";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, isNotNull, or } from "drizzle-orm";
 
 import type { AssistantHttpClient } from "./http-client";
 import { refreshPlanStatuses } from "./book-flow";
@@ -32,6 +32,28 @@ export async function findLatestPlanForConversation(
   const keys = [input.conversationId, input.traceId]
     .map((k) => (typeof k === "string" ? k.trim() : ""))
     .filter(Boolean);
+
+  // 先找「真办过事」的方案（发起过订位 / 出票 / 付过 / 退过），最近动过的优先；
+  // 只选过、没发起的草稿不能盖过刚退了票的那套
+  const active = or(isNotNull(assistantPlans.reservationId), isNotNull(assistantPlans.ticketOrderId));
+  for (const key of keys) {
+    const [withActivity] = await db
+      .select()
+      .from(assistantPlans)
+      .where(and(eq(assistantPlans.clientId, input.clientId), eq(assistantPlans.traceId, key), active))
+      .orderBy(desc(assistantPlans.updatedAt))
+      .limit(1);
+    if (withActivity) return withActivity;
+  }
+  if (input.fallbackToClientLatest) {
+    const [withActivity] = await db
+      .select()
+      .from(assistantPlans)
+      .where(and(eq(assistantPlans.clientId, input.clientId), active))
+      .orderBy(desc(assistantPlans.updatedAt))
+      .limit(1);
+    if (withActivity) return withActivity;
+  }
 
   for (const key of keys) {
     const [byTrace] = await db

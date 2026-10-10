@@ -461,21 +461,30 @@ export function registerAssistantRoutes(
               refundCents = typeof body.refund_cents === "number" ? body.refund_cents : null;
             }
           }
+          // 说的是哪一套：在本对话方案里找得到就叫「方案 N」，否则用店名 + 片名
+          let planLabel: string | null = null;
+          if (selected) {
+            const idx = getConversationOptions(convId).findIndex((o) => o.id === selected.id);
+            if (idx >= 0) planLabel = `方案 ${idx + 1}`;
+            else {
+              const parts = [
+                selected.restaurant_name,
+                selected.film_title ? `《${selected.film_title}》` : null,
+              ].filter(Boolean);
+              if (parts.length > 0) planLabel = `「${parts.join(" + ")}」那套`;
+            }
+          }
+          const ticketState = {
+            planUrl,
+            ticketStatus,
+            paymentStatus,
+            refundCents,
+            hasTicketOrder: Boolean(plan?.ticketOrderId),
+            planLabel,
+          };
           const helpReply = looksLikeDirectPay(message)
-            ? formatDirectPayRefusal({
-                planUrl,
-                ticketStatus,
-                paymentStatus,
-                refundCents,
-                hasTicketOrder: Boolean(plan?.ticketOrderId),
-              })
-            : formatRefundHelpReply({
-                planUrl,
-                ticketStatus,
-                paymentStatus,
-                refundCents,
-                hasTicketOrder: Boolean(plan?.ticketOrderId),
-              });
+            ? formatDirectPayRefusal(ticketState)
+            : formatRefundHelpReply(ticketState);
           const totalMs = Date.now() - started;
           await send({
             reply: sanitizeAssistantReply(helpReply),

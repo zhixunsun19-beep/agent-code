@@ -9,6 +9,7 @@ import {
   createDb,
   externalCalls,
   externalClients,
+  plannerConversations,
   showtimes,
   ticketOrders,
   walletLedger,
@@ -103,6 +104,7 @@ afterAll(async () => {
     await db.delete(ticketOrders).where(eq(ticketOrders.id, id));
   }
   for (const id of createdClientIds) {
+    await db.delete(plannerConversations).where(eq(plannerConversations.clientId, id));
     await db.delete(assistantPlans).where(eq(assistantPlans.clientId, id));
     await db.delete(walletLedger).where(eq(walletLedger.clientId, id));
     await db.delete(externalCalls).where(eq(externalCalls.clientId, id));
@@ -257,8 +259,30 @@ describe("C22d 电影票虚拟付款和退款", () => {
       payload: { order_id: held.order_id },
     });
     expect(refund.statusCode).toBe(200);
-    const refundUrl = (refund.json() as { confirm_url: string }).confirm_url;
+    const oldRefundToken = (refund.json() as { confirm_url: string }).confirm_url.split("/").pop()!;
+
+    // 同一张票再申请一次退票：旧的退票链接作废，只有新链接能确认
+    const refundAgain = await gateway.inject({
+      method: "POST",
+      url: `/api/agents/${CINEMA_AGENT_ID}/skills/request_refund`,
+      headers: { authorization: `Bearer ${clientToken}` },
+      payload: { order_id: held.order_id },
+    });
+    expect(refundAgain.statusCode).toBe(200);
+    const refundUrl = (refundAgain.json() as { confirm_url: string }).confirm_url;
     const refundToken = refundUrl.split("/").pop()!;
+    expect(refundToken).not.toBe(oldRefundToken);
+    const viaOld = await gateway.inject({
+      method: "POST",
+      url: `/api/tickets/confirm/${oldRefundToken}`,
+      payload: { action: "confirm" },
+    });
+    expect(viaOld.statusCode).toBeGreaterThanOrEqual(400);
+    const walletMid = await personalApp.inject({ method: "GET", url: "/api/personal/wallet" });
+    expect((walletMid.json() as { balance_cents: number }).balance_cents).toBe(
+      SEED_CENTS - held.total_cents,
+    );
+
     const refunded = await gateway.inject({
       method: "POST",
       url: `/api/tickets/confirm/${refundToken}`,
@@ -292,6 +316,32 @@ describe("C22d 电影票虚拟付款和退款", () => {
     ).ticket_orders.find((row) => row.id === held.order_id);
     expect(afterRow?.payment_label).toBe("已退款（虚拟）");
     expect(afterRow?.status_label).toBe("已退票 · 已退款（虚拟）");
+
+    // 之后又选了一套没发起的方案；聊天问付钱 / 退票时，要说刚退了票的那套，不是新草稿
+    await db.insert(assistantPlans).values({
+      traceId: `c22d-${held.order_id}`,
+      clientId,
+      requirements: plan!.requirements,
+      options: [],
+      selectedOption: { restaurant_name: "示例日料", activities: "eat_only" },
+      status: "draft",
+    });
+    const yuanText = `¥${held.total_cents / 100}`;
+    for (const ask of ["帮我付钱", "退票"]) {
+      const res = await personalApp.inject({
+        method: "POST",
+        url: "/api/personal/chat",
+        payload: { message: ask, conversation_id: `c22d-${held.order_id}` },
+      });
+      expect(res.statusCode).toBe(200);
+      const body = res.json() as { reply: string; plan_url?: string | null };
+      expect(body.plan_url).toBe(`http://localhost:3002/plan/${plan!.id}`);
+      expect(body.reply).toContain(`/plan/${plan!.id}`);
+      expect(body.reply).toMatch(/已经退/);
+      expect(body.reply).toContain(yuanText);
+      expect(body.reply).toContain("演示片");
+      expect(body.reply).not.toMatch(/发起订位/);
+    }
 
     const rows = await db.select().from(walletLedger).where(eq(walletLedger.clientId, clientId));
     expect(rows.filter((row) => row.kind === "debit")).toHaveLength(1);

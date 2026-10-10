@@ -174,6 +174,8 @@ export type TicketChatState = {
   paymentStatus?: string | null;
   refundCents?: number | null;
   hasTicketOrder: boolean;
+  /** 「方案 1」或「示例日料 + 《某片》那套」，让用户知道说的是哪一套 */
+  planLabel?: string | null;
 };
 
 function yuan(cents: number): string {
@@ -192,27 +194,28 @@ export function formatDirectPayRefusal(input: TicketChatState | string | null): 
       ? input
       : { planUrl: input, ticketStatus: null, hasTicketOrder: Boolean(input) };
   const link = planLink(state.planUrl);
+  const which = state.planLabel ? `${state.planLabel}的` : "这张";
   const lead = "聊天里我不能替你扣款，这里不会扣钱。";
   if (!state.hasTicketOrder) {
     return state.planUrl
-      ? `${lead}这套方案还没发起出票：先在方案页点「发起订位」，到影院确认页确认出票后，再回方案页付款：${link}。`
+      ? `${lead}${state.planLabel ?? "这套方案"}还没发起出票：先在方案页点「发起订位」，到影院确认页确认出票后，再回方案页付款：${link}。`
       : `${lead}现在还没有要付的电影票。先选一套方案，在方案页发起订位并到影院确认出票，再回方案页付款。`;
   }
   if (state.ticketStatus === "refunded") {
     const amount =
       state.refundCents && state.refundCents > 0 ? `，¥${yuan(state.refundCents)} 已退回钱包` : "";
-    return `${lead}这张票已经退了${amount}，不用再付。要重新买票，请重新选一套方案：${link}。`;
+    return `${lead}${which}票已经退了${amount}，不用再付。要重新买票，请重新选一套方案。方案页：${link}。`;
   }
   if (state.paymentStatus === "paid_virtual") {
-    return `${lead}这张票已经用虚拟币付过了，不用再付。详情看方案页：${link}。`;
+    return `${lead}${which}票已经用虚拟币付过了，不用再付。详情看方案页：${link}。`;
   }
   if (state.ticketStatus === "pending_confirm") {
-    return `${lead}影票还在「等你确认」：先到影院确认页确认出票，再回方案页点「付电影票（虚拟币）」：${link}。`;
+    return `${lead}${which}票还在「等你确认」：先到影院确认页确认出票，再回方案页点「付电影票（虚拟币）」：${link}。`;
   }
   if (state.ticketStatus === "cancelled" || state.ticketStatus === "expired") {
-    return `${lead}这张票已经${state.ticketStatus === "cancelled" ? "取消" : "过期"}了，没有要付的钱。要重新买票，请重新选一套方案：${link}。`;
+    return `${lead}${which}票已经${state.ticketStatus === "cancelled" ? "取消" : "过期"}了，没有要付的钱。要重新买票，请重新选一套方案：${link}。`;
   }
-  return `${lead}请打开方案页点「付电影票（虚拟币）」：${link}。`;
+  return `${lead}${which}票已出票待付款，请打开方案页点「付电影票（虚拟币）」：${link}。`;
 }
 
 /** 用户要退票 —— 聊天不能退，引导方案页按钮 */
@@ -222,9 +225,10 @@ export function looksLikeRefundHelp(message: string): boolean {
 
 export function formatRefundHelpReply(input: TicketChatState): string {
   const link = planLink(input.planUrl);
+  const which = input.planLabel ? `${input.planLabel}的` : "这张";
   if (!input.hasTicketOrder) {
     return input.planUrl
-      ? `这套方案还没有出票，没有可退的票。方案页在这：${link}。`
+      ? `${input.planLabel ?? "这套方案"}还没有出票，没有可退的票。方案页在这：${link}。`
       : "你名下还没有已发起的影票订单。先选一套方案，在方案页点「发起订位」，再去店家确认页确认出票。";
   }
   if (input.ticketStatus === "refunded") {
@@ -232,15 +236,15 @@ export function formatRefundHelpReply(input: TicketChatState): string {
       input.refundCents && input.refundCents > 0
         ? `¥${yuan(input.refundCents)} 已退回钱包（虚拟币），不会再退第二次`
         : "钱包里若已入账，不会再退第二次";
-    return `这张票已经退过了，${amount}。方案页：${link}。`;
+    return `${which}票已经退过了，${amount}。方案页：${link}。`;
   }
   if (input.ticketStatus === "pending_confirm") {
-    return `影票还在「等你确认」，还没出票也没扣钱。不想要的话去影院确认页点「不订了」，或打开方案页：${link}。`;
+    return `${which}票还在「等你确认」，还没出票也没扣钱。不想要的话去影院确认页点「不订了」，或打开方案页：${link}。`;
   }
   if (input.ticketStatus === "issued") {
-    return `聊天里我不能替你退票。请打开方案页点「退票」：${link}，再到影院自己的退票确认页点一次确认，钱会退回钱包。`;
+    return `聊天里我不能替你退票。${input.planLabel ? `${input.planLabel}的票` : "要退的话"}请打开方案页点「退票」：${link}，再到影院自己的退票确认页点一次确认，钱会退回钱包。`;
   }
-  return `请到方案页查看影票状态并操作：${link}。聊天里不能退票或扣款。`;
+  return `请到方案页查看${which}影票状态并操作：${link}。聊天里不能退票或扣款。`;
 }
 
 /** 引导话术：有方案时指向卡片按钮；无方案时不要提方案页 */
