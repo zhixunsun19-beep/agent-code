@@ -22,6 +22,53 @@ export type BookResult = {
   steps: string[];
 };
 
+/** 手机号是否像样：没填或太短都当没填，绝不拿占位号凑数 */
+export function usablePhone(phone: string | null | undefined): string | null {
+  const trimmed = (phone ?? "").trim();
+  return /^[0-9+\-\s]{5,20}$/.test(trimmed) && /\d{5,}/.test(trimmed.replace(/\D/g, "")) && !/^0+$/.test(trimmed.replace(/\D/g, ""))
+    ? trimmed
+    : null;
+}
+
+/**
+ * 看商家公开 Agent Card 上这个能力是否把 contact_phone 列为必填。
+ * 读不到 Card 时按「需要」处理：宁可让用户补填，也不发占位号。
+ */
+export async function merchantRequiresPhone(
+  client: AssistantHttpClient,
+  agentId: string,
+  skill: string,
+): Promise<boolean> {
+  const res = await client.getCard(agentId);
+  if (res.status !== 200) return true;
+  const skills = (res.body as { skills?: Array<{ name?: string; input_schema?: { required?: unknown } }> })
+    ?.skills;
+  const def = Array.isArray(skills) ? skills.find((s) => s.name === skill) : undefined;
+  if (!def) return true;
+  const required = def.input_schema?.required;
+  return Array.isArray(required) && required.includes("contact_phone");
+}
+
+/** 这套方案要发起的商家里，有谁要求手机号？返回店名（用于提示） */
+export async function merchantsNeedingPhone(
+  client: AssistantHttpClient,
+  option: DatePlanOption,
+): Promise<string[]> {
+  const activities = option.activities ?? "both";
+  const names: string[] = [];
+  if (activities !== "eat_only" && option.cinema_agent_id) {
+    if (await merchantRequiresPhone(client, option.cinema_agent_id, "hold_seats")) {
+      names.push(option.cinema_name || "影院");
+    }
+  }
+  if (activities !== "watch_only" && option.restaurant_agent_id) {
+    if (await merchantRequiresPhone(client, option.restaurant_agent_id, "create_reservation_request")) {
+      names.push(option.restaurant_name || "餐厅");
+    }
+  }
+  return names;
+}
+
 function tokenFromConfirmUrl(url: string): string | null {
   const match = url.match(/\/[rt]\/([^/?#]+)/);
   return match?.[1] ?? null;
@@ -84,7 +131,8 @@ export async function initiatePlanBooking(input: {
       showtime_id: option.showtime_id,
       seats: option.seat_labels,
       contact_name: contact.contact_name,
-      contact_phone: contact.contact_phone,
+      // 没手机就不传，绝不塞占位号
+      ...(usablePhone(contact.contact_phone) ? { contact_phone: usablePhone(contact.contact_phone) } : {}),
     });
     if (hold.status < 200 || hold.status >= 300) {
       return {
@@ -128,7 +176,7 @@ export async function initiatePlanBooking(input: {
         party_size: partySize,
         reserved_for: option.dinner_start,
         contact_name: contact.contact_name,
-        contact_phone: contact.contact_phone,
+        ...(usablePhone(contact.contact_phone) ? { contact_phone: usablePhone(contact.contact_phone) } : {}),
         note: "私人助理约会方案",
       },
     );

@@ -12,7 +12,12 @@ import { eq } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 
 import { resolveExternalClient } from "../external-auth";
-import { initiatePlanBooking, refreshPlanStatuses } from "./book-flow";
+import {
+  initiatePlanBooking,
+  merchantsNeedingPhone,
+  refreshPlanStatuses,
+  usablePhone,
+} from "./book-flow";
 import type { DatePlanOption } from "./plan-flow";
 import { buildDatePlans } from "./plan-flow";
 import type { DateRequirements } from "./requirements";
@@ -252,14 +257,11 @@ export function registerAssistantPlanRoutes(
       if (!contactName) {
         reply.code(400).send({
           error: "contact_required",
-          message: "需要称呼才能订位；手机可空，店家接口会用占位号",
+          message: "需要称呼才能订位",
         });
         return;
       }
-      const phoneForMerchant =
-        contactPhone && contactPhone.trim().length >= 5
-          ? contactPhone.trim()
-          : "00000000000";
+      const phoneForMerchant = usablePhone(contactPhone) ?? "";
 
       const client = buildAssistantHttpClient({
         apiBaseUrl: options.apiBaseUrl,
@@ -267,6 +269,19 @@ export function registerAssistantPlanRoutes(
         traceId: plan.traceId,
         fetchImpl: options.fetchImpl,
       });
+
+      // 没填手机：先看商家公开说明是否要求手机号；要求就请用户在方案页补填，绝不发占位号
+      if (!phoneForMerchant) {
+        const needing = await merchantsNeedingPhone(client, option);
+        if (needing.length > 0) {
+          reply.code(400).send({
+            error: "phone_required",
+            merchants: needing,
+            message: `${needing.join("、")}需要留手机号才能确认，请在下面填一下（只用于这次，不会自动存进资料）`,
+          });
+          return;
+        }
+      }
 
       const book = await initiatePlanBooking({
         client,
@@ -358,6 +373,7 @@ export function registerAssistantPlanRoutes(
       let ticket_status: string | null = null;
       let pickup_code: string | null = null;
       let payment_status: string | null = null;
+      let refreshedRefundCents: number | null = null;
 
       if (selected) {
         const refreshed = await refreshPlanStatuses({
@@ -371,6 +387,7 @@ export function registerAssistantPlanRoutes(
         ticket_status = refreshed.ticket_status;
         pickup_code = refreshed.pickup_code;
         payment_status = refreshed.payment_status;
+        refreshedRefundCents = refreshed.refund_cents;
         if (plan.ticketOrderId && options.onTicketObserved) {
           await options.onTicketObserved({
             clientId: auth.client.id,
@@ -450,6 +467,7 @@ export function registerAssistantPlanRoutes(
         ticket_confirm_url: plan.ticketConfirmUrl,
         ticket_status,
         payment_status,
+        refund_cents: refreshedRefundCents,
         pickup_code,
         note: plan.note,
         arranged: status === "arranged",
