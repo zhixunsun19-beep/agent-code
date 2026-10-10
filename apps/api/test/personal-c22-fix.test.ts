@@ -25,13 +25,16 @@ import { ASSISTANT_ALLOWED_SKILLS } from "../src/assistant/whitelist";
 import { clearConversationState } from "../src/assistant/conversation-state";
 import { createRateLimiter } from "../src/external-rate-limit";
 import { beijingWallToUtc } from "../src/opening-at";
-import { dropOffPlanSuggestions } from "../src/planner/date-chat";
 import {
   formatDirectPayRefusal,
   formatRefundHelpReply,
   looksLikePlanConfirm,
   parsePlanChoice,
 } from "../src/planner/confirm-flow";
+import {
+  scrubExcludedPayload,
+  scrubExcludedText,
+} from "../src/planner/dietary-exclusion";
 import { dietaryViolation } from "../src/planner/plan-flow";
 import { stripAgentOverreach } from "../src/planner/reply-sanitize";
 
@@ -81,6 +84,7 @@ function makeInjectFetch(target: ReturnType<typeof buildApp>): typeof fetch {
 }
 
 async function setupPersonal(now: Date) {
+  const personalModel = createFakeChatModel();
   const gateway = buildApp({
     logger: false,
     db,
@@ -106,7 +110,7 @@ async function setupPersonal(now: Date) {
     apiBaseUrl: "http://localhost:4000",
     webBaseUrl: "http://localhost:3000",
     personalWebBaseUrl: "http://localhost:3002",
-    chatModel: createFakeChatModel(),
+    chatModel: personalModel,
     personalClientToken: created.token,
     personalFetch: makeInjectFetch(gateway),
     externalRateLimiter: createRateLimiter({ limit: 5000 }),
@@ -123,7 +127,7 @@ async function setupPersonal(now: Date) {
     },
   });
   expect(saved.statusCode).toBe(200);
-  return { gateway, personal, clientId: created.id };
+  return { gateway, personal, clientId: created.id, model: personalModel };
 }
 
 async function chat(
@@ -392,24 +396,95 @@ describe("聊天里问付款 / 退票：按票的真实状态回答，并带方�
   });
 });
 
-describe("语气段不能把被忌口排除的店推回来", () => {
-  it("去掉提到方案外店名、或在忌辣时建议换川菜的句子", () => {
-    const text =
-      "结论：首推方案 1，IMAX 体验更好。有川菜，可换成「川味小馆」。不过它偏辣。若想吃川菜直接选它替换即可。";
-    const out = dropOffPlanSuggestions(
-      text,
-      [{ restaurant_name: "示例日料", film_title: "星云饼干奇遇记", cinema_name: "示例影城" } as never],
-      { no_spicy: true },
-    );
-    expect(out).toContain("首推方案 1");
-    expect(out).not.toMatch(/川味小馆|换成|川菜/);
-  });
-});
-
 describe("方案票价 = 影院实际收的价", () => {
   it("优先用影院按时段算好的普通票单价", async () => {
     const { adultUnitPriceCents } = await import("../src/planner/plan-flow.js");
     expect(adultUnitPriceCents({ price_cents: 4500, prices_by_ticket_type: { adult: 5500 } })).toBe(5500);
     expect(adultUnitPriceCents({ price_cents: 4500 })).toBe(4500);
+  });
+});
+
+const MALL_AGENT_ID = "c2000000-0000-4000-8000-000000000099";
+const SICHUAN_AGENT_ID = "c0000000-0000-4000-8000-000000000099";
+
+describe("被忌口排除的店：结构化排除，模型看不到、回复里说不出", () => {
+  const ex = {
+    merchants: [{ agent_id: SICHUAN_AGENT_ID, merchant_id: "m-1", name: "川味小馆", dishes: ["麻婆豆腐", "水煮鱼"] }],
+  };
+
+  it("文字：含店名或菜名的句子整句删", () => {
+    const out = scrubExcludedText("首推方案 1。川味小馆也能点到不辣的菜。比如水煮鱼不放辣！示例日料很稳。", ex);
+    expect(out).toBe("首推方案 1。示例日料很稳。");
+  });
+
+  it("工具结果：列表里这家店整条拿掉", () => {
+    const out = scrubExcludedPayload(
+      { merchants: [{ id: "m-1", name: "川味小馆" }, { id: "m-2", name: "示例日料" }] },
+      ex,
+    );
+    expect(out.merchants.map((m) => m.name)).toEqual(["示例日料"]);
+  });
+
+  let ctx: Awaited<ReturnType<typeof setupPersonal>>;
+  let first: ChatBody;
+  beforeAll(async () => {
+    clearConversationState();
+    ctx = await setupPersonal(beijingWallToUtc("2026-10-11", "10:00"));
+    apps.push(ctx.gateway, ctx.personal);
+    first = await chat(ctx.personal, {
+      message: "今晚和女朋友吃饭看电影，预算400",
+      conversation_id: "fix-exclude",
+    });
+  });
+
+  it("模型查了商家列表又提到川味小馆 / 麻婆豆腐：工具结果里没有它，回复里也没有", async () => {
+    ctx.model.script([
+      {
+        toolCalls: [
+          {
+            name: "search_merchants",
+            arguments: { mall_agent_id: MALL_AGENT_ID, type: "restaurant" },
+          },
+          { name: "call_skill", arguments: { agent_id: SICHUAN_AGENT_ID, skill: "get_menu" } },
+        ],
+      },
+      { content: "川味小馆也能点到不辣的菜，比如麻婆豆腐。示例日料也很稳，就按卡片来。" },
+    ]);
+    const before = ctx.model.calls.length;
+    const res = await chat(ctx.personal, {
+      message: "随便聊聊，商场里的川菜馆怎么样",
+      conversation_id: "fix-exclude",
+    });
+    expect(res.reply).not.toMatch(/川味小馆|麻婆豆腐/);
+    expect(res.reply).toContain("示例日料");
+    const seen = JSON.stringify(ctx.model.calls.slice(before));
+    expect(seen).not.toContain("川味小馆");
+    expect(seen).toContain("merchant_not_available");
+  });
+
+  it("「还有别的吗」：给新的组合，不出川味小馆；新方案和上一轮不重复", async () => {
+    const res = await chat(ctx.personal, { message: "还有别的吗", conversation_id: "fix-exclude" });
+    expect(res.reply).not.toMatch(/川味小馆|麻婆豆腐|口水鸡/);
+    const firstIds = new Set(first.options.map((o) => o.id));
+    for (const o of res.options) {
+      expect(firstIds.has(o.id)).toBe(false);
+      expect(o.restaurant_name ?? "").not.toContain("川味");
+    }
+    if (res.options.length === 0) {
+      expect(res.reply).toMatch(/能排的就是刚才那几套/);
+    }
+  });
+
+  it("「选方案 1」只回链接，不重复发方案卡片", async () => {
+    const res = await chat(ctx.personal, { message: "选方案 1", conversation_id: "fix-exclude" });
+    expect(res.options).toEqual([]);
+    expect(res.options_replaced).toBe(false);
+    expect(res.reply).toContain("localhost:3002/plan/");
+  });
+
+  it("首轮 2–3 套里有不同的片（数据允许时）", () => {
+    const films = new Set(first.options.map((o) => o.film_title));
+    expect(first.options.length).toBeGreaterThanOrEqual(2);
+    expect(films.size).toBeGreaterThanOrEqual(Math.min(2, first.options.length));
   });
 });

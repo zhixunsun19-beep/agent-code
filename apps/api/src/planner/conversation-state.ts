@@ -3,6 +3,7 @@
  * 进程内 Map；前端也会回传 requirements 作兜底。
  */
 
+import type { DietaryExclusion } from "./dietary-exclusion";
 import type { DatePlanOption } from "./plan-flow";
 import type { DateRequirements } from "./requirements";
 
@@ -26,6 +27,8 @@ export type ConversationSessionState = {
   contact: ConversationContact | null;
   /** 问过「要我记住吗」、还没得到回答的那条 */
   pendingMemory: string | null;
+  /** 按忌口整家排除的店（只在服务端用，不给模型看） */
+  exclusion: DietaryExclusion | null;
 };
 
 const store = new Map<string, ConversationSessionState>();
@@ -41,6 +44,7 @@ function emptyState(): ConversationSessionState {
     draftPlanOptionId: null,
     contact: null,
     pendingMemory: null,
+    exclusion: null,
   };
 }
 
@@ -128,6 +132,19 @@ export function setConversationDraftPlan(
   state.draftPlanOptionId = draft.optionId;
 }
 
+export function getConversationExclusion(
+  conversationId: string | null | undefined,
+): DietaryExclusion | null {
+  return getConversationState(conversationId)?.exclusion ?? null;
+}
+
+export function setConversationExclusion(
+  conversationId: string,
+  exclusion: DietaryExclusion | null,
+): void {
+  ensureConversationState(conversationId).exclusion = exclusion;
+}
+
 /** 存库用的那部分状态（不含联系人：联系人每轮从资料重新读） */
 export type PersistedConversationState = Pick<
   ConversationSessionState,
@@ -139,6 +156,7 @@ export type PersistedConversationState = Pick<
   | "draftPlanUrl"
   | "draftPlanOptionId"
   | "pendingMemory"
+  | "exclusion"
 >;
 
 export function exportConversationState(
@@ -155,6 +173,7 @@ export function exportConversationState(
     draftPlanUrl: state.draftPlanUrl,
     draftPlanOptionId: state.draftPlanOptionId,
     pendingMemory: state.pendingMemory,
+    exclusion: state.exclusion,
   };
 }
 
@@ -173,6 +192,7 @@ export function importConversationState(
   state.draftPlanUrl = persisted.draftPlanUrl ?? null;
   state.draftPlanOptionId = persisted.draftPlanOptionId ?? null;
   state.pendingMemory = persisted.pendingMemory ?? null;
+  state.exclusion = persisted.exclusion ?? null;
   store.set(conversationId, state);
 }
 

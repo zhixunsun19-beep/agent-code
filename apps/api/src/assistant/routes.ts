@@ -37,7 +37,15 @@ import {
   setConversationContact,
   setConversationDraftPlan,
   setConversationOptions,
+  getConversationExclusion,
+  setConversationExclusion,
 } from "./conversation-state";
+import {
+  computeDietaryExclusion,
+  hasExclusions,
+  scrubExcludedText,
+  type DietaryExclusion,
+} from "../planner/dietary-exclusion";
 import { runDatePlanningChat } from "./date-chat";
 import {
   hydrateConversation,
@@ -297,12 +305,23 @@ export function registerAssistantRoutes(
             }
           }
         }
-        const effectiveHistory =
+        const rawHistory =
           request.body.history && request.body.history.length > 0
             ? request.body.history
             : storedMessages.slice(-20).map(({ role, content }) => ({ role, content }));
+        // 忌口排除表：本轮所有出门的回复、给模型的历史都要过一遍（见下方）
+        let exclusion: DietaryExclusion | null = getConversationExclusion(convId);
+        let effectiveHistory = rawHistory;
 
         const send = async (payload: Record<string, unknown>) => {
+          // 被忌口排除的店：名字和菜名所在句子整句删掉，不管是哪条路径生成的回复
+          if (hasExclusions(exclusion) && typeof payload.reply === "string") {
+            payload.reply = scrubExcludedText(payload.reply, exclusion) || "按忌口能排的就是上面这些。";
+          }
+          // 方案卡片只在这轮出了新方案时才发；选方案、追问等回复不重复发卡片
+          if (payload.options_replaced !== true && Array.isArray(payload.options)) {
+            payload.options = [];
+          }
           if (options.db && storeClientId) {
             const at = new Date().toISOString();
             const replaced = payload.options_replaced === true && Array.isArray(payload.options);
@@ -343,6 +362,31 @@ export function registerAssistantRoutes(
               history: effectiveHistory,
             })
           : null;
+        // 资料 / 本轮条件里有忌口：服务端先算出整家要排除的店（含菜名），之后
+        // 工具结果、历史、回复里都不让模型看到或说出这些店
+        {
+          const reqNow =
+            getConversationRequirements(convId) ?? request.body.requirements ?? null;
+          const noSpicy = Boolean(turn?.overrides?.no_spicy || reqNow?.no_spicy);
+          if (noSpicy && !hasExclusions(exclusion)) {
+            const exClient = buildAssistantHttpClient({
+              apiBaseUrl: options.apiBaseUrl,
+              clientToken: token,
+              traceId,
+              fetchImpl: options.fetchImpl,
+              timeoutMs: merchantTimeoutMs,
+            });
+            exclusion = await computeDietaryExclusion(exClient, { no_spicy: true });
+            setConversationExclusion(convId, exclusion);
+          }
+          if (hasExclusions(exclusion)) {
+            const ex = exclusion;
+            effectiveHistory = rawHistory
+              .map((h) => ({ ...h, content: scrubExcludedText(h.content, ex) }))
+              .filter((h) => h.content.trim().length > 0);
+          }
+        }
+
         if (turn?.contact?.name) {
           setConversationContact(convId, {
             name: turn.contact.name,
@@ -694,7 +738,9 @@ export function registerAssistantRoutes(
           totalTimeoutMs,
           requirementOverrides: turn?.overrides ?? null,
           replyStyle: options.planReplyStyle ?? "full",
+          exclusion,
         });
+
 
         if (dated.handled) {
           const totalMs = Date.now() - started;
@@ -783,6 +829,7 @@ export function registerAssistantRoutes(
           modelTimeoutMs,
           merchantTimeoutMs,
           traceId,
+          exclusion,
         });
 
         if (

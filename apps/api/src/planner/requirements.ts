@@ -34,6 +34,11 @@ export type DateRequirements = {
   activities: DateActivities;
   /** 用户说了「今晚/晚上/明晚」：吃饭和开场都不早于 EVENING_START_HM（北京时间） */
   evening?: boolean;
+  /**
+   * 只在本轮排程里用、不存库：「还有别的吗」时上一轮已经给过的方案编号，
+   * 排程时把这些排到最后，优先给新的组合。
+   */
+  avoid_option_ids?: string[];
 };
 
 /** 「晚上」从几点算起（北京时间） */

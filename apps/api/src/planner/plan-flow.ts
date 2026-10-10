@@ -541,7 +541,7 @@ async function loadRestaurantBundle(
         slots: [],
         ...emptyMenu,
         walkMinutes: 3,
-        skipped: `「${restaurant.name}」按忌口（${dietaryLabel(req)}）配不出菜，已跳过`,
+        skipped: `另有 1 家店按忌口（${dietaryLabel(req)}）配不出合规的菜，没排`,
       };
     }
     const bad = dietaryViolation(req, [
@@ -555,7 +555,7 @@ async function loadRestaurantBundle(
         slots: [],
         ...emptyMenu,
         walkMinutes: 3,
-        skipped: `「${restaurant.name}」配的菜里有「${bad}」，不符合忌口（${dietaryLabel(req)}），已跳过`,
+        skipped: `另有 1 家店按忌口（${dietaryLabel(req)}）配不出合规的菜，没排`,
       };
     }
   }
@@ -583,11 +583,18 @@ async function loadRestaurantBundle(
  * 影院方案按 showtime 去重。
  */
 function diversifyOptions(
-  options: DatePlanOption[],
+  rawOptions: DatePlanOption[],
   maxOptions: number,
   partySize: number,
+  avoidOptionIds: string[] = [],
 ): { selected: DatePlanOption[]; onlyOneNote: string | null } {
-  if (options.length === 0) return { selected: [], onlyOneNote: null };
+  if (rawOptions.length === 0) return { selected: [], onlyOneNote: null };
+  // 「还有别的吗」：上一轮给过的排到最后，有新组合就先给新的
+  const avoid = new Set(avoidOptionIds);
+  const options = [
+    ...rawOptions.filter((o) => !avoid.has(o.id)),
+    ...rawOptions.filter((o) => avoid.has(o.id)),
+  ];
 
   const selected: DatePlanOption[] = [];
   const usedRestaurants = new Set<string>();
@@ -619,18 +626,38 @@ function diversifyOptions(
   const minWanted = Math.min(2, maxOptions);
   let filledByShow = false;
   if (selected.length < minWanted && selected.every((o) => o.activities === "both")) {
-    for (const opt of options) {
-      if (selected.length >= maxOptions) break;
-      if (opt.activities !== "both" || selected.includes(opt)) continue;
-      const distinct = selected.every((picked) => {
+    const distinctFrom = (opt: DatePlanOption) =>
+      selected.every((picked) => {
         if (picked.showtime_id === opt.showtime_id) return false;
         if (picked.film_title !== opt.film_title) return true;
         const gap = Math.abs(Date.parse(picked.show_start ?? "") - Date.parse(opt.show_start ?? ""));
         return Number.isFinite(gap) && gap >= 60 * 60_000;
       });
-      if (!distinct) continue;
-      selected.push(opt);
-      filledByShow = true;
+    // 第一遍：先补「还没出现过的片」，让 2–3 套尽量是不同的电影；第二遍再按不同开场补
+    for (const pass of ["new_film", "any"] as const) {
+      for (const opt of options) {
+        if (selected.length >= maxOptions) break;
+        if (opt.activities !== "both" || selected.includes(opt)) continue;
+        if (pass === "new_film" && selected.some((p) => p.film_title === opt.film_title)) continue;
+        if (!distinctFrom(opt)) continue;
+        selected.push(opt);
+        filledByShow = true;
+      }
+    }
+  } else if (selected.length > 1 && selected.every((o) => o.activities === "both")) {
+    // 多家店时：同一部片重复了，就给后面那家换成同店能排上的另一部片
+    for (let i = 1; i < selected.length; i += 1) {
+      const cur = selected[i]!;
+      const filmsBefore = new Set(selected.slice(0, i).map((o) => o.film_title));
+      if (!filmsBefore.has(cur.film_title)) continue;
+      const usedFilms = new Set(selected.map((o) => o.film_title));
+      const swap = options.find(
+        (o) =>
+          o.restaurant_merchant_id === cur.restaurant_merchant_id &&
+          !usedFilms.has(o.film_title) &&
+          !selected.includes(o),
+      );
+      if (swap) selected[i] = swap;
     }
   }
   if (filledByShow && uniqueRestaurants.size === 1) {
@@ -716,7 +743,8 @@ async function tryBuildEatOnly(input: {
     restaurants = restaurants.filter((m) => !isSpicyMerchant(m));
     if (spicy.length > 0) {
       skipped_notes.push(
-        `${spicy.map((m) => `「${m.name}」`).join("")}偏辣，按忌口（不吃辣）没排`,
+        // 不写店名：被忌口排除的店不进任何给模型 / 用户的文字
+        `另有 ${spicy.length} 家偏辣的店按忌口（不吃辣）没排`,
       );
     }
   }
@@ -822,6 +850,7 @@ async function tryBuildEatOnly(input: {
     candidates,
     input.maxOptions,
     req.party_size,
+    req.avoid_option_ids ?? [],
   );
   if (selected.length === 0) {
     if (skipped_notes.some((n) => /坐不下/.test(n))) {
@@ -989,6 +1018,7 @@ async function tryBuildWatchOnly(input: {
     candidates,
     input.maxOptions,
     req.party_size,
+    req.avoid_option_ids ?? [],
   );
   if (selected.length === 0) {
     return {
@@ -1050,7 +1080,8 @@ async function tryBuildBoth(input: {
     restaurants = restaurants.filter((m) => !isSpicyMerchant(m));
     if (spicy.length > 0) {
       skipped_notes.push(
-        `${spicy.map((m) => `「${m.name}」`).join("")}偏辣，按忌口（不吃辣）没排`,
+        // 不写店名：被忌口排除的店不进任何给模型 / 用户的文字
+        `另有 ${spicy.length} 家偏辣的店按忌口（不吃辣）没排`,
       );
     }
   }
@@ -1295,7 +1326,12 @@ async function tryBuildBoth(input: {
     return Date.parse(a.show_start!) - Date.parse(b.show_start!);
   });
 
-  const { selected, onlyOneNote } = diversifyOptions(candidates, maxOptions, req.party_size);
+  const { selected, onlyOneNote } = diversifyOptions(
+    candidates,
+    maxOptions,
+    req.party_size,
+    req.avoid_option_ids ?? [],
+  );
   if (selected.length === 0) {
     if (noSlotCount > 0) suggestions.push("换一家餐厅或换个时段");
     if (noSeatCount > 0) suggestions.push("换一场电影（连座不足）");

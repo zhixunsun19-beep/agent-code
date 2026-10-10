@@ -44,6 +44,7 @@ import {
   sanitizeAssistantReply,
   stripAgentOverreach,
 } from "./reply-sanitize";
+import { scrubExcludedText, type DietaryExclusion } from "./dietary-exclusion";
 import { beijingHmFromIso, hmToMinutes } from "./schedule";
 import {
   ASSISTANT_MERCHANT_TIMEOUT_MS,
@@ -84,6 +85,13 @@ function looksLikeDateRequest(message: string): boolean {
 }
 
 export { looksLikeMenuFollowUp, looksLikePlanConfirm };
+
+/** 「还有别的吗」「换一批」：同样条件，给没出现过的新组合 */
+export function looksLikeMoreOptions(message: string): boolean {
+  return /还有(别的|其他|其它|没有别的)|换(一批|几个|一套|个别的)|别的方案|其他方案|再来(几|一)套|还有吗|有没有别的/.test(
+    message,
+  );
+}
 
 function looksLikeShowtimeLookup(message: string): boolean {
   const normalized = message.replace(/：/g, ":");
@@ -288,36 +296,6 @@ function formatCardsHeadline(input: {
   return parts.join("\n\n");
 }
 
-/**
- * 语气段只能谈已排出的方案：提到方案外的店名（「川味小馆」）或在忌辣时建议换川菜的句子整句去掉。
- * 忌口是硬过滤，文字也不能把被排除的店再推回来。
- */
-export function dropOffPlanSuggestions(
-  text: string,
-  options: DatePlanOption[],
-  requirements: { no_spicy?: boolean; vegetarian?: boolean; no_cilantro?: boolean },
-): string {
-  const known = new Set<string>();
-  for (const o of options) {
-    for (const name of [o.restaurant_name, o.film_title, o.cinema_name]) {
-      if (name) known.add(name);
-    }
-  }
-  const sentences = text.match(/[^。！？!?\n]+[。！？!?]?|\n/g) ?? [text];
-  return sentences
-    .filter((sentence) => {
-      const quoted = [...sentence.matchAll(/[「《]([^」》]+)[」》]/g)].map((m) => m[1]!);
-      if (quoted.some((q) => ![...known].some((k) => k.includes(q) || q.includes(k)))) return false;
-      if (requirements.no_spicy && /川菜|川味|湘菜|火锅|麻辣|辣/.test(sentence) && /换|改|选|可以|推荐|试试/.test(sentence)) {
-        return false;
-      }
-      return true;
-    })
-    .join("")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
-}
-
 function looksLikeFreshPlan(message: string): boolean {
   return /吃饭.*电影|电影.*吃饭|约会|预算\s*\d+/.test(message);
 }
@@ -420,6 +398,8 @@ export async function runDatePlanningChat(input: {
    * cards：前端有方案卡片，回复只写一两句结论，细节只在卡片里出现一次。
    */
   replyStyle?: "full" | "cards";
+  /** 按忌口整家排除的店：不进模型输入，回复里含其名字/菜名的句子删掉 */
+  exclusion?: DietaryExclusion | null;
 }): Promise<DateChatResult> {
   const now = input.now ?? new Date();
   const traceId = input.traceId ?? randomUUID();
@@ -480,7 +460,9 @@ export async function runDatePlanningChat(input: {
   }
 
   const isLookup = looksLikeShowtimeLookup(input.message) || looksLikeHoursLookup(input.message);
-  const isDate = looksLikeDateRequest(input.message) || (Boolean(previous) && isLookup);
+  const wantsMore = Boolean(previous) && priorOptions.length > 0 && looksLikeMoreOptions(input.message);
+  const isDate =
+    looksLikeDateRequest(input.message) || (Boolean(previous) && isLookup) || wantsMore;
 
   if (!isDate && !isLookup) {
     return empty(false);
@@ -511,14 +493,18 @@ export async function runDatePlanningChat(input: {
   };
 
   return finish(async () => {
-    const extracted = await extractRequirements(
-      input.message,
-      input.chatModel,
-      now,
-      metrics,
-      modelTimeoutMs,
-      previous,
-    );
+    // 「还有别的吗」：条件不变，不让模型重猜
+    const extracted =
+      wantsMore && previous
+        ? { requirements: { ...previous }, ask: null, defaultedPartySize: false, defaultedBudget: previous.budget_yuan <= 0 }
+        : await extractRequirements(
+            input.message,
+            input.chatModel,
+            now,
+            metrics,
+            modelTimeoutMs,
+            previous,
+          );
 
     if (!extracted.requirements) {
       // C21f：能默认的都默认了；仍失败则尽量不追问日期/人数
@@ -612,9 +598,11 @@ export async function runDatePlanningChat(input: {
       };
     }
 
+    const shownIds = wantsMore ? priorOptions.map((o) => o.id) : [];
     const alt = await buildDatePlansWithAlternatives({
       client,
-      requirements,
+      // 已给过的方案只在本轮排程里靠后，不存进条件
+      requirements: shownIds.length > 0 ? { ...requirements, avoid_option_ids: shownIds } : requirements,
       now,
     });
     const m = client.metrics;
@@ -642,7 +630,22 @@ export async function runDatePlanningChat(input: {
       });
     }
 
-    // 凌晨说「今晚」：按今天晚上排，并明说
+    if (wantsMore && options.length > 0) {
+      const fresh = options.filter((o) => !shownIds.includes(o.id));
+      if (fresh.length === 0) {
+        reply = "按现在的条件（含忌口），能排的就是刚才那几套了。想换的话可以改时间、换一天或放宽预算。";
+        options = [];
+      } else {
+        // 新组合放前面；卡片只给新的
+        options = fresh;
+        reply =
+          input.replyStyle === "cards"
+            ? `又找了 ${fresh.length} 套新的组合，细节在下面的方案卡片里；看中哪套点「选这套」，或者回我「选方案 N」。`
+            : reply;
+      }
+    }
+
+        // 凌晨说「今晚」：按今天晚上排，并明说
     if (
       options.length > 0 &&
       requirements.evening &&
@@ -682,18 +685,18 @@ export async function runDatePlanningChat(input: {
           {
             system: `现在是 ${formatBeijingNowForPrompt(now)}。用一两句中文解释推荐取舍。不要复述或修改具体时间和价格数字。不要说「演示数据」「演示用」。不要说你没有时钟。不要问用户今天日期。不要输出 Markdown 表格或含 | 的表格行。不要提「摘要」「代码」「接口」「系统」这类词。不要提议替用户订位、锁座、出票或付款，也不要问「要不要重排/改时间」；用户自己会在方案页点按钮。不要提用户没说过的忌口。忌口是硬性要求：只谈下面列出的方案，不要推荐、也不要建议换成任何没列出的餐厅（包括辣的店）。先给结论，不要问句。`,
             history: [],
-            message: `用户说：${input.message}\n已排好的方案：\n${alt.paths.length > 0 ? formatAlternativePathsForReply(alt) : formatPlansForReply(alt.primary)}`,
+            message: scrubExcludedText(
+              `用户说：${input.message}\n已排好的方案：\n${alt.paths.length > 0 ? formatAlternativePathsForReply(alt) : formatPlansForReply(alt.primary)}`,
+              input.exclusion,
+            ),
           },
           Math.min(modelTimeoutMs, deadline - Date.now()),
           metrics,
           true,
         );
         if (explain.content.trim()) {
-          let tone = dropOffPlanSuggestions(
-            stripAgentOverreach(explain.content.trim()),
-            options,
-            requirements,
-          );
+          // 结构化排除：含被排除店名 / 菜名的句子整句删
+          let tone = scrubExcludedText(stripAgentOverreach(explain.content.trim()), input.exclusion);
           // 模型常瞎说「两套路」；实际只有一条替代路时删掉这种话
           if (alt.paths.length < 2) {
             tone = tone
@@ -752,7 +755,7 @@ export async function runDatePlanningChat(input: {
     }
 
     return {
-      reply: finalizeReply(reply),
+      reply: finalizeReply(scrubExcludedText(reply, input.exclusion)),
       traceId,
       conversationId,
       requirements,

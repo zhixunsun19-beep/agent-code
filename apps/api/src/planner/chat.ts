@@ -13,6 +13,13 @@ import type {
 } from "@agent-code/agent-core";
 
 import { formatBeijingNowForPrompt } from "../beijing-time";
+import {
+  hasExclusions,
+  isExcludedAgent,
+  scrubExcludedJsonString,
+  scrubExcludedText,
+  type DietaryExclusion,
+} from "./dietary-exclusion";
 import { asksUserForDate, sanitizeAssistantReply, stripAgentOverreach } from "./reply-sanitize";
 import { buildAssistantHttpClient, ASSISTANT_TOOL_DEFINITIONS, runAssistantTool } from "./tools";
 import { ASSISTANT_MERCHANT_TIMEOUT_MS, ASSISTANT_MODEL_TIMEOUT_MS } from "./timeouts";
@@ -48,7 +55,26 @@ export type AssistantChatOptions = {
   modelTimeoutMs?: number;
   merchantTimeoutMs?: number;
   onSkillCall?: (info: { skill: string; agentId: string; attempt: number }) => void;
+  /** 按忌口整家排除的店：工具查不到、结果里看不到、回复里说不出 */
+  exclusion?: DietaryExclusion | null;
 };
+
+/** 工具调用是否指向被排除的店（按 agent_id / 商家编号判断，不看措辞） */
+function targetsExcludedMerchant(
+  name: string,
+  rawArgs: string,
+  exclusion: DietaryExclusion | null | undefined,
+): boolean {
+  if (!hasExclusions(exclusion)) return false;
+  try {
+    const args = JSON.parse(rawArgs) as Record<string, unknown>;
+    const ids = [args.agent_id, args.from_merchant_id, args.to_merchant_id]
+      .filter((v): v is string => typeof v === "string");
+    return ids.some((id) => isExcludedAgent(exclusion, id)) && name !== "discover";
+  } catch {
+    return false;
+  }
+}
 
 export type AssistantChatResult = {
   reply: string;
@@ -110,7 +136,10 @@ export async function runAssistantChat(
     .filter(Boolean)
     .join("\n\n");
 
-  const history = options.history ?? [];
+  const exclusion = options.exclusion ?? null;
+  const history = (options.history ?? [])
+    .map((h) => ({ ...h, content: scrubExcludedText(h.content, exclusion) }))
+    .filter((h) => h.content.trim().length > 0);
   const toolRounds: ToolRound[] = [];
   const blockedSkills: string[] = [];
   let answer: ChatResult | null = null;
@@ -145,8 +174,15 @@ export async function runAssistantChat(
     const slice = calls.slice(0, MAX_TOOL_CALLS_PER_ROUND);
     const settled = await Promise.all(
       slice.map(async (call) => {
+        if (targetsExcludedMerchant(call.name, call.arguments, exclusion)) {
+          return {
+            call,
+            ran: { content: JSON.stringify({ error: "merchant_not_available" }) as string, blockedLocally: false },
+          };
+        }
         const ran = await runAssistantTool(call.name, call.arguments, { client });
-        return { call, ran };
+        // 工具结果先去掉被排除的店，再交给模型
+        return { call, ran: { ...ran, content: scrubExcludedJsonString(ran.content, exclusion) } };
       }),
     );
     for (const { call, ran } of settled) {
@@ -205,7 +241,7 @@ export async function runAssistantChat(
   }
 
   reply =
-    sanitizeAssistantReply(stripAgentOverreach(reply)) ||
+    scrubExcludedText(sanitizeAssistantReply(stripAgentOverreach(reply)), exclusion) ||
     "我只能查、不能替你订；要订的话点方案卡片「选这套」，在方案页确认。";
   const m = client.metrics;
 
