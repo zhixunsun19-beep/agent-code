@@ -54,6 +54,12 @@ export type PlanRoutesOptions = {
   }) => Promise<void>;
 };
 
+/** note 列有时存的是联系人 JSON（草稿阶段），不能原样给用户看 */
+function readableNote(note: string | null): string | null {
+  if (!note) return null;
+  return note.trim().startsWith("{") ? null : note;
+}
+
 function resolveRepoRoot(explicit?: string): string {
   if (explicit) return explicit;
   return path.resolve(process.cwd(), "../..");
@@ -399,6 +405,7 @@ export function registerAssistantPlanRoutes(
       }
 
       let status = plan.status;
+      let partialNote: string | null = null;
       const activities = (selected as DatePlanOption | null)?.activities ?? "both";
       const fullyArranged =
         activities === "eat_only"
@@ -440,17 +447,27 @@ export function registerAssistantPlanRoutes(
             ["cancelled", "expired", "refunded"].includes(ticket_status));
         if (oneOk && oneBad) {
           status = "partial_failed";
+          partialNote =
+            reservation_status === "confirmed"
+              ? ticket_status === "refunded"
+                ? "电影票已退，餐厅订位还在"
+                : "电影票未确认或已取消，餐厅订位还在"
+              : "订位未确认或已取消，电影票还在";
           await db
             .update(assistantPlans)
-            .set({
-              status: "partial_failed",
-              updatedAt: now(),
-              note:
-                reservation_status === "confirmed"
-                  ? "电影票未确认或已取消"
-                  : "订位未确认或已取消",
-            })
+            .set({ status: "partial_failed", updatedAt: now(), note: partialNote })
             .where(eq(assistantPlans.id, plan.id));
+        }
+      }
+
+      if (status === "partial_failed" && !partialNote) {
+        // 按此刻的真实状态描述，不复读旧备注
+        if (reservation_status === "confirmed" && ticket_status === "refunded") {
+          partialNote = "电影票已退，餐厅订位还在";
+        } else if (reservation_status === "confirmed") {
+          partialNote = "电影票未确认或已取消，餐厅订位还在";
+        } else if (ticket_status === "issued") {
+          partialNote = "订位未确认或已取消，电影票还在";
         }
       }
 
@@ -469,13 +486,13 @@ export function registerAssistantPlanRoutes(
         payment_status,
         refund_cents: refreshedRefundCents,
         pickup_code,
-        note: plan.note,
+        note: partialNote ?? readableNote(plan.note),
         arranged: status === "arranged",
         message:
           status === "arranged"
             ? "约会安排好了"
             : status === "partial_failed"
-              ? plan.note ?? "有一项未完成"
+              ? partialNote ?? readableNote(plan.note) ?? "有一项未完成"
               : null,
       });
     },
