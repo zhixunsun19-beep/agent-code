@@ -245,9 +245,16 @@ export async function preparePersonalTurn(
   const text = input.message.trim();
 
   if (pending && YES_MEMORY.test(text)) {
-    await db.insert(personalMemories).values({ clientId, content: pending });
+    // 只有库里真写进一行，才说「记下了」
+    const saved = await db
+      .insert(personalMemories)
+      .values({ clientId, content: pending })
+      .returning({ id: personalMemories.id });
     setPendingMemory(input.conversationId, null);
-    return { shortCircuitReply: `记下了：${pending}。` };
+    if (saved.length === 0) {
+      return { shortCircuitReply: "这条没记上，你可以到「我的资料 → 记住的事」里手动加。" };
+    }
+    return { shortCircuitReply: `记下了：${pending}。在「我的资料 → 记住的事」里能看到。` };
   }
   if (pending && NO_MEMORY.test(text)) {
     setPendingMemory(input.conversationId, null);

@@ -88,9 +88,17 @@ const OVERREACH_SENTENCE =
   /(要|需要|要不要|是否需要)我.{0,10}(订位|订座|订好|预订|锁座|锁.{0,3}票|出票|下单|付款|扣款|退票|代付)|我(现在|这就|马上|可以|来|先)?(帮你|替你|给你)(订|预订|锁|出票|下单|付|扣|退)|(重排|重新排|改排).{0,4}(吗|？|\?)/;
 const DEV_PHRASE = /用代码算好了?|按公开接口查完、?|摘要里的?|方案摘要|代码算|接口返回/g;
 
+/**
+ * 模型不能自己说「记下了」：记住一件事只走代码路径（问过「要我记住吗」、用户说了「记」、
+ * 库里真写进一行）后由代码回复。模型嘴上的「记住了」一律删掉。
+ */
+const MEMORY_CLAIM = /记下了|记住了|已记住|已经记(住|下)|帮你记(住|下)|我会记(住|得)|存进(资料|记忆)/;
+
 export function stripAgentOverreach(text: string): string {
   const sentences = text.split(/(?<=[。！？!?\n])/);
-  const kept = sentences.filter((sentence) => !OVERREACH_SENTENCE.test(sentence));
+  const kept = sentences.filter(
+    (sentence) => !OVERREACH_SENTENCE.test(sentence) && !MEMORY_CLAIM.test(sentence),
+  );
   return kept.join("").replace(DEV_PHRASE, "").replace(/\n{3,}/g, "\n\n").trim();
 }
 

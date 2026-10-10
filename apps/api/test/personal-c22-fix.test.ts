@@ -489,3 +489,10 @@ describe("被忌口排除的店：结构化排除，模型看不到、回复里�
     expect(films.size).toBeGreaterThanOrEqual(Math.min(2, first.options.length));
   });
 });
+
+describe("没写进库就不能说「记住了」", () => {
+  it("模型自己说的「记住了 / 记下了」整句删掉", () => {
+    const out = stripAgentOverreach("好的，记住了你不吃香菜。示例日料很稳。我会记得下次避开。");
+    expect(out).toBe("示例日料很稳。");
+  });
+});

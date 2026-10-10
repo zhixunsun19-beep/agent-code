@@ -104,7 +104,14 @@ export function PersonalChatClient() {
       )
         .then(async (r) => {
           if (r.status === 404) {
+            // 服务端已经没有这段对话（被清理过）：本页缓存的旧聊天也一起清掉，免得留着过期的话
             writeConversationId(null);
+            setHistory([]);
+            try {
+              sessionStorage.removeItem(HISTORY_KEY);
+            } catch {
+              // ignore
+            }
             return null;
           }
           return r.ok ? ((await r.json()) as StoredConversation) : null;
