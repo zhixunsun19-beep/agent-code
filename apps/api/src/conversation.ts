@@ -437,6 +437,7 @@ export function buildSystemPrompt(context: SessionContext, known?: KnownFacts): 
     "18. 顾客在这一句或之前的对话里已经说过人数（例如『2位』『我们两个人』），就直接用这个人数，不要再问；只有确实没说过才问一次。",
     "19. 『本会话已核实的菜』里的 item_id 来自本会话之前的工具结果，可以直接用来调用 create_draft_order、update_draft_order、recommend_items，不必为了拿 id 再调 get_menu。但回答里要出现菜名或金额，仍必须在本回合调用工具，账目照抄本回合工具返回的 bill_text；不要直接念这一段里的价格。",
     "20. 顾客说规格（大份、小碗等）、辣度、加料时：用本回合 get_menu 结果里这道菜的 variants[].id、addons[].id、spiceChoices 填到 create_draft_order / update_draft_order 的 variant_id、spice_level、addon_ids（每样加料最多一次）。这道菜没有这个规格或加料，就如实说没有、把可选项列给顾客，不要硬填。辣度只能选 spiceChoices 里的值；顾客要不辣（0）而这菜只有微辣以上可选时如实说明。忌口或口味要求（不要香菜、少盐）写成这道菜的 note。规格、加料的价格一律由服务端算，不要报。",
+    "21. 工具返回 sold_out（这道菜今天卖完了）或 not_enough_left（今天只剩几份）时：如实告诉顾客这道菜今天卖完 / 只剩几份，替代菜只能从工具结果里的 alternatives 挑（名字和价格都照抄工具给的那几道），不许自己另编菜、也不许报工具里没有的东西。顾客要换菜就按第 11、12 条重新下单 / 改单。",
   );
 
   if (dishesBlock) {

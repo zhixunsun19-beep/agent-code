@@ -35,6 +35,10 @@ type MenuItem = {
   addons?: MenuItemAddon[];
   /** 这道菜可选的辣度；空数组 / 不传 = 不能选 */
   spiceChoices?: number[];
+  /** C23b：今天卖完了（变灰 + 标「今日售罄」） */
+  soldOut?: boolean;
+  /** C23b：今天还剩几份；不限量为 null */
+  remainingToday?: number | null;
 };
 
 type MenuCategory = {
@@ -260,10 +264,33 @@ export function LandingView({ code }: { code: ResolvedCode }) {
                       <h3 className="mb-2 text-sm font-medium text-neutral-800">{category.name}</h3>
                       <ul className="space-y-3">
                         {category.items.map((item) => (
-                          <li key={item.id} className="border-b border-neutral-100 pb-3 last:border-0">
+                          <li
+                            key={item.id}
+                            className={`border-b border-neutral-100 pb-3 last:border-0${
+                              item.soldOut ? " opacity-50" : ""
+                            }`}
+                          >
                             <div className="flex items-baseline justify-between gap-2">
-                              <p className="text-sm font-medium text-neutral-900">{item.name}</p>
-                              <p className="shrink-0 text-sm text-neutral-800">{formatYuan(item.priceCents)} 元</p>
+                              <p
+                                className={`text-sm font-medium ${
+                                  item.soldOut ? "text-neutral-400 line-through" : "text-neutral-900"
+                                }`}
+                              >
+                                {item.name}
+                              </p>
+                              <p className="shrink-0 text-sm text-neutral-800">
+                                {formatYuan(item.priceCents)} 元
+                                {/* C23b：售罄变灰标「今日售罄」；份数不多时提示还剩几份 */}
+                                {item.soldOut ? (
+                                  <span className="ml-1 text-xs text-neutral-500">今日售罄</span>
+                                ) : item.remainingToday !== null && item.remainingToday !== undefined ? (
+                                  item.remainingToday <= 5 ? (
+                                    <span className="ml-1 text-xs text-amber-600">
+                                      今日仅剩 {item.remainingToday} 份
+                                    </span>
+                                  ) : null
+                                ) : null}
+                              </p>
                             </div>
                             <p className="mt-0.5 text-xs text-neutral-500">
                               {spicyLabel(item.spicyLevel)}

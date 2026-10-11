@@ -124,6 +124,9 @@ export async function handleGetMenu(
             price_cents: addon.priceCents,
           })),
           spice_choices: item.spiceChoices,
+          // C23b：今天卖完的菜照样列出，但带 sold_out: true（外部调用方自己决定要不要展示）
+          sold_out: item.soldOut,
+          remaining_today: item.remainingToday,
         })),
       })),
     },

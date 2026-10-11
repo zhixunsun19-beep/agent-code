@@ -2,6 +2,7 @@ import { messages, toolCalls, type Db } from "@agent-code/db";
 import { and, desc, eq, inArray } from "drizzle-orm";
 
 import { loadPricedItems } from "./recommend";
+import { isSoldOutToday, loadDailyStock, stockBusinessDate } from "./menu-stock";
 
 /** loadKnownFacts 只用到这两个字段，避免和 conversation.ts 循环引用 */
 type KnownFactsContext = {
@@ -602,7 +603,19 @@ export async function loadKnownFacts(
     candidates.map((item) => item.itemId),
   );
   const available = new Set(priced.map((row) => row.id));
-  const verifiedItems = candidates.filter((item) => available.has(item.itemId));
+
+  // C23b：今天卖完的菜不算「已核实的菜」（不给模型它的 id，免得拿它去下单）
+  const dailyStock = await loadDailyStock(
+    db,
+    context.restaurantId,
+    [...available],
+    stockBusinessDate(),
+  );
+  const verifiedItems = candidates.filter(
+    (item) =>
+      available.has(item.itemId) &&
+      !isSoldOutToday(dailyStock.get(item.itemId.toLowerCase())),
+  );
 
   return { partySize, verifiedItems, confirmedOrder: null, submittedOrders: [] };
 }

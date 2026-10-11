@@ -591,6 +591,82 @@ describe("ChatPanel", () => {
     errorSpy.mockRestore();
   });
 
+  it("C23b：菜单里售罄菜变灰标「今日售罄」，份数不多时提示「今日仅剩 N 份」", async () => {
+    stubFetch((url) => {
+      if (typeof url === "string" && url.includes("/menu")) {
+        return jsonResponse(200, {
+          restaurant: { id: "restaurant-1", name: "川味小馆" },
+          currency: "CNY",
+          categories: [
+            {
+              id: "cat-1",
+              name: "热菜",
+              items: [
+                {
+                  id: "item-fish",
+                  name: "水煮鱼",
+                  description: "辣",
+                  priceCents: 8800,
+                  spicyLevel: 3,
+                  tags: [],
+                  variants: [],
+                  addons: [],
+                  spiceChoices: [],
+                  soldOut: true,
+                  remainingToday: null,
+                },
+                {
+                  id: "item-tofu",
+                  name: "麻婆豆腐",
+                  description: "嫩",
+                  priceCents: 2800,
+                  spicyLevel: 2,
+                  tags: [],
+                  variants: [],
+                  addons: [],
+                  spiceChoices: [],
+                  soldOut: false,
+                  remainingToday: 2,
+                },
+              ],
+            },
+          ],
+        });
+      }
+      return jsonResponse(200, { reply: "ok" });
+    });
+
+    render(<LandingView code={baseCode} />);
+    fireEvent.click(screen.getByText("看菜单"));
+
+    expect(await screen.findByText("今日售罄")).toBeDefined();
+    expect(screen.getByText("今日仅剩 2 份")).toBeDefined();
+  });
+
+  it("C23b：确认 409 sold_out 时，气泡说清哪道菜卖完了、能换成什么", async () => {
+    window.localStorage.setItem(SESSION_KEY, "sess-1");
+
+    stubFetch((url) => {
+      if (typeof url === "string" && url.endsWith("/confirm")) {
+        return jsonResponse(409, {
+          error: "sold_out",
+          items: [{ item_id: "item-fish", name: "水煮鱼", remaining: 0 }],
+          alternatives: [{ item_id: "item-chicken", name: "辣子鸡", price_cents: 5800 }],
+        });
+      }
+      return jsonResponse(200, { reply: "请点确认下单", draft_order: SAMPLE_DRAFT });
+    });
+
+    render(<LandingView code={baseCode} />);
+    typeAndSend("下单");
+
+    expect(await screen.findByText("确认下单")).toBeDefined();
+    fireEvent.click(screen.getByText("确认下单"));
+
+    expect(await screen.findByText(/有菜刚卖完了：水煮鱼/)).toBeDefined();
+    expect(screen.getByText(/可以跟助手说换成 辣子鸡/)).toBeDefined();
+  });
+
   it("确认 409 后按钮变灰不能再点", async () => {
     window.localStorage.setItem(SESSION_KEY, "sess-1");
 

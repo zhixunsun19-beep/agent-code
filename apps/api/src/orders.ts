@@ -115,6 +115,16 @@ export function registerOrderRoutes(app: FastifyInstance, options: { db: Db }): 
         return;
       }
 
+      // C23b：确认那一刻有菜卖完 / 份数不够 —— 整单没成，份数一份没扣
+      if (confirmed.status === "sold_out") {
+        reply.code(409).send({
+          error: "sold_out",
+          items: confirmed.items,
+          alternatives: confirmed.alternatives,
+        });
+        return;
+      }
+
       reply.send({ order: confirmed.order });
     },
   );

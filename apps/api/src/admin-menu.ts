@@ -11,6 +11,14 @@ import {
 import { and, asc, eq, inArray } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 
+import {
+  isSoldOutToday,
+  loadDailyStock,
+  remainingOf,
+  setDailyStock,
+  stockBusinessDate,
+} from "./menu-stock";
+
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** 种子店默认 restaurantId（川味小馆） */
@@ -51,6 +59,12 @@ export type AdminMenuItemRow = {
   spice_choices: number[];
   variants: AdminMenuVariant[];
   addons: AdminMenuAddon[];
+  /** C23b：今天卖完了吗（手动售罄 或 份数卖到 0） */
+  sold_out_today: boolean;
+  /** C23b：今天还剩几份；不限量为 null */
+  remaining_today: number | null;
+  /** C23b：今天已卖份数 */
+  sold_today: number;
 };
 
 export type AdminMenuCategoryRow = {
@@ -141,6 +155,10 @@ export async function listAdminMenu(
   // C23a：规格 / 加料（**含已停用的**，后台要能编辑和恢复）
   const itemIds = items.map((row) => row.id);
 
+  // C23b：今天的售卖情况（售罄 / 剩余 / 已卖）
+  const businessDate = stockBusinessDate();
+  const dailyStock = await loadDailyStock(db, restaurantId, itemIds, businessDate);
+
   const variantRows =
     itemIds.length > 0
       ? await db
@@ -222,6 +240,9 @@ export async function listAdminMenu(
       spice_choices: [...row.spiceChoices].sort((a, b) => a - b),
       variants: variantsByItem.get(row.id) ?? [],
       addons: addonsByItem.get(row.id) ?? [],
+      sold_out_today: isSoldOutToday(dailyStock.get(row.id.toLowerCase())),
+      remaining_today: remainingOf(dailyStock.get(row.id.toLowerCase())),
+      sold_today: dailyStock.get(row.id.toLowerCase())?.sold ?? 0,
     })),
   };
 }
@@ -980,6 +1001,71 @@ export function registerAdminMenuRoutes(scope: FastifyInstance, options: { db: D
       }
 
       reply.send({ item: result.item });
+    },
+  );
+
+  // C23b：设置某道菜今天的售罄状态 / 剩余份数
+  scope.put<{
+    Params: { id: string };
+    Body: {
+      restaurantId?: string;
+      sold_out?: boolean;
+      remaining_today?: number | null;
+    };
+  }>(
+    "/menu/items/:id/stock",
+    {
+      schema: {
+        params: {
+          type: "object",
+          required: ["id"],
+          additionalProperties: false,
+          properties: { id: { type: "string", format: "uuid" } },
+        },
+        body: {
+          type: "object",
+          additionalProperties: false,
+          minProperties: 1,
+          properties: {
+            restaurantId: { type: "string", format: "uuid" },
+            sold_out: { type: "boolean" },
+            remaining_today: { type: ["integer", "null"], minimum: 0, maximum: 9999 },
+          },
+        },
+      },
+    },
+    async (request, reply) => {
+      const restaurantId = request.body.restaurantId ?? DEFAULT_SEED_RESTAURANT_ID;
+      const result = await setDailyStock(
+        db,
+        request.params.id,
+        restaurantId,
+        stockBusinessDate(),
+        {
+          soldOut: request.body.sold_out,
+          remainingToday: request.body.remaining_today,
+        },
+      );
+
+      if (result.status === "invalid_request") {
+        reply.code(400).send({ error: "invalid_request" });
+        return;
+      }
+
+      if (result.status === "not_found") {
+        reply.code(404).send({ error: "menu_item_not_found" });
+        return;
+      }
+
+      const menu = await listAdminMenu(db, restaurantId);
+      const item = menu?.items.find((row) => row.id === request.params.id);
+
+      if (!item) {
+        reply.code(404).send({ error: "menu_item_not_found" });
+        return;
+      }
+
+      reply.send({ item });
     },
   );
 }

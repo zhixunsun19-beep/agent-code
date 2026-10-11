@@ -247,7 +247,7 @@ describe("GET /api/codes/:codeId/menu", () => {
     expect(byName.get("水煮鱼")?.priceCents).toBe(8800);
   });
 
-  it("菜品字段正好 9 个（C23a 加了规格/加料/可选辣度），响应里没有内部字段", async () => {
+  it("菜品字段正好 11 个（C23a 规格/加料/辣度 + C23b 售罄/剩余），响应里没有内部字段", async () => {
     const response = await requestMenuByCode("AC-T00001");
     const body = response.json();
 
@@ -258,6 +258,8 @@ describe("GET /api/codes/:codeId/menu", () => {
         "id",
         "name",
         "priceCents",
+        "remainingToday",
+        "soldOut",
         "spiceChoices",
         "spicyLevel",
         "tags",

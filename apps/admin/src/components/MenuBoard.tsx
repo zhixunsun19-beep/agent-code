@@ -42,6 +42,10 @@ type AdminMenuItem = {
   spice_choices: number[];
   variants: AdminMenuVariant[];
   addons: AdminMenuAddon[];
+  /** C23b：今天的售卖情况 */
+  sold_out_today: boolean;
+  remaining_today: number | null;
+  sold_today: number;
 };
 
 type AdminMenuCategory = {
@@ -117,6 +121,10 @@ export function MenuBoard() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [edit, setEdit] = useState<EditState | null>(null);
   const [optionsEdit, setOptionsEdit] = useState<OptionsEdit | null>(null);
+  /** C23b：「今天还剩几份」编辑中 */
+  const [stockEdit, setStockEdit] = useState<{ itemId: string; itemName: string; remaining: string } | null>(
+    null,
+  );
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState("");
   const [newPriceYuan, setNewPriceYuan] = useState("");
@@ -377,6 +385,73 @@ export function MenuBoard() {
     }
   }
 
+  /** C23b：设置某道菜今天的售罄状态 / 剩余份数（remaining_today: null = 不限量） */
+  async function putStock(itemId: string, body: Record<string, unknown>) {
+    const currentToken = tokenRef.current;
+    if (!currentToken) {
+      return null;
+    }
+
+    try {
+      const response = await fetch(`/api/admin/menu/items/${itemId}/stock`, {
+        method: "PUT",
+        headers: {
+          Authorization: `Bearer ${currentToken}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify(body),
+      });
+
+      if (response.status === 401) {
+        handleClear();
+        setErrorMessage("口令错误或已失效，请重新输入");
+        return null;
+      }
+
+      if (response.status === 400) {
+        setErrorMessage("份数必须是 0–9999 的整数");
+        return null;
+      }
+
+      if (!response.ok) {
+        setErrorMessage("保存失败");
+        return null;
+      }
+
+      const payload = (await response.json()) as { item: AdminMenuItem };
+      setItems((prev) => prev.map((row) => (row.id === itemId ? payload.item : row)));
+      setErrorMessage(null);
+      return payload.item;
+    } catch {
+      setErrorMessage("网络异常");
+      return null;
+    }
+  }
+
+  async function toggleSoldOut(item: AdminMenuItem) {
+    await putStock(item.id, { sold_out: !item.sold_out_today });
+  }
+
+  /** 保存「今天还剩几份」；传 null = 不限量 */
+  async function saveRemaining(value: number | null) {
+    if (!stockEdit) {
+      return;
+    }
+
+    if (value !== null) {
+      if (!Number.isInteger(value) || value < 0 || value > 9999) {
+        setErrorMessage("份数必须是 0–9999 的整数");
+        return;
+      }
+    }
+
+    const saved = await putStock(stockEdit.itemId, { remaining_today: value });
+
+    if (saved) {
+      setStockEdit(null);
+    }
+  }
+
   async function createItem(event: FormEvent) {
     event.preventDefault();
     const currentToken = tokenRef.current;
@@ -464,6 +539,8 @@ export function MenuBoard() {
       </main>
     );
   }
+
+  const stockRow = stockEdit ? items.find((row) => row.id === stockEdit.itemId) : undefined;
 
   return (
     <main className="mx-auto min-h-screen max-w-4xl px-6 py-8">
@@ -556,8 +633,19 @@ export function MenuBoard() {
                     </div>
                   ) : (
                     <div>
-                      <p className="font-medium text-zinc-50">{item.name}</p>
+                      <p className="font-medium text-zinc-50">
+                        {item.name}
+                        {item.sold_out_today ? (
+                          <span className="ml-2 rounded bg-amber-900/60 px-1.5 py-0.5 text-xs text-amber-300">
+                            今日售罄
+                          </span>
+                        ) : null}
+                      </p>
                       <p className="mt-1 text-xs text-zinc-500">{item.description || "—"}</p>
+                      <p className="mt-1 text-xs text-zinc-400">
+                        今天已卖 {item.sold_today} 份 ·{" "}
+                        {item.remaining_today === null ? "不限" : `剩 ${item.remaining_today} 份`}
+                      </p>
                     </div>
                   )}
                 </td>
@@ -620,6 +708,28 @@ export function MenuBoard() {
                       className="rounded border border-zinc-600 px-2 py-1 text-xs"
                     >
                       规格/加料
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void toggleSoldOut(item);
+                      }}
+                      className="rounded border border-zinc-600 px-2 py-1 text-xs"
+                    >
+                      {item.sold_out_today ? "恢复供应" : "今日售罄"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setStockEdit({
+                          itemId: item.id,
+                          itemName: item.name,
+                          remaining: item.remaining_today === null ? "" : String(item.remaining_today),
+                        })
+                      }
+                      className="rounded border border-zinc-600 px-2 py-1 text-xs"
+                    >
+                      今日份数
                     </button>
                     <button
                       type="button"
@@ -870,6 +980,59 @@ export function MenuBoard() {
           >
             保存选项
           </button>
+        </section>
+      ) : null}
+
+      {stockEdit ? (
+        <section className="mt-6 rounded border border-zinc-700 p-4">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-sm font-medium text-zinc-100">今日份数：{stockEdit.itemName}</h2>
+            <button
+              type="button"
+              onClick={() => setStockEdit(null)}
+              className="rounded border border-zinc-700 px-2 py-1 text-xs text-zinc-300"
+            >
+              关闭
+            </button>
+          </div>
+
+          <p className="mb-3 text-xs text-zinc-400">
+            今天已卖 {stockRow?.sold_today ?? 0} 份 ·{" "}
+            {stockRow?.remaining_today === null || stockRow?.remaining_today === undefined
+              ? "不限"
+              : `剩 ${stockRow.remaining_today} 份`}
+            {stockRow?.sold_out_today ? "（今日售罄）" : ""}
+          </p>
+
+          <div className="flex flex-wrap items-end gap-3">
+            <label className="flex flex-col gap-1 text-sm text-zinc-300">
+              今天还剩几份
+              <input
+                value={stockEdit.remaining}
+                onChange={(event) => setStockEdit({ ...stockEdit, remaining: event.target.value })}
+                placeholder="份数"
+                className="w-24 rounded border border-zinc-700 bg-zinc-900 px-2 py-1.5 text-zinc-50"
+              />
+            </label>
+            <button
+              type="button"
+              onClick={() => {
+                void saveRemaining(Number(stockEdit.remaining));
+              }}
+              className="rounded bg-zinc-100 px-3 py-1.5 text-sm font-medium text-zinc-900"
+            >
+              保存
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                void saveRemaining(null);
+              }}
+              className="rounded border border-zinc-600 px-3 py-1.5 text-sm text-zinc-300"
+            >
+              不限
+            </button>
+          </div>
         </section>
       ) : null}
     </main>

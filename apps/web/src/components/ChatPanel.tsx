@@ -17,6 +17,25 @@ const RESTAURANT_CLOSED_REPLY = "餐厅现在休息中，暂时不能下单";
 const ORDER_ALREADY_CONFIRMED_REPLY = "请先点『提交给厨房』或取消当前确认单，再另开新单";
 const ALREADY_SUBMITTED_REPLY = "这份订单已经提交给厨房了";
 
+/** C23b：确认时被「今日售罄 / 份数不够」拦下 —— 菜名和替代菜都来自服务端返回体 */
+function soldOutReply(payload: Record<string, unknown>): string {
+  const names = (Array.isArray(payload.items) ? payload.items : [])
+    .map((item) => (item && typeof item === "object" ? (item as { name?: unknown }).name : undefined))
+    .filter((name): name is string => typeof name === "string" && name !== "");
+
+  const alternatives = (Array.isArray(payload.alternatives) ? payload.alternatives : [])
+    .map((item) => (item && typeof item === "object" ? (item as { name?: unknown }).name : undefined))
+    .filter((name): name is string => typeof name === "string" && name !== "");
+
+  const who = names.length > 0 ? names.join("、") : "有菜";
+  const tip =
+    alternatives.length > 0
+      ? `可以跟助手说换成 ${alternatives.slice(0, 3).join("、")}`
+      : "可以跟助手说换别的";
+
+  return `有菜刚卖完了：${who}。${tip}`;
+}
+
 type ChatBubble = {
   key: number;
   role: "user" | "assistant";
@@ -461,6 +480,13 @@ export const ChatPanel = forwardRef<ChatPanelHandle, { codeId: string; greeting:
         if (payload.error === "order_cancelled") {
           setDraftOrder(null);
           addBubble("assistant", ORDER_CANCELLED_REPLY);
+          return;
+        }
+
+        // C23b：有菜今天卖完了 / 份数不够 —— 说清是哪道菜、能换成什么，让顾客通过聊天改单
+        if (payload.error === "sold_out") {
+          setConfirmBlocked(true);
+          addBubble("assistant", soldOutReply(payload));
           return;
         }
 

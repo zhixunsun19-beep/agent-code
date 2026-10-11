@@ -291,8 +291,9 @@ describe("工具调用：正常路径", () => {
     expect(rows[0]?.errorCode).toBeNull();
     expect(rows[0]?.arguments).toEqual({});
 
-    // 日志里的 output 就是交回模型的那份内容
-    expect(rows[0]?.output).toEqual(await getRestaurantMenu(db, restaurantId));
+    // 日志里的 output 就是交回模型的那份内容（C23b 起多带一个 sold_out_today：今天卖完的菜名）
+    const menu = await getRestaurantMenu(db, restaurantId, { soldOut: "exclude" });
+    expect(rows[0]?.output).toEqual({ ...menu, sold_out_today: [] });
 
     // 防止 jsonb 被存成字符串
     const [typeofRow] = await db
@@ -324,7 +325,9 @@ describe("工具调用：正常路径", () => {
     expect(results).toHaveLength(1);
 
     const returnedMenu = JSON.parse(results[0] ?? "null");
-    expect(returnedMenu).toEqual(await getRestaurantMenu(db, restaurantId));
+    // C23b：工具结果比菜单多一个 sold_out_today（今天卖完的菜名）
+    const expectedMenu = await getRestaurantMenu(db, restaurantId, { soldOut: "exclude" });
+    expect(returnedMenu).toEqual({ ...expectedMenu, sold_out_today: [] });
 
     const serialized = JSON.stringify(returnedMenu);
     expect(serialized).not.toContain(OTHER_ITEM_NAME);

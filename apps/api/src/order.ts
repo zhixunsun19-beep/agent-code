@@ -4,6 +4,15 @@ import { and, asc, desc, eq, gte, inArray, ne } from "drizzle-orm";
 
 import { isUniqueViolation } from "./admin";
 import {
+  StockConflictError,
+  pickAlternatives,
+  precheckStock,
+  releaseStockForOrder,
+  reserveStockForOrder,
+  stockBusinessDate,
+  type StockAlternative,
+} from "./menu-stock";
+import {
   defaultVariant,
   formatYuan,
   loadItemOptions,
@@ -102,7 +111,7 @@ export const CREATE_DRAFT_ORDER_SCHEMA: Record<string, unknown> = {
 };
 
 export const CREATE_DRAFT_ORDER_DESCRIPTION =
-  "把顾客确认要吃的菜交给服务端生成**草稿订单**。只传 party_size 和菜品 id、份数，不要传任何价格、总价或 status。单价、小计、总价一律由服务端按数据库计算。通过时返回 order_id、status（一定是 draft）、每道菜的 name / unit_price_cents / quantity / subtotal_cents、total_cents，以及 bill_text——回给顾客时账目必须逐字照抄 bill_text，并请顾客点界面上的「确认下单」按钮。在顾客点确认之前，这不是正式订单。顾客说了规格、辣度、加料时，用 get_menu 结果里这道菜的 variants[].id、spiceChoices、addons[].id 填 variant_id、spice_level、addon_ids（每样加料最多一次）；口味或忌口要求写进 note。没有的规格或加料如实说没有、并把可选项列给顾客。本会话已有已提交给厨房的单时仍可再建新草稿（例如饮料另算）。不通过时返回 error：invalid_arguments、item_not_found、draft_exists（本会话已有待确认的草稿，不会替换；要改请用 update_draft_order）、confirm_pending（本会话已有未提交的已确认单，请顾客先点『提交给厨房』或取消后再另开新单）。不要声称已经下单成功。";
+  "把顾客确认要吃的菜交给服务端生成**草稿订单**。只传 party_size 和菜品 id、份数，不要传任何价格、总价或 status。单价、小计、总价一律由服务端按数据库计算。通过时返回 order_id、status（一定是 draft）、每道菜的 name / unit_price_cents / quantity / subtotal_cents、total_cents，以及 bill_text——回给顾客时账目必须逐字照抄 bill_text，并请顾客点界面上的「确认下单」按钮。在顾客点确认之前，这不是正式订单。顾客说了规格、辣度、加料时，用 get_menu 结果里这道菜的 variants[].id、spiceChoices、addons[].id 填 variant_id、spice_level、addon_ids（每样加料最多一次）；口味或忌口要求写进 note。没有的规格或加料如实说没有、并把可选项列给顾客。本会话已有已提交给厨房的单时仍可再建新草稿（例如饮料另算）。不通过时返回 error：invalid_arguments、item_not_found、draft_exists（本会话已有待确认的草稿，不会替换；要改请用 update_draft_order）、confirm_pending（本会话已有未提交的已确认单，请顾客先点『提交给厨房』或取消后再另开新单）、sold_out（这道菜今天卖完了；details.alternatives 是服务端挑好的替代菜，只能从里面选）、not_enough_left（今天只剩 details.remaining 份）。不要声称已经下单成功。";
 
 export const GET_DRAFT_ORDER_SCHEMA: Record<string, unknown> = {
   type: "object",
@@ -144,7 +153,7 @@ export const UPDATE_DRAFT_ORDER_SCHEMA: Record<string, unknown> = {
 };
 
 export const UPDATE_DRAFT_ORDER_DESCRIPTION =
-  "修改本会话当前可改的订单：优先改待确认草稿；没有草稿时，若已确认单仍在确认后 3 分钟可修改窗内，也可整单替换（status 仍为 confirmed）。items 交**改完之后的完整菜单**（没改的菜也要带上，原有备注也要带上）。每项传 item_id、quantity（1–10），以及可选的 variant_id、spice_level、addon_ids、note（规格、辣度、加料 id 来自 get_menu 结果里的 variants[].id、spiceChoices、addons[].id；每样加料最多一次）。不要传 order_id、价格、总价、人数或 status。服务端按当前菜单价格重新计算，返回新的订单和 bill_text——回给顾客时账目必须逐字照抄 bill_text。改草稿时请顾客重新核对后点「确认下单」；改窗内已确认单后无需再确认，可请顾客点「提交给厨房」。备注只是转给后厨的文字，不影响价格和任何规则。不通过时返回 error：invalid_arguments、item_not_found（整单不改）、no_draft、order_locked（已提交给厨房或已超过 3 分钟可修改时间，请顾客找服务员）。不要声称已经下单成功。";
+  "修改本会话当前可改的订单：优先改待确认草稿；没有草稿时，若已确认单仍在确认后 3 分钟可修改窗内，也可整单替换（status 仍为 confirmed）。items 交**改完之后的完整菜单**（没改的菜也要带上，原有备注也要带上）。每项传 item_id、quantity（1–10），以及可选的 variant_id、spice_level、addon_ids、note（规格、辣度、加料 id 来自 get_menu 结果里的 variants[].id、spiceChoices、addons[].id；每样加料最多一次）。不要传 order_id、价格、总价、人数或 status。服务端按当前菜单价格重新计算，返回新的订单和 bill_text——回给顾客时账目必须逐字照抄 bill_text。改草稿时请顾客重新核对后点「确认下单」；改窗内已确认单后无需再确认，可请顾客点「提交给厨房」。备注只是转给后厨的文字，不影响价格和任何规则。不通过时返回 error：invalid_arguments、item_not_found（整单不改）、no_draft、order_locked（已提交给厨房或已超过 3 分钟可修改时间，请顾客找服务员）、sold_out（今天卖完了；details.alternatives 是服务端挑的替代菜）、not_enough_left（今天只剩 details.remaining 份）。不要声称已经下单成功。";
 
 export const CANCEL_DRAFT_ORDER_SCHEMA: Record<string, unknown> = {
   type: "object",
@@ -953,6 +962,7 @@ export async function createDraftOrder(
   db: Db,
   context: ToolContext,
   args: DraftOrderArgs,
+  now: Date = new Date(),
 ): Promise<ToolOutcome> {
   try {
     return await db.transaction(async (tx) => {
@@ -1007,6 +1017,38 @@ export async function createDraftOrder(
 
       if (!priced.ok) {
         return priced.outcome;
+      }
+
+      // C23b：提前检查今日售罄 / 份数（不占份数，最终以确认时扣份为准）
+      const stockCheck = await precheckStock(
+        tx as unknown as Db,
+        context.restaurantId,
+        priced.priced.map((entry) => ({
+          itemId: entry.row.id,
+          name: entry.row.name,
+          quantity: entry.quantity,
+        })),
+        stockBusinessDate(now),
+      );
+
+      if (stockCheck.status === "sold_out") {
+        return {
+          kind: "rejected_rule" as const,
+          errorCode: "sold_out",
+          details: { items: stockCheck.items, alternatives: stockCheck.alternatives },
+        };
+      }
+
+      if (stockCheck.status === "not_enough_left") {
+        return {
+          kind: "rejected_rule" as const,
+          errorCode: "not_enough_left",
+          details: {
+            item_id: stockCheck.item_id,
+            name: stockCheck.name,
+            remaining: stockCheck.remaining,
+          },
+        };
       }
 
       const [created] = await tx
@@ -1233,9 +1275,65 @@ export async function updateDraftOrder(
       note: normalizeNote(args.items[index]?.note),
     }));
 
+    // C23b：提前检查新单里的菜今天还够不够（售罄 / 不够 → 原单一个字段都不动）
+    const stockCheck = await precheckStock(
+      tx as unknown as Db,
+      context.restaurantId,
+      priced.priced.map((entry) => ({
+        itemId: entry.row.id,
+        name: entry.row.name,
+        quantity: entry.quantity,
+      })),
+      stockBusinessDate(now),
+    );
+
+    if (stockCheck.status === "sold_out") {
+      return {
+        kind: "rejected_rule" as const,
+        errorCode: "sold_out",
+        details: { items: stockCheck.items, alternatives: stockCheck.alternatives },
+      };
+    }
+
+    if (stockCheck.status === "not_enough_left") {
+      return {
+        kind: "rejected_rule" as const,
+        errorCode: "not_enough_left",
+        details: {
+          item_id: stockCheck.item_id,
+          name: stockCheck.name,
+          remaining: stockCheck.remaining,
+        },
+      };
+    }
+
+    // C23b：改的是「窗内已确认单」→ 把原单占的份数全部退回、清空 stock_date
+    //（C23d 会让这单退回草稿，等顾客再次确认时重新扣）
+    if (!draft && confirmed) {
+      const [originalOrder] = await tx
+        .select({ stockDate: orders.stockDate })
+        .from(orders)
+        .where(eq(orders.id, target.id))
+        .limit(1);
+      const originalLines = await loadOrderLines(tx as unknown as Db, target.id);
+
+      if (originalOrder?.stockDate && originalLines.length > 0) {
+        await releaseStockForOrder(
+          tx as unknown as Db,
+          context.restaurantId,
+          originalLines.map((line) => ({ itemId: line.menuItemId, quantity: line.quantity })),
+          originalOrder.stockDate,
+          now,
+        );
+      }
+    }
+
     await tx.delete(orderItems).where(eq(orderItems.orderId, target.id));
     await tx.insert(orderItems).values(itemValues(target.id, withNotes));
-    await tx.update(orders).set({ totalCents: priced.totalCents }).where(eq(orders.id, target.id));
+    await tx
+      .update(orders)
+      .set({ totalCents: priced.totalCents, stockDate: null })
+      .where(eq(orders.id, target.id));
 
     const status = draft ? ("draft" as const) : ("confirmed" as const);
 
@@ -1323,6 +1421,25 @@ export async function cancelDraftOrder(
     const lines = await loadOrderLines(tx as unknown as Db, target.id);
     const cancelledAt = now;
 
+    // C23b：取消的是「窗内已确认单」→ 把这一单占的份数按当初那一天退回（草稿不占份数）
+    if (!draft && confirmed) {
+      const [orderRow] = await tx
+        .select({ stockDate: orders.stockDate })
+        .from(orders)
+        .where(eq(orders.id, target.id))
+        .limit(1);
+
+      if (orderRow?.stockDate && lines.length > 0) {
+        await releaseStockForOrder(
+          tx as unknown as Db,
+          context.restaurantId,
+          lines.map((line) => ({ itemId: line.menuItemId, quantity: line.quantity })),
+          orderRow.stockDate,
+          now,
+        );
+      }
+    }
+
     await tx
       .update(orders)
       .set({ status: "cancelled", cancelledAt })
@@ -1357,7 +1474,13 @@ export type ConfirmOrderResult =
   | { status: "confirm_pending" }
   | { status: "restaurant_closed" }
   | { status: "item_unavailable"; item_ids: string[] }
-  | { status: "price_changed"; item_ids: string[] };
+  | { status: "price_changed"; item_ids: string[] }
+  /** C23b：确认那一刻有菜今天卖完了 / 份数不够；整单没猜，份数一份没扣 */
+  | {
+      status: "sold_out";
+      items: Array<{ item_id: string; name: string; remaining: number | null }>;
+      alternatives: StockAlternative[];
+    };
 
 /**
  * 顾客点确认：对照草稿快照和当前菜单，通过才改成正式单。
@@ -1368,13 +1491,18 @@ export async function confirmDraftOrder(
   db: Db,
   sessionId: string,
   orderId: string,
-  options: { restaurantOpen: boolean },
+  options: { restaurantOpen: boolean; now?: Date },
 ): Promise<ConfirmOrderResult> {
   if (!UUID_PATTERN.test(orderId)) {
     return { status: "order_not_found" };
   }
 
-  return db.transaction(async (tx) => {
+  const now = options.now ?? new Date();
+  // 事务里扣份数失败时会抛出去（事务回滚），事务外 catch 用这个餐厅挑替代菜
+  let conflictRestaurantId: string | null = null;
+
+  // 显式写返回类型：末尾挂了 .catch() 之后，回调里的字面量不再有上下文类型，status 会被推成 string
+  return db.transaction(async (tx): Promise<ConfirmOrderResult> => {
     // 先锁会话、再锁订单：和 createDraftOrder 顺序一致，避免死锁
     await tx
       .select({ id: sessions.id })
@@ -1517,9 +1645,29 @@ export async function confirmDraftOrder(
       return { status: "price_changed", item_ids: [...new Set(changed)] };
     }
 
+    // C23b：价格全过了才扣份数。任何一道扣不动 → reserveStockForOrder 抛 StockConflictError
+    // → 整个事务回滚（前面已扣的份数也一起退回去），份数一份都不留。
+    conflictRestaurantId = row.restaurantId;
+    const businessDate = stockBusinessDate(now);
+    const reservedAny = await reserveStockForOrder(
+      tx as unknown as Db,
+      row.restaurantId,
+      lines.map((line) => ({
+        itemId: line.menuItemId,
+        name: line.name,
+        quantity: line.quantity,
+      })),
+      businessDate,
+      now,
+    );
+
     const [updated] = await tx
       .update(orders)
-      .set({ status: "confirmed", confirmedAt: new Date() })
+      .set({
+        status: "confirmed",
+        confirmedAt: now,
+        stockDate: reservedAny ? businessDate : null,
+      })
       .where(and(eq(orders.id, row.id), eq(orders.sessionId, sessionId), eq(orders.status, "draft")))
       .returning({ id: orders.id });
 
@@ -1539,6 +1687,27 @@ export async function confirmDraftOrder(
         lines,
       ),
     };
+  }).catch(async (error: unknown) => {
+    // 事务已经回滚（前面扣的份数也退了）。这里把「份数不够 / 刚售罄」翻成 409 sold_out。
+    if (error instanceof StockConflictError && conflictRestaurantId) {
+      const first = error.conflicts[0];
+
+      const alternatives = first
+        ? await pickAlternatives(db, conflictRestaurantId, first.item_id, stockBusinessDate(now))
+        : [];
+
+      return {
+        status: "sold_out" as const,
+        items: error.conflicts.map((conflict) => ({
+          item_id: conflict.item_id,
+          name: conflict.name,
+          remaining: conflict.remaining,
+        })),
+        alternatives,
+      };
+    }
+
+    throw error;
   });
 }
 

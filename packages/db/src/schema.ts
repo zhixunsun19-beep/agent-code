@@ -2,11 +2,13 @@ import { sql } from 'drizzle-orm';
 import {
   boolean,
   check,
+  date,
   index,
   integer,
   jsonb,
   pgEnum,
   pgTable,
+  primaryKey,
   text,
   timestamp,
   unique,
@@ -550,6 +552,41 @@ export const menuItemAddons = pgTable(
 );
 
 /**
+ * C23b：某道菜**某一天**的售卖情况（估清 / 沽清）。
+ *
+ * - 主键 `(menu_item_id, business_date)`，`business_date` 是**北京日期** —— 第二天自然换行，不用定时任务。
+ * - `quota` 为 null 表示不限份数；`sold` 是当天已卖出的份数。
+ * - `sold_out` 是商家手动标「今日售罄」。
+ * - CHECK 兜底防超卖：`sold <= quota`（quota 不为空时）。扣份数走条件更新，不靠这条 CHECK 判错。
+ */
+export const menuItemDailyStock = pgTable(
+  'menu_item_daily_stock',
+  {
+    menuItemId: uuid('menu_item_id')
+      .notNull()
+      .references(() => menuItems.id, { onDelete: 'restrict' }),
+    businessDate: date('business_date').notNull(),
+    /** null = 不限份数 */
+    quota: integer('quota'),
+    sold: integer('sold').notNull().default(0),
+    soldOut: boolean('sold_out').notNull().default(false),
+    ...timestamps,
+  },
+  (table) => [
+    primaryKey({
+      name: 'menu_item_daily_stock_pkey',
+      columns: [table.menuItemId, table.businessDate],
+    }),
+    check('menu_item_daily_stock_sold_check', sql`${table.sold} >= 0`),
+    check('menu_item_daily_stock_quota_check', sql`${table.quota} is null or ${table.quota} >= 0`),
+    check(
+      'menu_item_daily_stock_sold_le_quota_check',
+      sql`${table.quota} is null or ${table.sold} <= ${table.quota}`,
+    ),
+  ],
+);
+
+/**
  * 订单。模型只能建 status=draft 的草稿；顾客点确认后服务端再核一次价，才改成 confirmed。
  *
  * 一个会话同时最多一张草稿（部分唯一索引）；同时最多一张未提交的 confirmed（由 apps/api 建草稿/确认时锁会话行保证）。
@@ -576,6 +613,11 @@ export const orders = pgTable(
     confirmedAt: timestamp('confirmed_at', { withTimezone: true }),
     cancelledAt: timestamp('cancelled_at', { withTimezone: true }),
     submittedAt: timestamp('submitted_at', { withTimezone: true }),
+    /**
+     * C23b：确认下单时写入当天**北京日期**，这一单占的份数记在那一天。
+     * 取消 / 改单退份数时按它退回同一天。没占份数（不限量的菜）时为 null。
+     */
+    stockDate: date('stock_date'),
     ...timestamps,
   },
   (table) => [
@@ -665,6 +707,8 @@ export type MenuItemVariant = typeof menuItemVariants.$inferSelect;
 export type NewMenuItemVariant = typeof menuItemVariants.$inferInsert;
 export type MenuItemAddon = typeof menuItemAddons.$inferSelect;
 export type NewMenuItemAddon = typeof menuItemAddons.$inferInsert;
+export type MenuItemDailyStock = typeof menuItemDailyStock.$inferSelect;
+export type NewMenuItemDailyStock = typeof menuItemDailyStock.$inferInsert;
 export type Message = typeof messages.$inferSelect;
 export type NewMessage = typeof messages.$inferInsert;
 // 叫 Row 后缀，避免和 agent-core 的 ToolCall 重名
