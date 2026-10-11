@@ -618,6 +618,7 @@ export function renderOrderRecap(order: {
     name: string;
     quantity: number;
     subtotal_cents: number;
+    note?: string;
     variant_name?: string;
     spice_label?: string;
     addons?: OrderAddon[];
@@ -640,7 +641,10 @@ export function renderOrderRecap(order: {
       parts.push(addon.name);
     }
 
-    return `${index + 1}. ${parts.join(" · ")} × ${item.quantity}，${formatYuan(item.subtotal_cents)} 元`;
+    const line = `${index + 1}. ${parts.join(" · ")} × ${item.quantity}，${formatYuan(item.subtotal_cents)} 元`;
+
+    // 备注也是「这一行长什么样」的一部分（和 bill_text 的写法一致）
+    return item.note ? `${line}（备注：${item.note}）` : line;
   });
 
   return [
