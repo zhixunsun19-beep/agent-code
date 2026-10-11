@@ -443,7 +443,7 @@ export async function holdSeats(
         total_cents: created.row.totalCents,
         confirm_url: buildConfirmUrl(input.webBaseUrl, "t", token),
         expires_in_seconds: expiresInSeconds(TICKET_PENDING_TTL_MS),
-        note: "演示用，不收费",
+        note: "用虚拟币付，不是真钱",
         id_notes: notes,
         accessible_notes: accessibleNotes,
         ...(created.deduped ? { deduped: true } : {}),
@@ -498,8 +498,86 @@ export async function getTicketStatusForClient(
   if (row.exchangeFromOrderId) {
     body.exchange_from_order_id = row.exchangeFromOrderId;
   }
+  body.payment_status = row.paymentStatus;
+  body.paid_cents = row.paymentStatus === "paid_virtual" ? row.totalCents : 0;
+  body.refund_cents =
+    row.status === "refunded" && row.paymentStatus === "paid_virtual" ? row.totalCents : 0;
 
   return { status: 200, body };
+}
+
+/** 已出票、未付款的订单记一笔虚拟付款。金额必须等于服务端票价。同一防重复编号只记一次。 */
+export async function submitVirtualPayment(
+  db: Db,
+  input: {
+    orderId: string;
+    clientId: string;
+    amountCents: number;
+    idempotencyKey: string;
+    now?: Date;
+  },
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  const now = input.now ?? new Date();
+  const key = input.idempotencyKey.trim();
+  if (!key || key.length > 120 || !Number.isInteger(input.amountCents)) {
+    return { status: 400, body: { error: "invalid_arguments" } };
+  }
+
+  return db.transaction(async (tx) => {
+    const [row] = await tx
+      .select()
+      .from(ticketOrders)
+      .where(eq(ticketOrders.id, input.orderId))
+      .limit(1);
+    if (!row || row.sourceClientId !== input.clientId) {
+      return { status: 404, body: { error: "ticket_order_not_found" } };
+    }
+    if (row.paymentStatus === "paid_virtual" && row.paymentIdempotencyKey === key) {
+      return {
+        status: 200,
+        body: {
+          order_id: row.id,
+          payment_status: "paid_virtual",
+          amount_cents: row.totalCents,
+          currency: "虚拟币",
+          deduped: true,
+        },
+      };
+    }
+    if (row.status !== "issued") {
+      return { status: 409, body: { error: "ticket_not_confirmed" } };
+    }
+    if (row.paymentStatus !== "unpaid") {
+      return { status: 409, body: { error: "already_paid" } };
+    }
+    if (input.amountCents !== row.totalCents) {
+      return { status: 400, body: { error: "amount_mismatch", server_amount_cents: row.totalCents } };
+    }
+
+    const [updated] = await tx
+      .update(ticketOrders)
+      .set({
+        paymentStatus: "paid_virtual",
+        paymentIdempotencyKey: key,
+        paidAt: now,
+        updatedAt: now,
+      })
+      .where(and(eq(ticketOrders.id, row.id), eq(ticketOrders.paymentStatus, "unpaid")))
+      .returning();
+    if (!updated) {
+      return { status: 409, body: { error: "already_paid" } };
+    }
+    return {
+      status: 200,
+      body: {
+        order_id: updated.id,
+        payment_status: "paid_virtual",
+        amount_cents: updated.totalCents,
+        currency: "虚拟币",
+        deduped: false,
+      },
+    };
+  });
 }
 
 export type TicketOrderConfirmView = {
@@ -513,6 +591,49 @@ export type TicketOrderConfirmView = {
   format: string;
   ratingNote: string;
 };
+
+/** 按订单编号取完整展示信息（影院、影片、影厅、场次）；退票 / 改签确认页也用 */
+export async function loadTicketOrderDetailById(
+  db: Db,
+  orderId: string,
+): Promise<TicketOrderConfirmView | null> {
+  const [matched] = await db
+    .select({
+      order: ticketOrders,
+      cinemaName: cinemas.name,
+      filmTitle: films.title,
+      ratingNote: films.ratingNote,
+      durationMinutes: films.durationMinutes,
+      hallName: halls.name,
+      startsAt: showtimes.startsAt,
+      language: showtimes.language,
+      format: showtimes.format,
+      trailerMinutes: cinemas.trailerMinutes,
+    })
+    .from(ticketOrders)
+    .innerJoin(cinemas, eq(cinemas.id, ticketOrders.cinemaId))
+    .innerJoin(showtimes, eq(showtimes.id, ticketOrders.showtimeId))
+    .innerJoin(films, eq(films.id, showtimes.filmId))
+    .innerJoin(halls, eq(halls.id, showtimes.hallId))
+    .where(eq(ticketOrders.id, orderId))
+    .limit(1);
+  if (!matched) return null;
+  return {
+    order: matched.order,
+    cinemaName: matched.cinemaName,
+    filmTitle: matched.filmTitle,
+    hallName: matched.hallName,
+    startsAt: matched.startsAt,
+    endsAt: computeShowEndsAt(
+      matched.startsAt,
+      matched.durationMinutes,
+      matched.trailerMinutes ?? DEFAULT_TRAILER_MINUTES,
+    ),
+    language: matched.language,
+    format: matched.format,
+    ratingNote: matched.ratingNote,
+  };
+}
 
 export async function loadTicketOrderByConfirmToken(
   db: Db,

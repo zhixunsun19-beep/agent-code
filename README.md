@@ -13,6 +13,7 @@ agent-code/
   apps/
     web      Next.js（App Router）+ TS + Tailwind，端口 3000
     admin    Next.js（App Router）+ TS + Tailwind，端口 3001
+    personal Next.js（App Router）+ TS + Tailwind，端口 3002（至洵的个人 Agent）
     api      Fastify + TS（tsx watch 开发），端口 4000
   packages/  db / agent-core / agent-tools / agent-schema / agent-resolver / qr / shared
   database/  migrations / seeds
@@ -39,7 +40,7 @@ pnpm dev
 
 现场 Demo 九步操作见 [`docs/demo-phase1.md`](docs/demo-phase1.md)（对应 PROJECT.md §55）。
 
-门店 Agent Card / 对外能力接口说明见 [`docs/agent-card.md`](docs/agent-card.md)；攻击用例对照见 [`docs/attack-tests.md`](docs/attack-tests.md)。演示脚本：`AGENTCODE_CLIENT_TOKEN=xxx pnpm demo:agent`（餐厅）、`pnpm demo:cinema`（影院）、`pnpm demo:mall`（商场发现）、`pnpm assistant:init` + `pnpm demo:date`（私人助理约会，见 [`docs/demo-phase7.md`](docs/demo-phase7.md)）。
+门店 Agent Card / 对外能力接口说明见 [`docs/agent-card.md`](docs/agent-card.md)；攻击用例对照见 [`docs/attack-tests.md`](docs/attack-tests.md)。演示脚本：`AGENTCODE_CLIENT_TOKEN=xxx pnpm demo:agent`（餐厅）、`pnpm demo:cinema`（影院）、`pnpm demo:mall`（商场发现）、`pnpm personal:init` + `pnpm demo:personal`（个人 Agent，见 [`docs/demo-phase8.md`](docs/demo-phase8.md)）。旧的 `/assistant` 只保留跳转提示。
 
 ## 数据库迁移与种子
 

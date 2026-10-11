@@ -270,6 +270,22 @@ export const CINEMA_SKILL_DEFINITIONS: ExternalSkillDefinition[] = [
       "{ order_id, status, seats, seat_count, line_items, total_cents, confirm_url, expires_in_seconds, note, id_notes }",
   },
   {
+    name: "submit_virtual_payment",
+    description:
+      "对已确认、尚未付款的出票单提交虚拟币付款。金额必须等于服务端票价，否则拒绝。同一个防重复编号只记一次。这是虚拟币，不是真钱。",
+    inputSchema: {
+      type: "object",
+      required: ["order_id", "amount_cents", "idempotency_key"],
+      properties: {
+        order_id: { type: "string", format: "uuid" },
+        amount_cents: { type: "integer", minimum: 0 },
+        idempotency_key: { type: "string", minLength: 8, maxLength: 120 },
+      },
+      additionalProperties: false,
+    },
+    returns: "{ order_id, payment_status, amount_cents, currency, deduped }",
+  },
+  {
     name: "get_ticket_status",
     description:
       "查询本凭证发起的影票订单状态；别人的订单返回 404。出票后含取票码；可反映 refunded / 改签后的新票。",

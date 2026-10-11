@@ -13,7 +13,7 @@ import {
   handleListShowtimes,
 } from "./cinema-skills";
 import { requestExchange, requestRefund } from "./cinema-refund-exchange";
-import { getTicketStatusForClient, holdSeats } from "./cinema-tickets";
+import { getTicketStatusForClient, holdSeats, submitVirtualPayment } from "./cinema-tickets";
 import { runExternalAsk } from "./external-ask";
 import { runExternalRecommend, type ExternalRecommendInput } from "./external-recommend";
 import {
@@ -270,6 +270,19 @@ export async function handleHoldSeats(
   });
 }
 
+export async function handleSubmitVirtualPayment(
+  args: Record<string, unknown>,
+  context: ExternalSkillContext,
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  return submitVirtualPayment(context.db, {
+    orderId: String(args.order_id),
+    clientId: context.clientId,
+    amountCents: Number(args.amount_cents),
+    idempotencyKey: String(args.idempotency_key),
+    now: context.now,
+  });
+}
+
 export async function handleGetTicketStatus(
   args: Record<string, unknown>,
   context: ExternalSkillContext,
@@ -388,6 +401,7 @@ export function ensureBuiltinExternalSkillsRegistered(): void {
   registerExternalSkillHandler("get_seat_map", handleGetSeatMap);
   registerExternalSkillHandler("hold_seats", handleHoldSeats);
   registerExternalSkillHandler("get_ticket_status", handleGetTicketStatus);
+  registerExternalSkillHandler("submit_virtual_payment", handleSubmitVirtualPayment);
   registerExternalSkillHandler("request_refund", handleRequestRefund);
   registerExternalSkillHandler("request_exchange", handleRequestExchange);
 

@@ -4,5 +4,5 @@
     "types": ["node"],
     "noEmit": true
   },
-  "include": ["drizzle.config.ts", "database/seeds/seed.ts"]
+  "include": ["drizzle.config.ts", "database/seeds/seed.ts", "scripts/test/*.ts"]
 }

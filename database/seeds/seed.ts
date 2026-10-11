@@ -773,9 +773,10 @@ function buildCinemaRows(now = new Date()) {
   ];
 
   // 每天每厅若干场（含晚上），三部影片轮换。
-  // 从「昨天」起 4 天：覆盖冻结时钟测试日与今晚/明早，避免跨日 CI 空场次。
+  // 从「一周前」起 14 天：盖住冻结时钟测试日（如 2026-10-07）与今晚/近几天演示，避免跨日 CI 空场次。
   const slotTimes = ['10:30', '14:00', '19:00', '21:30'];
-  const startYmd = addBeijingDays(today, -1);
+  const SHOWTIME_DAY_COUNT = 14;
+  const startYmd = addBeijingDays(today, -7);
   const showtimeRows: Array<{
     id: string;
     filmId: string;
@@ -787,7 +788,7 @@ function buildCinemaRows(now = new Date()) {
     format: '2D' | '3D' | 'IMAX';
   }> = [];
 
-  for (let dayOffset = 0; dayOffset < 4; dayOffset++) {
+  for (let dayOffset = 0; dayOffset < SHOWTIME_DAY_COUNT; dayOffset++) {
     const ymd = addBeijingDays(startYmd, dayOffset);
     for (let hallIndex = 0; hallIndex < hallList.length; hallIndex++) {
       const hall = hallList[hallIndex]!;

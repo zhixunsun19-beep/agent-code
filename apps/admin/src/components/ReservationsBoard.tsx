@@ -14,6 +14,26 @@ type ReservationRow = {
   source_client_id: string | null;
 };
 
+const RESERVATION_STATUS_ZH: Record<string, string> = {
+  pending_confirm: "待顾客确认",
+  confirmed: "已订好",
+  cancelled: "已取消",
+  expired: "已过期",
+  completed: "已到店",
+  no_show: "未到店",
+};
+
+function formatBeijing(iso: string): string {
+  return new Date(iso).toLocaleString("zh-CN", {
+    timeZone: "Asia/Shanghai",
+    month: "numeric",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  });
+}
+
 function todayYmd(): string {
   const now = new Date();
   // 后台按本地日历日；与 API 的 UTC+8 在中国时区一致
@@ -149,8 +169,8 @@ export function ReservationsBoard() {
         <tbody>
           {rows.map((row) => (
             <tr key={row.id} className="border-t border-zinc-800">
-              <td className="py-2">{row.status}</td>
-              <td>{new Date(row.reserved_for).toLocaleString()}</td>
+              <td className="py-2">{RESERVATION_STATUS_ZH[row.status] ?? row.status}</td>
+              <td>{formatBeijing(row.reserved_for)}</td>
               <td>{row.party_size}</td>
               <td>{row.contact_name}</td>
               <td>{row.contact_phone}</td>

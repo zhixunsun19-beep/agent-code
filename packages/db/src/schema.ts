@@ -805,6 +805,10 @@ export const ticketOrders = pgTable(
     actionTokenHash: text('action_token_hash').unique(),
     /** 改签时指向新锁座订单 */
     exchangeToOrderId: uuid('exchange_to_order_id'),
+    /** unpaid / paid_virtual。虚拟币付款，不是真钱。 */
+    paymentStatus: text('payment_status').notNull().default('unpaid'),
+    paymentIdempotencyKey: text('payment_idempotency_key'),
+    paidAt: timestamp('paid_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true })
       .notNull()
@@ -819,6 +823,10 @@ export const ticketOrders = pgTable(
     check(
       'ticket_orders_pickup_code_check',
       sql`${table.pickupCode} IS NULL OR ${table.pickupCode} ~ '^[0-9]{6}$'`,
+    ),
+    check(
+      'ticket_orders_payment_status_check',
+      sql`${table.paymentStatus} in ('unpaid', 'paid_virtual')`,
     ),
   ],
 );
@@ -877,3 +885,136 @@ export const assistantPlans = pgTable(
 export type AssistantPlan = typeof assistantPlans.$inferSelect;
 export type NewAssistantPlan = typeof assistantPlans.$inferInsert;
 
+/**
+ * 至洵个人 Agent 的资料（C22b）。只有一行；没填过的字段保持空，不编造。
+ */
+export const personalProfile = pgTable(
+  'personal_profile',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    clientId: uuid('client_id')
+      .notNull()
+      .references(() => externalClients.id, { onDelete: 'cascade' })
+      .unique(),
+    displayName: text('display_name'),
+    phone: text('phone'),
+    /** 忌口，如「不吃香菜」 */
+    dietary: text('dietary'),
+    /** 口味，如「爱吃辣」 */
+    taste: text('taste'),
+    defaultBudgetYuan: integer('default_budget_yuan'),
+    onboarded: boolean('onboarded').notNull().default(false),
+    ...timestamps,
+  },
+  (table) => [
+    check(
+      'personal_profile_budget_check',
+      sql`${table.defaultBudgetYuan} IS NULL OR ${table.defaultBudgetYuan} >= 0`,
+    ),
+  ],
+);
+
+/** 常去的人：只记称呼和忌口 */
+export const personalCompanions = pgTable('personal_companions', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  clientId: uuid('client_id')
+    .notNull()
+    .references(() => externalClients.id, { onDelete: 'cascade' }),
+  label: text('label').notNull(),
+  dietary: text('dietary'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** 聊天里确认过才写入的记忆；可删除 */
+export const personalMemories = pgTable('personal_memories', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  clientId: uuid('client_id')
+    .notNull()
+    .references(() => externalClients.id, { onDelete: 'cascade' }),
+  content: text('content').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export type PersonalProfile = typeof personalProfile.$inferSelect;
+export type PersonalCompanion = typeof personalCompanions.$inferSelect;
+export type PersonalMemory = typeof personalMemories.$inferSelect;
+
+/**
+ * 虚拟钱包账本（C22c）。只追加，不修改。余额是合计，不能为负。
+ * 金额单位是分。正数入账，负数扣款。
+ */
+export const walletLedger = pgTable(
+  'wallet_ledger',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    clientId: uuid('client_id')
+      .notNull()
+      .references(() => externalClients.id, { onDelete: 'cascade' }),
+    amountCents: integer('amount_cents').notNull(),
+    /** seed / debit / refund */
+    kind: text('kind').notNull(),
+    merchantName: text('merchant_name'),
+    itemLabel: text('item_label').notNull(),
+    status: text('status').notNull().default('posted'),
+    idempotencyKey: text('idempotency_key').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex('wallet_ledger_idempotency_key_uidx').on(table.idempotencyKey),
+    index('wallet_ledger_client_created_idx').on(table.clientId, table.createdAt),
+    check(
+      'wallet_ledger_kind_check',
+      sql`${table.kind} in ('seed', 'debit', 'refund', 'reversal')`,
+    ),
+    check('wallet_ledger_status_check', sql`${table.status} in ('posted')`),
+  ],
+);
+
+/** 付款确认页上的一笔待付账单。金额由服务端写入，确认时不信请求体里的金额。 */
+export const personalPaymentDrafts = pgTable(
+  'personal_payment_drafts',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    clientId: uuid('client_id')
+      .notNull()
+      .references(() => externalClients.id, { onDelete: 'cascade' }),
+    merchantName: text('merchant_name').notNull(),
+    itemLabel: text('item_label').notNull(),
+    amountCents: integer('amount_cents').notNull(),
+    idempotencyKey: text('idempotency_key').notNull(),
+    ticketOrderId: uuid('ticket_order_id'),
+    cinemaAgentId: text('cinema_agent_id'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex('personal_payment_drafts_idempotency_uidx').on(table.idempotencyKey),
+    check('personal_payment_drafts_amount_check', sql`${table.amountCents} > 0`),
+  ],
+);
+
+export type WalletLedgerEntry = typeof walletLedger.$inferSelect;
+export type PersonalPaymentDraft = typeof personalPaymentDrafts.$inferSelect;
+
+
+/**
+ * 规划对话（个人 Agent / 助理共用）：按对话编号存条件、上一轮方案、已生成的方案页，
+ * 以及给前端恢复用的聊天记录（含当轮方案卡片）。重启服务或刷新页面后能接着聊。
+ * 只存助理侧数据，不存商家订单本身。
+ */
+export const plannerConversations = pgTable(
+  'planner_conversations',
+  {
+    id: text('id').primaryKey(),
+    clientId: uuid('client_id').references(() => externalClients.id, { onDelete: 'cascade' }),
+    state: jsonb('state').$type<unknown>().notNull().default(sql`'{}'::jsonb`),
+    messages: jsonb('messages').$type<unknown>().notNull().default(sql`'[]'::jsonb`),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow()
+      .$onUpdate(() => new Date()),
+  },
+  (table) => [index('planner_conversations_client_updated_idx').on(table.clientId, table.updatedAt)],
+);
+
+export type PlannerConversation = typeof plannerConversations.$inferSelect;

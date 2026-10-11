@@ -15,10 +15,10 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."
 
 /** 像外部客户端 token 的长随机串（避免误伤短测试 token 名） */
 const TOKEN_LINE =
-  /(?:ASSISTANT_CLIENT_TOKEN|client_token|clientToken)\s*[=:]\s*["']?(?!replace-with|change-me|ci-test|test-|xxx|your-)[A-Za-z0-9_-]{24,}["']?/i;
+  /(?:ASSISTANT_CLIENT_TOKEN|PERSONAL_CLIENT_TOKEN|client_token|clientToken)\s*[=:]\s*["']?(?!replace-with|change-me|ci-test|test-|xxx|your-)[A-Za-z0-9_-]{24,}["']?/i;
 
-/** .local/assistant-token 被跟踪 */
-const LOCAL_TOKEN_PATH = /^\.local\/assistant-token$/;
+/** .local 下的凭证文件被跟踪 */
+const LOCAL_TOKEN_PATH = /^\.local\/(?:assistant|personal)-token$/;
 
 const ALLOWED_PATH_PREFIXES = [
   "node_modules/",
@@ -41,6 +41,9 @@ export function fileLooksLikeAssistantSecret(relPath: string, content: string): 
   if (relPath.endsWith(".env") && !relPath.endsWith(".env.example")) {
     if (/ASSISTANT_CLIENT_TOKEN\s*=\s*\S+/i.test(content)) {
       return "ASSISTANT_CLIENT_TOKEN in tracked .env";
+    }
+    if (/PERSONAL_CLIENT_TOKEN\s*=\s*\S+/i.test(content)) {
+      return "PERSONAL_CLIENT_TOKEN in tracked .env";
     }
   }
   if (TOKEN_LINE.test(content)) {

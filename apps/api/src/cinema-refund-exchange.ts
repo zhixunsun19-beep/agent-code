@@ -118,7 +118,7 @@ export async function requestRefund(
       pending_action: "refund",
       confirm_url: buildConfirmUrl(input.webBaseUrl, "t", token),
       expires_in_seconds: expiresInSeconds(TICKET_PENDING_TTL_MS),
-      note: "确认前原票仍有效；确认后退票释放座位（演示不退款）",
+      note: "确认前原票仍有效；确认后退票释放座位，已用虚拟币付过的票款退回钱包",
     },
   };
 }
@@ -147,7 +147,8 @@ export async function applyRefundByActionToken(
       status: "refunded",
       pickupCode: null,
       pendingAction: null,
-      actionTokenHash: null,
+      // 令牌留着：确认后再打开同一链接能看到「已退票」，而不是「链接无效」。
+      // 动作已清空，令牌再也触发不了任何操作。
       cancelledAt: now,
       updatedAt: now,
     })
@@ -443,7 +444,7 @@ export async function applyExchangeByActionToken(
           status: "refunded",
           pickupCode: null,
           pendingAction: null,
-          actionTokenHash: null,
+          // 令牌留着只供查看结果（动作已清空）
           cancelledAt: now,
           updatedAt: now,
         })
@@ -556,10 +557,10 @@ export async function cancelPendingActionByToken(
     .update(ticketOrders)
     .set({
       pendingAction: null,
-      actionTokenHash: null,
+      // 令牌留着只供查看（动作已撤回，再点什么都不会发生）
       exchangeToOrderId: null,
       updatedAt: now,
     })
     .where(eq(ticketOrders.id, row.id));
-  return { status: 200, body: { order_id: row.id, pending_action: null } };
+  return { status: 200, body: { order_id: row.id, pending_action: null, withdrawn: true } };
 }

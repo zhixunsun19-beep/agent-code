@@ -182,23 +182,29 @@ describe("C21e 攻击测试", () => {
   });
 
   it("私人助理碰数据库：纯 HTTP 层无 @agent-code/db / 商家内部 import", () => {
-    const dir = path.join(process.cwd(), "src/assistant");
+    const planner = path.join(process.cwd(), "src/planner");
     for (const file of [
       "http-client.ts",
       "tools.ts",
       "whitelist.ts",
-      "token.ts",
       "chat.ts",
       "book-flow.ts",
       "plan-flow.ts",
       "schedule.ts",
       "date-chat.ts",
     ]) {
-      const src = fs.readFileSync(path.join(dir, file), "utf8");
+      const src = fs.readFileSync(path.join(planner, file), "utf8");
       expect(src).not.toMatch(/from\s+["']@agent-code\/db["']/);
       expect(src).not.toMatch(/from\s+["']\.\.\/reservations["']/);
       expect(src).not.toMatch(/from\s+["']\.\.\/cinema-tickets["']/);
     }
+    const token = fs.readFileSync(
+      path.join(process.cwd(), "src/assistant/token.ts"),
+      "utf8",
+    );
+    expect(token).not.toMatch(/from\s+["']@agent-code\/db["']/);
+    expect(token).not.toMatch(/from\s+["']\.\.\/reservations["']/);
+    expect(token).not.toMatch(/from\s+["']\.\.\/cinema-tickets["']/);
   });
 
   it("超预算必须告知", () => {
@@ -218,6 +224,7 @@ describe("C21e 攻击测试", () => {
           restaurant_agent_id: "a",
           restaurant_merchant_id: "m",
           restaurant_name: "店",
+          restaurant_address: null,
           restaurant_floor: 1,
           dinner_start: "2026-10-08T10:00:00.000Z",
           dinner_end: "2026-10-08T11:15:00.000Z",
@@ -227,6 +234,7 @@ describe("C21e 攻击测试", () => {
           cinema_agent_id: "c",
           cinema_merchant_id: "cm",
           cinema_name: "影",
+          cinema_address: null,
           cinema_floor: 2,
           walk_minutes: 3,
           showtime_id: "s",

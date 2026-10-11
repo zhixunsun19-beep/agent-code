@@ -183,6 +183,48 @@
       "when": 1791470000000,
       "tag": "0025_strip_demo_suffix",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1791480000000,
+      "tag": "0026_personal_profile",
+      "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1791490000000,
+      "tag": "0027_virtual_wallet",
+      "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1791500000000,
+      "tag": "0028_virtual_ticket_payment",
+      "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1791510000000,
+      "tag": "0029_retire_mall_assistant",
+      "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1791520000000,
+      "tag": "0030_wallet_ledger_reversal",
+      "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1791530000000,
+      "tag": "0031_planner_conversations",
+      "breakpoints": true
     }
   ]
 }

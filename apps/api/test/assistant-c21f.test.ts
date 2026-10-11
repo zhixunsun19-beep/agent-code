@@ -294,9 +294,12 @@ describe("C21f 对话主路径", () => {
       options: unknown[];
       timing: { model_calls: number };
     };
-    expect(body.reply).toMatch(/21:58|开过了|8 点前|20:00/);
-    expect(body.reply).toMatch(/路一|今晚更晚/);
-    expect(body.reply).toMatch(/路二|明天/);
+    // 21:58 时「今晚更晚」常排不出，只剩明天：写明「今晚来不及了」+ 中文日期，不得空口说「两条路」
+    expect(body.reply).toMatch(/今晚来不及了/);
+    expect(body.reply).toMatch(/10 月 9 日|明天|今晚更晚|路一|路二/);
+    if (!/今晚更晚|路一/.test(body.reply)) {
+      expect(body.reply).not.toMatch(/我同时给你两条路|两套路你挑一套/);
+    }
     expect(body.reply).not.toMatch(/几位|今天的日期|YYYY-MM-DD|没有时钟/);
     expect(body.options.length).toBeGreaterThanOrEqual(1);
     await app.close();
@@ -656,6 +659,7 @@ describe("C21f 对话主路径", () => {
         restaurant_agent_id: "c0000000-0000-4000-8000-000000000099",
         restaurant_merchant_id: "m",
         restaurant_name: "店",
+        restaurant_address: null,
         restaurant_floor: 1,
         dinner_start: "2026-10-08T10:00:00.000Z",
         dinner_end: "2026-10-08T11:15:00.000Z",
@@ -665,6 +669,7 @@ describe("C21f 对话主路径", () => {
         cinema_agent_id: "c1000000-0000-4000-8000-000000000099",
         cinema_merchant_id: "cm",
         cinema_name: "影",
+        cinema_address: null,
         cinema_floor: 2,
         walk_minutes: 3,
         showtime_id: "00000000-0000-4000-8000-000000000001",

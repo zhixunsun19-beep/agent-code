@@ -155,8 +155,36 @@ export async function listTicketOrdersForAdmin(
     contact_phone: maskContactPhone(order.contactPhone),
     source_client_id: order.sourceClientId,
     pickup_code: order.status === "issued" ? order.pickupCode : null,
+    payment_status: order.paymentStatus,
+    payment_label:
+      order.paymentStatus === "paid_virtual"
+        ? order.status === "refunded"
+          ? "已退款（虚拟）"
+          : order.status === "issued"
+            ? "已付（虚拟）"
+            : null
+        : null,
+    status_label: ticketOrderStatusLabel(order.status, order.paymentStatus),
     created_at: order.createdAt.toISOString(),
   }));
+}
+
+/** 后台订单列表的中文状态：出票状态 + 虚拟币付款情况 */
+export function ticketOrderStatusLabel(status: string, paymentStatus: string | null): string {
+  const base: Record<string, string> = {
+    pending_confirm: "待顾客确认",
+    issued: "已出票",
+    cancelled: "已取消",
+    expired: "已过期",
+    refunded: "已退票",
+  };
+  const label = base[status] ?? "处理中";
+  if (paymentStatus === "paid_virtual") {
+    if (status === "issued") return `${label} · 已付（虚拟）`;
+    if (status === "refunded") return `${label} · 已退款（虚拟）`;
+  }
+  if (status === "issued") return `${label} · 未付款`;
+  return label;
 }
 
 function serializeFilm(row: typeof films.$inferSelect): Record<string, unknown> {

@@ -2,20 +2,29 @@
 
 import { useCallback, useEffect, useState } from "react";
 
+import {
+  formatBeijingDateTime,
+  formatBeijingTime,
+  formatContact,
+  formatYuanCents,
+  ticketLoadError,
+  ticketStatusZh,
+} from "../lib/confirm-format";
+
 type TicketLineItem = {
   seat: string;
   ticket_type: string;
   unit_price_cents: number;
 };
 
-type TicketView = {
+export type TicketView = {
   order_id: string;
   status: string;
   cinema_name: string;
   film_title: string;
   hall_name: string;
-  starts_at: string;
-  ends_at?: string;
+  starts_at: string | null;
+  ends_at?: string | null;
   seats: string[];
   seat_count: number;
   line_items?: TicketLineItem[];
@@ -26,7 +35,10 @@ type TicketView = {
   pickup_code?: string;
   pickup_qr_data_url?: string;
   confirm_kind?: string;
-  pending_action?: string;
+  pending_action?: string | null;
+  action_outcome?: "pending" | "refunded" | "exchanged" | "withdrawn";
+  payment_status?: string;
+  refund_cents?: number;
 };
 
 function ticketTypeLabel(type: string): string {
@@ -35,28 +47,26 @@ function ticketTypeLabel(type: string): string {
   return "普通票";
 }
 
-function formatYuan(cents: number): string {
-  return `¥${(cents / 100).toFixed(2)}`;
-}
-
-export function TicketConfirmClient({ token }: { token: string }) {
-  const [data, setData] = useState<TicketView | null>(null);
-  const [error, setError] = useState<string | null>(null);
+export function TicketConfirmClient({
+  token,
+  initialData = null,
+  initialError = null,
+}: {
+  token: string;
+  initialData?: TicketView | null;
+  initialError?: string | null;
+}) {
+  const [data, setData] = useState<TicketView | null>(initialData);
+  const [error, setError] = useState<string | null>(initialError);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
 
   const load = useCallback(async () => {
-    const response = await fetch(`/api/tickets/confirm/${encodeURIComponent(token)}`);
-    if (response.status === 404) {
-      setError("链接无效或订单不存在");
-      return;
-    }
-    if (response.status === 410) {
-      setError("确认已超时，座位已释放，请让助理重新锁座");
-      return;
-    }
+    const response = await fetch(`/api/tickets/confirm/${encodeURIComponent(token)}`, {
+      cache: "no-store",
+    });
     if (!response.ok) {
-      setError("加载失败，请稍后重试");
+      setError(ticketLoadError(response.status));
       return;
     }
     setData((await response.json()) as TicketView);
@@ -64,10 +74,15 @@ export function TicketConfirmClient({ token }: { token: string }) {
   }, [token]);
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    if (!initialData && !initialError) void load();
+  }, [load, initialData, initialError]);
+
+  const kind = data?.confirm_kind ?? data?.pending_action ?? "issue";
+  const isRefund = kind === "refund";
+  const isExchange = kind === "exchange";
 
   async function act(action: "confirm" | "cancel") {
+    if (busy) return;
     setBusy(true);
     setMessage(null);
     try {
@@ -80,24 +95,34 @@ export function TicketConfirmClient({ token }: { token: string }) {
         setError("确认已超时，座位已释放，请让助理重新锁座");
         return;
       }
+      const body = (await response.json().catch(() => ({}))) as {
+        status?: string;
+        error?: string;
+        pickup_code?: string;
+      };
+      if (response.status === 409 && body.error === "action_already_done") {
+        setMessage("这一步已经处理过了，下面是最新状态");
+        await load();
+        return;
+      }
       if (!response.ok) {
         setMessage("操作失败，请稍后重试");
         return;
       }
-      const body = (await response.json()) as {
-        status?: string;
-        pickup_code?: string;
-        old_status?: string;
-        new_status?: string;
-      };
-      if (body.status === "issued") {
+      if (isRefund) {
+        setMessage(action === "confirm" ? "已退票，座位已释放" : "已撤回退票申请，原票仍然有效");
+      } else if (isExchange) {
+        setMessage(
+          action === "confirm"
+            ? body.pickup_code
+              ? `改签成功，新取票码 ${body.pickup_code}`
+              : "改签成功"
+            : "已撤回改签申请，原票仍然有效",
+        );
+      } else if (body.status === "issued") {
         setMessage(body.pickup_code ? `已出票，取票码 ${body.pickup_code}` : "已出票");
-      } else if (body.status === "refunded" || body.old_status === "refunded") {
-        setMessage(body.pickup_code ? `改签成功，新取票码 ${body.pickup_code}` : "已退票，座位已释放");
-      } else if (body.new_status === "issued") {
-        setMessage(body.pickup_code ? `改签成功，新取票码 ${body.pickup_code}` : "改签成功");
       } else {
-        setMessage("已取消");
+        setMessage("已取消，座位已释放");
       }
       await load();
     } finally {
@@ -108,7 +133,7 @@ export function TicketConfirmClient({ token }: { token: string }) {
   if (error) {
     return (
       <main className="mx-auto flex min-h-screen max-w-md flex-col justify-center px-6 py-10">
-        <h1 className="text-xl font-semibold">出票确认</h1>
+        <h1 className="text-xl font-semibold">电影票确认</h1>
         <p className="mt-4 text-neutral-600">{error}</p>
       </main>
     );
@@ -122,31 +147,35 @@ export function TicketConfirmClient({ token }: { token: string }) {
     );
   }
 
-  const isRefund = data.confirm_kind === "refund" || data.pending_action === "refund";
-  const isExchange = data.confirm_kind === "exchange" || data.pending_action === "exchange";
-  const canAct = data.status === "pending_confirm" || isRefund || isExchange;
+  const canAct = isRefund || isExchange ? Boolean(data.pending_action) : data.status === "pending_confirm";
   const title = isRefund ? "退票确认" : isExchange ? "改签确认" : "出票确认";
+  const startsLabel = formatBeijingDateTime(data.starts_at);
+  const endsLabel = formatBeijingTime(data.ends_at);
+  const statusLabel =
+    data.action_outcome === "withdrawn"
+      ? `${ticketStatusZh(data.status)}（申请已撤回）`
+      : ticketStatusZh(data.status);
 
   return (
     <main className="mx-auto flex min-h-screen max-w-md flex-col justify-center px-6 py-10">
       <h1 className="text-xl font-semibold">{title}</h1>
-      <p className="mt-2 text-sm text-amber-800">演示用，不收费</p>
+      {data.note ? <p className="mt-2 text-sm text-amber-800">{data.note}</p> : null}
       <dl className="mt-6 space-y-2 text-sm">
         <div className="flex justify-between gap-4">
           <dt className="text-neutral-500">影院</dt>
-          <dd>{data.cinema_name}</dd>
+          <dd>{data.cinema_name || "—"}</dd>
         </div>
         <div className="flex justify-between gap-4">
           <dt className="text-neutral-500">影片</dt>
-          <dd>{data.film_title}</dd>
+          <dd>{data.film_title || "—"}</dd>
         </div>
         <div className="flex justify-between gap-4">
           <dt className="text-neutral-500">场次</dt>
-          <dd>{new Date(data.starts_at).toLocaleString()}</dd>
+          <dd>{startsLabel ? `${startsLabel}${endsLabel ? `–${endsLabel}` : ""}` : "—"}</dd>
         </div>
         <div className="flex justify-between gap-4">
           <dt className="text-neutral-500">影厅</dt>
-          <dd>{data.hall_name}</dd>
+          <dd>{data.hall_name || "—"}</dd>
         </div>
         <div className="flex justify-between gap-4">
           <dt className="text-neutral-500">座位</dt>
@@ -164,25 +193,32 @@ export function TicketConfirmClient({ token }: { token: string }) {
                       ? "（入场请出示证件）"
                       : ""}
                   </span>
-                  <span>{formatYuan(item.unit_price_cents)}</span>
+                  <span>{formatYuanCents(item.unit_price_cents)}</span>
                 </div>
               ))}
             </dd>
           </div>
         ) : null}
         <div className="flex justify-between gap-4">
-          <dt className="text-neutral-500">合计</dt>
-          <dd>{formatYuan(data.total_cents)}</dd>
+          <dt className="text-neutral-500">{isRefund ? "票款" : "合计"}</dt>
+          <dd>
+            {formatYuanCents(data.total_cents)}
+            {isRefund && data.payment_status !== "paid_virtual" ? "（未付款）" : ""}
+          </dd>
         </div>
+        {data.refund_cents && data.refund_cents > 0 ? (
+          <div className="flex justify-between gap-4">
+            <dt className="text-neutral-500">退回</dt>
+            <dd>{formatYuanCents(data.refund_cents)}（虚拟币，回到钱包）</dd>
+          </div>
+        ) : null}
         <div className="flex justify-between gap-4">
           <dt className="text-neutral-500">联系人</dt>
-          <dd>
-            {data.contact_name}（{data.contact_phone}）
-          </dd>
+          <dd>{formatContact(data.contact_name, data.contact_phone)}</dd>
         </div>
         <div className="flex justify-between gap-4">
           <dt className="text-neutral-500">状态</dt>
-          <dd>{data.status}</dd>
+          <dd>{statusLabel}</dd>
         </div>
         {data.pickup_code ? (
           <div className="flex justify-between gap-4">
@@ -224,7 +260,7 @@ export function TicketConfirmClient({ token }: { token: string }) {
             onClick={() => void act("cancel")}
             className="flex-1 rounded border border-neutral-300 px-3 py-2 disabled:opacity-50"
           >
-            不要了
+            {isRefund ? "不退了" : isExchange ? "不改了" : "不订了"}
           </button>
         </div>
       ) : null}

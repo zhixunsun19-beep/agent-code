@@ -291,7 +291,7 @@ describe("C21g 方案按需求组 + 人数当真", () => {
       expect(opt.restaurant_name).toBeNull();
       expect(opt.ticket_total_cents).toBe(opt.ticket_unit_cents * 3);
     }
-    expect(body.reply).toMatch(/单价.+×\s*3\s*人/);
+    expect(body.reply).toMatch(/票价 ¥\d+ × 3 人 = ¥\d+/);
     expect(skillCallLog.some((c) => c.skill === "check_availability")).toBe(false);
   });
 

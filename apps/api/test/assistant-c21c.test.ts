@@ -316,6 +316,31 @@ describe("C21c 方案发起与确认", () => {
     expect(cancelBody.pending_action).toBe("cancel");
     expect(cancelBody.confirm_url).toContain("/r/");
 
+    // 取消链接点确认 → 已取消；同一链接再点：回「已经处理过」，不重复操作
+    const cancelToken = cancelBody.confirm_url.split("/r/")[1]!;
+    const done = await gateway.inject({
+      method: "POST",
+      url: `/api/reservations/confirm/${cancelToken}`,
+      payload: { action: "confirm" },
+    });
+    expect(done.statusCode).toBe(200);
+    expect(done.json()).toMatchObject({ status: "cancelled" });
+    for (const action of ["confirm", "cancel"]) {
+      const again = await gateway.inject({
+        method: "POST",
+        url: `/api/reservations/confirm/${cancelToken}`,
+        payload: { action },
+      });
+      expect(again.statusCode).toBe(409);
+      expect(again.json()).toMatchObject({ error: "action_already_done", status: "cancelled" });
+      expect((again.json() as { message: string }).message).toContain("已经处理过");
+    }
+    const [row] = await db
+      .select({ status: reservations.status })
+      .from(reservations)
+      .where(eq(reservations.id, planJson.reservation_id));
+    expect(row?.status).toBe("cancelled");
+
     const cancelOther = await gateway.inject({
       method: "POST",
       url: `/api/agents/${RESTAURANT_AGENT_ID}/skills/request_reservation_cancel`,
