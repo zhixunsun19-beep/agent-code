@@ -26,6 +26,7 @@ import { getRestaurantMenu } from "../src/menu";
 import { stockBusinessDate } from "../src/menu-stock";
 import {
   cancelDraftOrder,
+  cancelOrderByCustomer,
   createDraftOrder,
   updateDraftOrder,
   type OrderView,
@@ -524,9 +525,14 @@ describe("C23b 退份数与跨天", () => {
       expect((await confirm(sessionId, orderId)).statusCode).toBe(200);
       expect((await stockOf(MA_PO_DOU_FU))?.sold).toBe(2);
 
+      // C23d：AI 的 cancel_draft_order 只是发起请求、不退份数；顾客点「确认取消」才退
       const context = await toolContext(sessionId);
-      const cancelled = await cancelDraftOrder(db, context, new Date());
-      expect(cancelled.kind).toBe("ok");
+      const requested = await cancelDraftOrder(db, context, new Date());
+      expect(requested.kind).toBe("ok");
+      expect((await stockOf(MA_PO_DOU_FU))?.sold).toBe(2);
+
+      const cancelled = await cancelOrderByCustomer(db, sessionId, orderId, new Date());
+      expect(cancelled.status).toBe("ok");
 
       expect((await stockOf(MA_PO_DOU_FU))?.sold).toBe(0);
     } finally {

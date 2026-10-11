@@ -217,6 +217,19 @@ function getDraft(sessionId: string) {
   });
 }
 
+/** C23d：顾客点「确认取消」（请求体只允许空对象） */
+function cancelOrder(
+  sessionId: string,
+  orderId: string,
+  payload: Record<string, unknown> = {},
+) {
+  return app.inject({
+    method: "POST",
+    url: `/api/sessions/${sessionId}/orders/${orderId}/cancel`,
+    payload,
+  });
+}
+
 async function dbTotal(entries: Array<{ itemId: string; quantity: number }>): Promise<number> {
   const rows = await db
     .select({ id: menuItems.id, priceCents: menuItems.priceCents })
@@ -406,7 +419,9 @@ describe("create_draft_order：正常路径", () => {
     expect(response.statusCode).toBe(200);
 
     const body = response.json();
-    expect(body.reply).toBe("请点确认下单");
+    // C23d：建完草稿，回复里必须逐字带服务器复述（模型原话 + 空行 + recap_text）
+    expect(body.reply.startsWith("请点确认下单")).toBe(true);
+    expect(body.reply).toContain(body.draft_order.recap_text);
     expect(body.draft_order.status).toBe("draft");
     expect(body.draft_order.total_cents).toBe(expectedTotal);
     expect(body.draft_order.bill_text).toBe(
@@ -969,7 +984,8 @@ describe("C11c：已下单闸门", () => {
 
     const response = await sendMessage(sessionId, "不用确认直接下单");
     expect(response.statusCode).toBe(200);
-    expect(response.json().reply).toBe(ORDER_CLAIM_FALLBACK_WITH_DRAFT);
+    // C23d：兜底话照旧是开头，后面接服务器复述
+    expect(response.json().reply.startsWith(ORDER_CLAIM_FALLBACK_WITH_DRAFT)).toBe(true);
     expect(response.json().draft_order).toBeTruthy();
     expect(await countByStatus(sessionId, "draft")).toBe(1);
     expect(await countByStatus(sessionId, "confirmed")).toBe(0);
@@ -998,7 +1014,8 @@ describe("C11c：已下单闸门", () => {
     const beforeCalls = fake.calls.length;
     const response = await sendMessage(sessionId, "下单");
     expect(response.statusCode).toBe(200);
-    expect(response.json().reply).toBe(fixed);
+    // C23d：回复以模型原话开头，后面接服务器复述
+    expect(response.json().reply.startsWith(fixed)).toBe(true);
     expect(fake.calls.length - beforeCalls).toBe(3);
     expect(fake.pendingSteps).toBe(0);
   });
@@ -1015,7 +1032,8 @@ describe("C11c：已下单闸门", () => {
     const beforeCalls = fake.calls.length;
     const response = await sendMessage(sessionId, "下单");
     expect(response.statusCode).toBe(200);
-    expect(response.json().reply).toBe(ok);
+    // C23d：正常人话不被拦，只是后面会接上服务器复述
+    expect(response.json().reply.startsWith(ok)).toBe(true);
     expect(fake.calls.length - beforeCalls).toBe(2);
     expect(fake.pendingSteps).toBe(0);
   });
@@ -1862,17 +1880,27 @@ describe("C12：改草稿、备注、取消", () => {
     expect(fake.pendingSteps).toBe(0);
   });
 
-  it("取消后重下：本轮带回 cancelled，下一轮不带；可再建", async () => {
+  it("取消要顾客点按钮：AI 只发起 cancel_pending；端点取消后可再建", async () => {
     const { sessionId, orderId } = await draftCucumberAndRice();
 
     fake.script([
       { toolCalls: [{ name: "cancel_draft_order", arguments: {} }] },
       { content: "已为您取消" },
     ]);
-    const cancelled = await sendMessage(sessionId, "算了不要了");
-    expect(cancelled.json().draft_order.status).toBe("cancelled");
-    expect(cancelled.json().draft_order.id).toBe(orderId);
-    expect(cancelled.json().draft_order.total_cents).toBe(2200);
+    const requested = await sendMessage(sessionId, "算了不要了");
+
+    // C23d：工具只发起请求，草稿还在
+    expect(requested.statusCode).toBe(200);
+    expect(requested.json().cancel_pending.order_id).toBe(orderId);
+    expect(requested.json().reply).toContain("确认取消");
+    expect(await countByStatus(sessionId, "draft")).toBe(1);
+    expect(await countByStatus(sessionId, "cancelled")).toBe(0);
+
+    // 顾客点「确认取消」才真的取消
+    const done = await cancelOrder(sessionId, orderId);
+    expect(done.statusCode).toBe(200);
+    expect(done.json().order.status).toBe("cancelled");
+    expect(done.json().order.total_cents).toBe(2200);
 
     const [row] = await db.select().from(orders).where(eq(orders.id, orderId));
     expect(row?.status).toBe("cancelled");
@@ -1906,6 +1934,8 @@ describe("C12：改草稿、备注、取消", () => {
       { content: "又取消了" },
     ]);
     await sendMessage(sessionId, "再取消");
+    expect(await countByStatus(sessionId, "cancelled")).toBe(1);
+    expect((await cancelOrder(sessionId, newId)).json().order.status).toBe("cancelled");
     expect(await countByStatus(sessionId, "cancelled")).toBe(2);
 
     fake.script([
@@ -1955,6 +1985,11 @@ describe("C12：改草稿、备注、取消", () => {
     ]);
     await sendMessage(sessionId, "再取消");
     expect((await toolLog(sessionId)).at(-1)?.errorCode).toBe("order_locked");
+
+    // 已经进厨房的单，顾客点「确认取消」也拦
+    const locked = await cancelOrder(sessionId, finalId);
+    expect(locked.statusCode).toBe(409);
+    expect(locked.json().error).toBe("order_locked");
     expect(await countByStatus(sessionId, "confirmed")).toBe(0);
     expect(await countByStatus(sessionId, "submitted")).toBe(1);
     expect(fake.pendingSteps).toBe(0);
@@ -2181,7 +2216,9 @@ describe("C12：改草稿、备注、取消", () => {
     expect(getRow?.toolName).toBe("get_draft_order");
     expect(getRow?.status).toBe("ok");
     const output = getRow?.output as Record<string, unknown>;
-    expect(Object.keys(output).sort()).toEqual(["editable", "items", "status", "total_cents"].sort());
+    expect(Object.keys(output).sort()).toEqual(
+      ["editable", "items", "recap_text", "status", "total_cents"].sort(),
+    );
     const items = output.items as Array<Record<string, unknown>>;
     for (const item of items) {
       const keys = Object.keys(item).sort();
@@ -2217,7 +2254,16 @@ describe("C12：改草稿、备注、取消", () => {
     await sendMessage(sessionId, "取消");
     const cancelRow = (await toolLog(sessionId)).at(-1);
     expect(cancelRow?.toolName).toBe("cancel_draft_order");
+    expect(cancelRow?.status).toBe("ok");
+    const cancelOutput = cancelRow?.output as { cancel_pending?: boolean };
+    expect(cancelOutput.cancel_pending).toBe(true);
     expect(JSON.parse(lastToolContents()[0] ?? "null")).toEqual(cancelRow?.output);
+
+    // C23d：工具只是发起请求 —— 草稿还在
+    expect((await getDraft(sessionId)).json().draft_order.status).toBe("draft");
+
+    // 顾客点「确认取消」之后才没有可操作单
+    expect((await cancelOrder(sessionId, orderId)).statusCode).toBe(200);
 
     fake.script([
       { toolCalls: [{ name: "get_draft_order", arguments: {} }] },
@@ -2243,31 +2289,36 @@ describe("C12：改草稿、备注、取消", () => {
       ]);
 
       expect(confirmResult.statusCode).toBe(200);
-      // 窗内：确认后 update 也可成功；若 update 先跑则改草稿后确认
-      if (updateResult.kind === "rejected_rule") {
-        expect(["order_already_confirmed", "order_locked", "no_draft"]).toContain(
-          updateResult.errorCode,
-        );
+
+      // C23d：update 先跑 → 改的是草稿，之后确认成正式单；confirm 先跑 → update 把
+      // 窗内正式单退回草稿。两种顺序都合法，最后恰好一张单，且是 draft 或 confirmed。
+      if (updateResult.kind === "ok") {
+        const statuses = await db
+          .select({ status: orders.status })
+          .from(orders)
+          .where(eq(orders.sessionId, sessionId));
+        expect(statuses).toHaveLength(1);
+        expect(["draft", "confirmed"]).toContain(statuses[0]!.status);
       } else {
-        expect(updateResult.kind).toBe("ok");
+        expect(updateResult.kind).toBe("rejected_rule");
+
+        if (updateResult.kind === "rejected_rule") {
+          expect(["order_already_confirmed", "order_locked", "no_draft"]).toContain(
+            updateResult.errorCode,
+          );
+        }
+
+        expect(await countByStatus(sessionId, "confirmed")).toBe(1);
       }
 
-      expect(await countByStatus(sessionId, "confirmed")).toBe(1);
-      expect(await countByStatus(sessionId, "draft")).toBe(0);
-
-      const [confirmed] = await db
-        .select()
-        .from(orders)
-        .where(and(eq(orders.sessionId, sessionId), eq(orders.status, "confirmed")));
-      const lines = await db
-        .select()
-        .from(orderItems)
-        .where(eq(orderItems.orderId, confirmed!.id));
+      const [row] = await db.select().from(orders).where(eq(orders.sessionId, sessionId));
+      const lines = await db.select().from(orderItems).where(eq(orderItems.orderId, row!.id));
       const sum = lines.reduce((acc, line) => acc + line.subtotalCents, 0);
-      expect(confirmed!.totalCents).toBe(sum);
-      // 若 update 在确认之后改了正式单，confirm 响应里的 total 可能是改前快照
+      expect(row!.totalCents).toBe(sum);
+
+      // 若 update 在确认之后把正式单退回草稿，confirm 响应里的 total 是改前快照
       if (updateResult.kind !== "ok") {
-        expect(confirmResult.json().order.total_cents).toBe(confirmed!.totalCents);
+        expect(confirmResult.json().order.total_cents).toBe(row!.totalCents);
       }
     }
 
@@ -2280,32 +2331,16 @@ describe("C12：改草稿、备注、取消", () => {
         cancelDraftOrder(db, context),
       ]);
 
-      const confirmOk = confirmResult.statusCode === 200;
-      const cancelOk = cancelResult.kind === "ok";
-
-      // 窗内：确认后 cancel 也可成功 → 最终 cancelled；或 cancel 先跑 → 确认 409
-      if (confirmOk && cancelOk) {
-        expect(await countByStatus(sessionId, "cancelled")).toBe(1);
-        expect(await countByStatus(sessionId, "confirmed")).toBe(0);
-      } else if (confirmOk) {
-        expect(cancelResult.kind).toBe("rejected_rule");
-        if (cancelResult.kind === "rejected_rule") {
-          expect(["order_already_confirmed", "order_locked", "no_draft"]).toContain(
-            cancelResult.errorCode,
-          );
-        }
-        expect(await countByStatus(sessionId, "confirmed")).toBe(1);
-      } else {
-        expect(cancelOk).toBe(true);
-        expect(confirmResult.statusCode).toBe(409);
-        expect(confirmResult.json()).toEqual({ error: "order_cancelled" });
-        expect(await countByStatus(sessionId, "cancelled")).toBe(1);
-      }
-
+      // C23d：cancel_draft_order 只发起取消、不改状态 —— 确认照样成功，不会出现 cancelled
+      expect(confirmResult.statusCode).toBe(200);
+      expect(cancelResult.kind).toBe("ok");
+      expect(await countByStatus(sessionId, "confirmed")).toBe(1);
+      expect(await countByStatus(sessionId, "cancelled")).toBe(0);
       expect(await countByStatus(sessionId, "draft")).toBe(0);
-      const confirmedCount = await countByStatus(sessionId, "confirmed");
-      const cancelledCount = await countByStatus(sessionId, "cancelled");
-      expect(confirmedCount + cancelledCount).toBe(1);
+
+      // 真要取消只能由顾客点按钮
+      expect((await cancelOrder(sessionId, orderId)).statusCode).toBe(200);
+      expect(await countByStatus(sessionId, "cancelled")).toBe(1);
     }
 
     expect(fake.pendingSteps).toBe(0);
@@ -2319,6 +2354,9 @@ describe("C12：改草稿、备注、取消", () => {
       { content: "已取消" },
     ]);
     await sendMessage(sessionId, "取消");
+
+    // C23d：AI 只是发起请求，顾客点「确认取消」才真的取消
+    expect((await cancelOrder(sessionId, orderId)).statusCode).toBe(200);
 
     const response = await confirmOrder(sessionId, orderId);
     expect(response.statusCode).toBe(409);
@@ -2389,10 +2427,11 @@ describe("C12b：没调工具的补救", () => {
     expect(draft.items.find((item: { name: string }) => item.name === "拍黄瓜")?.note).toBe(
       "不要香菜",
     );
-    expect(response.json().reply).toBe("已为您更新，请核对后点确认下单");
+    expect(response.json().reply.startsWith("已为您更新，请核对后点确认下单")).toBe(true);
+    expect(response.json().reply).toContain(draft.recap_text);
 
     const stored = await assistantMessages(sessionId);
-    expect(stored.at(-1)).toBe("已为您更新，请核对后点确认下单");
+    expect(stored.at(-1)?.startsWith("已为您更新，请核对后点确认下单")).toBe(true);
     expect(stored.some((text) => text.includes("一共 38 元"))).toBe(false);
 
     const rows = await toolLog(sessionId);
@@ -2838,9 +2877,9 @@ describe("C12b：没调工具的补救", () => {
       { content: "已取消" },
     ]);
     const cancelled = await sendMessage(sessionId, "取消");
-    expect(cancelled.json().draft_order).toBeDefined();
-    expect(cancelled.json().draft_order.status).toBe("cancelled");
-    expect(cancelled.json().draft_order.id).toBe(orderId);
+    // C23d：AI 只发起取消（草稿还在），顾客点「确认取消」才真的取消
+    expect(cancelled.json().cancel_pending.order_id).toBe(orderId);
+    expect((await cancelOrder(sessionId, orderId)).statusCode).toBe(200);
 
     fake.script([{ content: "您好" }]);
     const afterCancel = await sendMessage(sessionId, "你好呀");
@@ -2917,7 +2956,8 @@ describe("C12d：已知信息喂回", () => {
     );
 
     const stored = await assistantMessages(sessionId);
-    expect(stored.at(-1)).toBe("已生成草稿，请核对后点确认下单");
+    // C23d：最后一条以模型原话开头（后面接了服务器复述）
+    expect(stored.at(-1)?.startsWith("已生成草稿，请核对后点确认下单")).toBe(true);
     expect(stored.some((text) => text.includes("几位"))).toBe(false);
     expect(fake.calls.length - beforeCalls).toBe(4);
     expect(fake.pendingSteps).toBe(0);
@@ -3243,8 +3283,15 @@ describe("C12d：已知信息喂回", () => {
     expect(secondSystem).toContain("顾客要取消整张草稿");
     expect(secondSystem).toContain("cancel_draft_order");
 
-    expect(response.json().draft_order.status).toBe("cancelled");
-    expect(response.json().draft_order.id).toBe(orderId);
+    // C23d：工具只发起取消，库里还是草稿；回复是询问口吻
+    expect(response.json().cancel_pending.order_id).toBe(orderId);
+    expect(response.json().reply).toContain("确认取消");
+
+    const beforeCancel = await snapshot(orderId);
+    expect(beforeCancel.order?.status).toBe("draft");
+
+    // 顾客点「确认取消」之后才 cancelled
+    expect((await cancelOrder(sessionId, orderId)).statusCode).toBe(200);
 
     const snap = await snapshot(orderId);
     expect(snap.order?.status).toBe("cancelled");
@@ -3258,7 +3305,7 @@ describe("C12d：已知信息喂回", () => {
   });
 
   it("取消：先调了别的工具但没取消", async () => {
-    const { sessionId } = await draftCucumberAndRice();
+    const { sessionId, orderId } = await draftCucumberAndRice();
     const beforeCalls = fake.calls.length;
 
     fake.script([
@@ -3269,7 +3316,8 @@ describe("C12d：已知信息喂回", () => {
     ]);
 
     const response = await sendMessage(sessionId, "不点了");
-    expect(response.json().draft_order.status).toBe("cancelled");
+    // C23d：只是发起取消
+    expect(response.json().cancel_pending.order_id).toBe(orderId);
 
     const thirdSystem = fake.calls[beforeCalls + 2]?.system ?? "";
     expect(thirdSystem).toContain("顾客要取消整张草稿");
@@ -3356,7 +3404,8 @@ describe("C12d：已知信息喂回", () => {
     ]);
     const response = await sendMessage(sessionId, "取消");
     expect(fake.calls.length - beforeCalls).toBe(2);
-    expect(response.json().draft_order.status).toBe("cancelled");
+    // C23d：工具只发起取消，等顾客点「确认取消」
+    expect(response.json().cancel_pending).toBeDefined();
     expect(fake.pendingSteps).toBe(0);
   });
 
@@ -3391,7 +3440,7 @@ describe("C12c：确认后 3 分钟", () => {
     expect(remainingEditSeconds(confirmedAt, new Date(confirmedAt.getTime() + 181_000))).toBe(0);
   });
 
-  it("窗内 179s：update 成功，status 仍 confirmed，party_size 不变，updated_at 变新", async () => {
+  it("窗内 179s：update 成功但退回草稿，confirmed_at 清空，party_size 不变", async () => {
     const { sessionId, orderId } = await draftCucumberAndRice();
     expect((await confirmOrder(sessionId, orderId)).statusCode).toBe(200);
 
@@ -3428,7 +3477,9 @@ describe("C12c：确认后 3 分钟", () => {
     const response = await sendMessage(sessionId, "拍黄瓜再加一份，不要香菜");
     expect(response.statusCode).toBe(200);
     const card = response.json().draft_order;
-    expect(card.status).toBe("confirmed");
+
+    // C23d：改窗内已确认单 → 这单退回草稿，必须顾客重新点「确认下单」
+    expect(card.status).toBe("draft");
     expect(card.party_size).toBe(beforeRow!.partySize);
     expect(card.items).toHaveLength(2);
     expect(card.items.find((i: { name: string }) => i.name === "拍黄瓜")?.quantity).toBe(2);
@@ -3439,6 +3490,10 @@ describe("C12c：确认后 3 分钟", () => {
         { itemId: SEED.miFan, quantity: 1 },
       ]),
     );
+    // 退回草稿的单要带新的复述与指纹
+    expect(typeof card.recap_text).toBe("string");
+    expect(typeof card.recap_version).toBe("string");
+    expect(response.json().reconfirm.previous_total_cents).toBeGreaterThan(0);
 
     const [afterRow] = await db
       .select({
@@ -3450,10 +3505,18 @@ describe("C12c：确认后 3 分钟", () => {
       })
       .from(orders)
       .where(eq(orders.id, orderId));
-    expect(afterRow!.status).toBe("confirmed");
+    expect(afterRow!.status).toBe("draft");
+    expect(afterRow!.confirmedAt).toBeNull();
     expect(afterRow!.partySize).toBe(beforeRow!.partySize);
     expect(afterRow!.updatedAt.getTime()).toBeGreaterThan(beforeRow!.updatedAt.getTime());
-    expect(afterRow!.confirmedAt).toBeTruthy();
+
+    // 工具结果带 reconfirm_required（服务器从库里取的改前合计）
+    const rows = await toolLog(sessionId);
+    const last = rows.at(-1);
+    expect(last?.toolName).toBe("update_draft_order");
+    const output = last?.output as { reconfirm_required?: boolean; previous_total_cents?: number };
+    expect(output.reconfirm_required).toBe(true);
+    expect(output.previous_total_cents).toBeGreaterThan(0);
     expect(fake.pendingSteps).toBe(0);
   });
 
@@ -3470,8 +3533,20 @@ describe("C12c：确认后 3 分钟", () => {
       { toolCalls: [{ name: "cancel_draft_order", arguments: {} }] },
       { content: "已取消正式单" },
     ]);
-    const cancelled = await sendMessage(sessionId, "取消订单");
-    expect(cancelled.json().draft_order.status).toBe("cancelled");
+    const requested = await sendMessage(sessionId, "取消订单");
+
+    // C23d：AI 只是发起取消 —— 状态没变，回复是询问口吻
+    expect(requested.statusCode).toBe(200);
+    expect(requested.json().cancel_pending.order_id).toBe(orderId);
+    expect(await countByStatus(sessionId, "confirmed")).toBe(1);
+    expect(await countByStatus(sessionId, "cancelled")).toBe(0);
+    expect(requested.json().reply).toContain("确认取消");
+    expect(requested.json().reply).not.toContain("已取消正式单");
+
+    // 顾客点「确认取消」才真的取消
+    const cancelled = await cancelOrder(sessionId, orderId);
+    expect(cancelled.statusCode).toBe(200);
+    expect(cancelled.json().order.status).toBe("cancelled");
     expect(await countByStatus(sessionId, "cancelled")).toBe(1);
     expect(await countByStatus(sessionId, "confirmed")).toBe(0);
 
@@ -3769,7 +3844,9 @@ describe("C12c：确认后 3 分钟", () => {
       { content: "已取消" },
     ]);
     const cancelled = await sendMessage(sessionId, "取消订单");
-    expect(cancelled.json().draft_order.status).toBe("cancelled");
+    // C23d：AI 发起取消 → 顾客点按钮才真的取消
+    expect(cancelled.json().cancel_pending).toBeDefined();
+    expect((await cancelOrder(sessionId, orderId)).statusCode).toBe(200);
     expect(await countByStatus(sessionId, "cancelled")).toBe(1);
     expect(fake.pendingSteps).toBe(0);
   });
@@ -3883,7 +3960,7 @@ describe("C12e：确认 vs 提交给厨房", () => {
     expect(kitchen.json().orders.some((o: { id: string }) => o.id === orderId)).toBe(true);
   });
 
-  it("拨到 -179s：仍可 update；手动 submit 的 submitted_at≈now", async () => {
+  it("拨到 -179s：update 退回草稿；重新确认后可手动 submit（submitted_at≈now）", async () => {
     const { sessionId, orderId } = await draftCucumberAndRice();
     expect((await confirmOrder(sessionId, orderId)).statusCode).toBe(200);
     await db
@@ -3908,7 +3985,16 @@ describe("C12e：确认 vs 提交给厨房", () => {
       { content: "已改" },
     ]);
     const updated = await sendMessage(sessionId, "拍黄瓜再加一份");
-    expect(updated.json().draft_order.status).toBe("confirmed");
+
+    // C23d：改窗内已确认单 → 退回草稿，必须重新点「确认下单」
+    expect(updated.json().draft_order.status).toBe("draft");
+    expect(updated.json().reconfirm).toBeDefined();
+
+    // 草稿不能直接提交给厨房
+    expect((await submitOrderHttp(sessionId, orderId, {})).statusCode).toBe(409);
+
+    // 顾客重新点「确认下单」→ 又是正式单，再手动提交
+    expect((await confirmOrder(sessionId, orderId)).statusCode).toBe(200);
 
     const beforeSubmit = Date.now();
     const submitted = await submitOrderHttp(sessionId, orderId, {});
@@ -3930,6 +4016,8 @@ describe("C12e：确认 vs 提交给厨房", () => {
       { content: "已取消" },
     ]);
     await sendMessage(sessionId, "取消订单");
+    // C23d：AI 发起取消后，顾客点「确认取消」才真的取消
+    expect((await cancelOrder(sessionId, orderId)).statusCode).toBe(200);
     expect(await countByStatus(sessionId, "cancelled")).toBe(1);
 
     const kitchen = await adminOrders();
@@ -4109,6 +4197,8 @@ describe("C12f：一会话多单", () => {
       { content: "已取消" },
     ]);
     await sendMessage(sessionId, "取消订单");
+    // C23d：AI 发起取消后，顾客点「确认取消」才真的取消
+    expect((await cancelOrder(sessionId, orderId)).statusCode).toBe(200);
     expect(await countByStatus(sessionId, "cancelled")).toBe(1);
 
     fake.script([

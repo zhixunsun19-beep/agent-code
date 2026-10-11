@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 import type { ToolContext, ToolOutcome } from "@agent-code/agent-tools";
 import { orderItems, orders, sessions, tables, type Db } from "@agent-code/db";
 import { and, asc, desc, eq, gte, inArray, ne } from "drizzle-orm";
@@ -111,7 +113,7 @@ export const CREATE_DRAFT_ORDER_SCHEMA: Record<string, unknown> = {
 };
 
 export const CREATE_DRAFT_ORDER_DESCRIPTION =
-  "把顾客确认要吃的菜交给服务端生成**草稿订单**。只传 party_size 和菜品 id、份数，不要传任何价格、总价或 status。单价、小计、总价一律由服务端按数据库计算。通过时返回 order_id、status（一定是 draft）、每道菜的 name / unit_price_cents / quantity / subtotal_cents、total_cents，以及 bill_text——回给顾客时账目必须逐字照抄 bill_text，并请顾客点界面上的「确认下单」按钮。在顾客点确认之前，这不是正式订单。顾客说了规格、辣度、加料时，用 get_menu 结果里这道菜的 variants[].id、spiceChoices、addons[].id 填 variant_id、spice_level、addon_ids（每样加料最多一次）；口味或忌口要求写进 note。没有的规格或加料如实说没有、并把可选项列给顾客。本会话已有已提交给厨房的单时仍可再建新草稿（例如饮料另算）。不通过时返回 error：invalid_arguments、item_not_found、draft_exists（本会话已有待确认的草稿，不会替换；要改请用 update_draft_order）、confirm_pending（本会话已有未提交的已确认单，请顾客先点『提交给厨房』或取消后再另开新单）、sold_out（这道菜今天卖完了；details.alternatives 是服务端挑好的替代菜，只能从里面选）、not_enough_left（今天只剩 details.remaining 份）。不要声称已经下单成功。";
+  "把顾客确认要吃的菜交给服务端生成**草稿订单**。只传 party_size 和菜品 id、份数，不要传任何价格、总价或 status。单价、小计、总价一律由服务端按数据库计算。通过时返回 order_id、status（一定是 draft）、每道菜的 name / unit_price_cents / quantity / subtotal_cents、total_cents，以及 bill_text 和 **recap_text**（下单前的服务器复述）——回给顾客时账目必须**逐字照抄 recap_text**（可以在它前面加一句招呼语），并请顾客点界面上的「确认下单」按钮。在顾客点确认之前，这不是正式订单。顾客说了规格、辣度、加料时，用 get_menu 结果里这道菜的 variants[].id、spiceChoices、addons[].id 填 variant_id、spice_level、addon_ids（每样加料最多一次）；口味或忌口要求写进 note。没有的规格或加料如实说没有、并把可选项列给顾客。本会话已有已提交给厨房的单时仍可再建新草稿（例如饮料另算）。不通过时返回 error：invalid_arguments、item_not_found、draft_exists（本会话已有待确认的草稿，不会替换；要改请用 update_draft_order）、confirm_pending（本会话已有未提交的已确认单，请顾客先点『提交给厨房』或取消后再另开新单）、sold_out（这道菜今天卖完了；details.alternatives 是服务端挑好的替代菜，只能从里面选）、not_enough_left（今天只剩 details.remaining 份）。不要声称已经下单成功。";
 
 export const GET_DRAFT_ORDER_SCHEMA: Record<string, unknown> = {
   type: "object",
@@ -120,7 +122,7 @@ export const GET_DRAFT_ORDER_SCHEMA: Record<string, unknown> = {
 };
 
 export const GET_DRAFT_ORDER_DESCRIPTION =
-  "读取本会话当前可操作的订单：优先返回待确认草稿；没有草稿时，若已确认单仍在确认后 3 分钟可修改窗内，则返回正式单（status=confirmed，含 confirmed_at、remaining_seconds、editable）。通过时返回 items（item_id、name、quantity、unit_price_cents、subtotal_cents、note）、total_cents、status、editable。顾客要改单前先调用它拿到当前完整菜单。价格是当时快照，改单时服务端按最新价格重算。没有可操作的草稿/窗内确认单时返回 no_draft（已提交给厨房的旧单不可读改，可另开新草稿）。不需要任何参数。";
+  "读取本会话当前可操作的订单：优先返回待确认草稿；没有草稿时，若已确认单仍在确认后 3 分钟可修改窗内，则返回正式单（status=confirmed，含 confirmed_at、remaining_seconds、editable）。通过时返回 items（item_id、name、quantity、unit_price_cents、subtotal_cents、note）、total_cents、status、editable，草稿还会带 recap_text（下单前的服务器复述）。顾客要改单前先调用它拿到当前完整菜单。价格是当时快照，改单时服务端按最新价格重算。没有可操作的草稿/窗内确认单时返回 no_draft（已提交给厨房的旧单不可读改，可另开新草稿）。不需要任何参数。";
 
 export const UPDATE_DRAFT_ORDER_SCHEMA: Record<string, unknown> = {
   type: "object",
@@ -153,7 +155,7 @@ export const UPDATE_DRAFT_ORDER_SCHEMA: Record<string, unknown> = {
 };
 
 export const UPDATE_DRAFT_ORDER_DESCRIPTION =
-  "修改本会话当前可改的订单：优先改待确认草稿；没有草稿时，若已确认单仍在确认后 3 分钟可修改窗内，也可整单替换（status 仍为 confirmed）。items 交**改完之后的完整菜单**（没改的菜也要带上，原有备注也要带上）。每项传 item_id、quantity（1–10），以及可选的 variant_id、spice_level、addon_ids、note（规格、辣度、加料 id 来自 get_menu 结果里的 variants[].id、spiceChoices、addons[].id；每样加料最多一次）。不要传 order_id、价格、总价、人数或 status。服务端按当前菜单价格重新计算，返回新的订单和 bill_text——回给顾客时账目必须逐字照抄 bill_text。改草稿时请顾客重新核对后点「确认下单」；改窗内已确认单后无需再确认，可请顾客点「提交给厨房」。备注只是转给后厨的文字，不影响价格和任何规则。不通过时返回 error：invalid_arguments、item_not_found（整单不改）、no_draft、order_locked（已提交给厨房或已超过 3 分钟可修改时间，请顾客找服务员）、sold_out（今天卖完了；details.alternatives 是服务端挑的替代菜）、not_enough_left（今天只剩 details.remaining 份）。不要声称已经下单成功。";
+  "修改本会话当前可改的订单：优先改待确认草稿；没有草稿时，若已确认单仍在确认后 3 分钟可修改窗内，也可整单替换——**但改完之后这单会退回草稿**（返回 reconfirm_required: true 和 previous_total_cents），必须请顾客重新核对并**再点一次「确认下单」**才算数，改好之前厨房不会收到。items 交**改完之后的完整菜单**（没改的菜也要带上，原有备注也要带上）。每项传 item_id、quantity（1–10），以及可选的 variant_id、spice_level、addon_ids、note（规格、辣度、加料 id 来自 get_menu 结果里的 variants[].id、spiceChoices、addons[].id；每样加料最多一次）。不要传 order_id、价格、总价、人数或 status。服务端按当前菜单价格重新计算，返回新的订单、bill_text 和 recap_text——回给顾客时必须**逐字照抄 recap_text**，并说明「这单需要你重新点『确认下单』才算数」。不要请顾客点「提交给厨房」（退回草稿的单还没有正式单可提交）。备注只是转给后厨的文字，不影响价格和任何规则。不通过时返回 error：invalid_arguments、item_not_found（整单不改）、no_draft、order_locked（已提交给厨房或已超过 3 分钟可修改时间，请顾客找服务员）、sold_out（今天卖完了；details.alternatives 是服务端挑的替代菜）、not_enough_left（今天只剩 details.remaining 份）。不要声称已经下单成功。";
 
 export const CANCEL_DRAFT_ORDER_SCHEMA: Record<string, unknown> = {
   type: "object",
@@ -162,7 +164,7 @@ export const CANCEL_DRAFT_ORDER_SCHEMA: Record<string, unknown> = {
 };
 
 export const CANCEL_DRAFT_ORDER_DESCRIPTION =
-  "取消本会话当前可取消的订单（顾客明确说不要了、取消时才调用）：优先取消待确认草稿；没有草稿时，若已确认单仍在确认后 3 分钟可修改窗内，也可取消（status→cancelled）。取消后可以再用 create_draft_order 建新草稿。不需要任何参数。不通过时返回 error：no_draft、order_locked（已提交给厨房或已超过 3 分钟可修改时间，请顾客找服务员）。";
+  "顾客要取消整单时调用（顾客明确说不要了、取消时才调用）：优先草稿；没有草稿时，若已确认单仍在确认后 3 分钟可修改窗内，也可发起取消。**调用它只等于发起取消请求，不会真的取消**：通过时返回 cancel_pending: true、order_id、status、total_cents、recap_text——拿到结果后必须用询问口吻问顾客「确定要取消这单吗？请点下方「确认取消」」，**绝不要说已经取消、取消好了、订单已取消**。只有顾客点了「确认取消」按钮才真的取消。不需要任何参数。不通过时返回 error：no_draft、order_locked（已提交给厨房或已超过 3 分钟可修改时间，请顾客找服务员）。";
 
 /** C23a：订单行参数 —— 菜品 id、份数，加可选的规格 / 辣度 / 加料 / 备注（**没有价格**） */
 export type DraftLineArg = {
@@ -270,6 +272,9 @@ export type OrderView = {
   items: OrderLineView[];
   total_cents: number;
   bill_text: string;
+  /** C23d：草稿才有 —— 下单前服务器复述（金额只来自服务器）与它的指纹 */
+  recap_text?: string;
+  recap_version?: string;
   confirmed_at?: string;
   submitted_at?: string;
   remaining_seconds?: number;
@@ -595,6 +600,61 @@ type OrderLineRow = {
   kitchenStatus?: string | null;
 };
 
+/**
+ * C23d：下单前的**服务器复述**。每行 = 草稿里的一行，金额只来自服务器算出来的数。
+ *
+ * 样例：
+ * ```
+ * 请核对订单（2 位）：
+ * 1. 水煮鱼 · 标准份 · 微辣 · 加豆腐 × 1，93 元
+ * 2. 米饭 · 小碗 × 2，6 元
+ * 共 2 道，合计 99 元。没问题请点下方「确认下单」。
+ * ```
+ * 没有规格/辣度/加料的行不多写东西（就 `菜名 × 份数，小计 元`）。
+ */
+export function renderOrderRecap(order: {
+  party_size: number;
+  items: Array<{
+    name: string;
+    quantity: number;
+    subtotal_cents: number;
+    variant_name?: string;
+    spice_label?: string;
+    addons?: OrderAddon[];
+  }>;
+  total_cents: number;
+}): string {
+  const lines = order.items.map((item, index) => {
+    // 注意：这里用「 · 」分隔（账单 bill_text 用的是无空格的「·」，两者故意不同）
+    const parts: string[] = [item.name];
+
+    if (item.variant_name) {
+      parts.push(item.variant_name);
+    }
+
+    if (item.spice_label) {
+      parts.push(item.spice_label);
+    }
+
+    for (const addon of item.addons ?? []) {
+      parts.push(addon.name);
+    }
+
+    return `${index + 1}. ${parts.join(" · ")} × ${item.quantity}，${formatYuan(item.subtotal_cents)} 元`;
+  });
+
+  return [
+    `请核对订单（${order.party_size} 位）：`,
+    ...lines,
+    `共 ${order.items.length} 道，合计 ${formatYuan(order.total_cents)} 元。没问题请点下方「确认下单」。`,
+  ].join("\n");
+}
+
+/** C23d：复述指纹 = recap_text 的 sha256 前 16 位（只用 Node 自带的 node:crypto，不加依赖） */
+export function recapVersion(recapText: string): string {
+  return createHash("sha256").update(recapText, "utf8").digest("hex").slice(0, 16);
+}
+
 export function toOrderView(
   order: {
     id: string;
@@ -686,6 +746,12 @@ export function toOrderView(
       order.totalCents,
     ),
   };
+
+  // C23d：只有草稿带「下单前复述」（确认后的单不该再引导顾客点确认下单）
+  if (order.status === "draft") {
+    view.recap_text = renderOrderRecap(view);
+    view.recap_version = recapVersion(view.recap_text);
+  }
 
   if (order.confirmedAt) {
     view.confirmed_at = order.confirmedAt.toISOString();
@@ -1134,7 +1200,13 @@ export async function createDraftOrder(
         throw new Error("draft insert failed");
       }
 
-      await tx.insert(orderItems).values(itemValues(created.id, priced.priced));
+      // 备注按**行**对应（同一道菜可以出现多行、选项不同），和 updateDraftOrder 一致
+      const withNotes: PricedLine[] = priced.priced.map((entry, index) => ({
+        ...entry,
+        note: normalizeNote(args.items[index]?.note),
+      }));
+
+      await tx.insert(orderItems).values(itemValues(created.id, withNotes));
 
       return {
         kind: "ok" as const,
@@ -1145,7 +1217,7 @@ export async function createDraftOrder(
             partySize: args.party_size,
             totalCents: priced.totalCents,
           },
-          priced.priced.map(pricedToLineRow),
+          withNotes.map(pricedToLineRow),
         ),
       };
     });
@@ -1215,6 +1287,8 @@ export async function getDraftOrderForTool(
           total_cents: draft.total_cents,
           status: "draft" as const,
           editable: true,
+          // C23d：模型回答里要逐字照抄这段复述
+          recap_text: draft.recap_text ?? renderOrderRecap(draft),
         },
       };
     }
@@ -1286,6 +1360,7 @@ export async function updateDraftOrder(
           .select({
             id: orders.id,
             partySize: orders.partySize,
+            totalCents: orders.totalCents,
             confirmedAt: orders.confirmedAt,
           })
           .from(orders)
@@ -1342,6 +1417,35 @@ export async function updateDraftOrder(
       note: normalizeNote(args.items[index]?.note),
     }));
 
+    // C23d：改窗内已确认单时，先把「这一单自己已经占住的份数」查出来 ——
+    // 提前检查要把它减掉（不然「剩 2 份、自己占了 2 份、想改成 1 份」会被误判成卖完 / 售罄）。
+    const businessDate = stockBusinessDate(now);
+    let heldByOrder: Map<string, number> | null = null;
+    let originalStockDate: string | null = null;
+
+    if (!draft && confirmed) {
+      const [originalOrder] = await tx
+        .select({ stockDate: orders.stockDate })
+        .from(orders)
+        .where(eq(orders.id, target.id))
+        .limit(1);
+      const originalLines = await loadOrderLines(tx as unknown as Db, target.id);
+
+      if (
+        originalOrder?.stockDate &&
+        originalOrder.stockDate === businessDate &&
+        originalLines.length > 0
+      ) {
+        originalStockDate = originalOrder.stockDate;
+        heldByOrder = new Map<string, number>();
+
+        for (const line of originalLines) {
+          const key = line.menuItemId.toLowerCase();
+          heldByOrder.set(key, (heldByOrder.get(key) ?? 0) + line.quantity);
+        }
+      }
+    }
+
     // C23b：提前检查新单里的菜今天还够不够（售罄 / 不够 → 原单一个字段都不动）
     const stockCheck = await precheckStock(
       tx as unknown as Db,
@@ -1351,7 +1455,8 @@ export async function updateDraftOrder(
         name: entry.row.name,
         quantity: entry.quantity,
       })),
-      stockBusinessDate(now),
+      businessDate,
+      heldByOrder ? { heldByOrder } : {},
     );
 
     if (stockCheck.status === "sold_out") {
@@ -1376,50 +1481,63 @@ export async function updateDraftOrder(
 
     // C23b：改的是「窗内已确认单」→ 把原单占的份数全部退回、清空 stock_date
     //（C23d 会让这单退回草稿，等顾客再次确认时重新扣）
-    if (!draft && confirmed) {
-      const [originalOrder] = await tx
-        .select({ stockDate: orders.stockDate })
-        .from(orders)
-        .where(eq(orders.id, target.id))
-        .limit(1);
-      const originalLines = await loadOrderLines(tx as unknown as Db, target.id);
-
-      if (originalOrder?.stockDate && originalLines.length > 0) {
-        await releaseStockForOrder(
-          tx as unknown as Db,
-          context.restaurantId,
-          originalLines.map((line) => ({ itemId: line.menuItemId, quantity: line.quantity })),
-          originalOrder.stockDate,
-          now,
-        );
-      }
+    if (!draft && confirmed && originalStockDate && heldByOrder) {
+      await releaseStockForOrder(
+        tx as unknown as Db,
+        context.restaurantId,
+        [...heldByOrder.entries()].map(([itemId, quantity]) => ({ itemId, quantity })),
+        originalStockDate,
+        now,
+      );
     }
+
+    // C23d：改的是「窗内已确认单」→ 这单退回草稿（confirmed_at 清空、份数已在上一步全部退回），
+    // 必须顾客**再点一次「确认下单」**才算数：180 秒窗口重新开始、份数重新扣。
+    const returningToDraft = !draft && confirmed !== undefined;
 
     await tx.delete(orderItems).where(eq(orderItems.orderId, target.id));
     await tx.insert(orderItems).values(itemValues(target.id, withNotes));
     await tx
       .update(orders)
-      .set({ totalCents: priced.totalCents, stockDate: null })
+      .set(
+        returningToDraft
+          ? { totalCents: priced.totalCents, stockDate: null, status: "draft", confirmedAt: null }
+          : { totalCents: priced.totalCents, stockDate: null },
+      )
       .where(eq(orders.id, target.id));
 
-    const status = draft ? ("draft" as const) : ("confirmed" as const);
+    // 无论是原来就是草稿、还是从窗内正式单退回来，结果都是草稿
+    const view = toOrderView(
+      {
+        id: target.id,
+        status: "draft",
+        partySize: target.partySize,
+        totalCents: priced.totalCents,
+      },
+      withNotes.map(pricedToLineRow),
+    );
 
-    return {
-      kind: "ok" as const,
-      data: toOrderView(
-        {
-          id: target.id,
-          status,
-          partySize: target.partySize,
-          totalCents: priced.totalCents,
-        },
-        withNotes.map(pricedToLineRow),
-      ),
-    };
+    let data: unknown = view;
+
+    if (returningToDraft && confirmed) {
+      data = {
+        ...view,
+        reconfirm_required: true,
+        previous_total_cents: confirmed.totalCents,
+      };
+    }
+
+    return { kind: "ok" as const, data };
   });
 }
 
-/** 取消本会话草稿；无草稿时，窗内已确认单也可取消。明细不删 */
+/**
+ * C23d：AI 调 `cancel_draft_order` **只发起取消请求，不改任何数据**。
+ *
+ * 规则和以前一样（没有可取消的草稿/窗内正式单 → no_draft；已送厨房 → order_locked），
+ * 通过时返回 `cancel_pending: true` + 订单信息 + 复述。真正取消由顾客点「确认取消」
+ * 走 `POST /api/sessions/:sessionId/orders/:orderId/cancel`（见 `cancelOrderByCustomer`）。
+ */
 export async function cancelDraftOrder(
   db: Db,
   context: ToolContext,
@@ -1485,46 +1603,127 @@ export async function cancelDraftOrder(
       return { kind: "rejected_rule" as const, errorCode: "no_draft" };
     }
 
+    const status: "draft" | "confirmed" = draft ? "draft" : "confirmed";
     const lines = await loadOrderLines(tx as unknown as Db, target.id);
-    const cancelledAt = now;
-
-    // C23b：取消的是「窗内已确认单」→ 把这一单占的份数按当初那一天退回（草稿不占份数）
-    if (!draft && confirmed) {
-      const [orderRow] = await tx
-        .select({ stockDate: orders.stockDate })
-        .from(orders)
-        .where(eq(orders.id, target.id))
-        .limit(1);
-
-      if (orderRow?.stockDate && lines.length > 0) {
-        await releaseStockForOrder(
-          tx as unknown as Db,
-          context.restaurantId,
-          lines.map((line) => ({ itemId: line.menuItemId, quantity: line.quantity })),
-          orderRow.stockDate,
-          now,
-        );
-      }
-    }
-
-    await tx
-      .update(orders)
-      .set({ status: "cancelled", cancelledAt })
-      .where(
-        and(
-          eq(orders.id, target.id),
-          eq(orders.status, draft ? "draft" : "confirmed"),
-        ),
-      );
+    const view = toOrderView(
+      {
+        id: target.id,
+        status,
+        partySize: target.partySize,
+        totalCents: target.totalCents,
+      },
+      lines,
+    );
 
     return {
       kind: "ok" as const,
-      data: toOrderView(
+      data: {
+        cancel_pending: true,
+        order_id: target.id,
+        status,
+        total_cents: target.totalCents,
+        recap_text: renderOrderRecap(view),
+      },
+    };
+  });
+}
+
+export type CancelOrderResult =
+  | { status: "ok"; order: OrderView }
+  | { status: "order_not_found" }
+  /** 已经是 cancelled 了（再点一次不重复退份数） */
+  | { status: "order_cancelled" }
+  /** 已经送进厨房（含等待期间过了 180 秒被自动送厨房） */
+  | { status: "order_locked" };
+
+/**
+ * C23d：顾客点「确认取消」—— 只有这条路真的取消。
+ *
+ * 请求体在路由层已经要求为空；这里按 `sessionId` 校验这单属于这桌（别桌的 → not_found）。
+ * 窗内已确认单取消时按 `stock_date` 把份数退回去；已经是 cancelled 的不重复退。
+ */
+export async function cancelOrderByCustomer(
+  db: Db,
+  sessionId: string,
+  orderId: string,
+  now: Date = new Date(),
+): Promise<CancelOrderResult> {
+  if (!UUID_PATTERN.test(orderId)) {
+    return { status: "order_not_found" };
+  }
+
+  return db.transaction(async (tx) => {
+    await tx
+      .select({ id: sessions.id })
+      .from(sessions)
+      .where(eq(sessions.id, sessionId))
+      .for("no key update");
+
+    await promoteExpiredConfirmed(tx as unknown as Db, { sessionId }, now);
+
+    const [row] = await tx
+      .select({
+        id: orders.id,
+        sessionId: orders.sessionId,
+        restaurantId: orders.restaurantId,
+        status: orders.status,
+        partySize: orders.partySize,
+        totalCents: orders.totalCents,
+        stockDate: orders.stockDate,
+      })
+      .from(orders)
+      .where(eq(orders.id, orderId))
+      .for("update")
+      .limit(1);
+
+    if (!row || row.sessionId !== sessionId) {
+      return { status: "order_not_found" };
+    }
+
+    if (row.status === "cancelled") {
+      return { status: "order_cancelled" };
+    }
+
+    if (isKitchenStatus(row.status)) {
+      return { status: "order_locked" };
+    }
+
+    if (row.status !== "draft" && row.status !== "confirmed") {
+      return { status: "order_not_found" };
+    }
+
+    const lines = await loadOrderLines(tx as unknown as Db, row.id);
+
+    // 窗内正式单占过份数 → 按当初那一天退回；草稿没占过，不用退
+    if (row.status === "confirmed" && row.stockDate && lines.length > 0) {
+      await releaseStockForOrder(
+        tx as unknown as Db,
+        row.restaurantId,
+        lines.map((line) => ({ itemId: line.menuItemId, quantity: line.quantity })),
+        row.stockDate,
+        now,
+      );
+    }
+
+    const [updated] = await tx
+      .update(orders)
+      .set({ status: "cancelled", cancelledAt: now })
+      .where(and(eq(orders.id, row.id), eq(orders.status, row.status)))
+      .returning({ id: orders.id });
+
+    // 并发下被别人改成厨房态（比如刚过了窗被自动送厨房）→ 当锁住处理
+    if (!updated) {
+      return { status: "order_locked" };
+    }
+
+    return {
+      status: "ok",
+      order: toOrderView(
         {
-          id: target.id,
+          id: row.id,
           status: "cancelled",
-          partySize: target.partySize,
-          totalCents: target.totalCents,
+          partySize: row.partySize,
+          totalCents: row.totalCents,
         },
         lines,
       ),
@@ -1540,6 +1739,8 @@ export type ConfirmOrderResult =
   | { status: "order_already_confirmed" }
   | { status: "confirm_pending" }
   | { status: "restaurant_closed" }
+  /** C23d：带了 X-Recap-Version 但和服务器当前草稿算出来的不一致 → 顾客要重新核对 */
+  | { status: "recap_stale" }
   | { status: "item_unavailable"; item_ids: string[] }
   | { status: "price_changed"; item_ids: string[] }
   /** C23b：确认那一刻有菜今天卖完了 / 份数不够；整单没猜，份数一份没扣 */
@@ -1558,7 +1759,7 @@ export async function confirmDraftOrder(
   db: Db,
   sessionId: string,
   orderId: string,
-  options: { restaurantOpen: boolean; now?: Date },
+  options: { restaurantOpen: boolean; now?: Date; recapVersion?: string },
 ): Promise<ConfirmOrderResult> {
   if (!UUID_PATTERN.test(orderId)) {
     return { status: "order_not_found" };
@@ -1629,6 +1830,25 @@ export async function confirmDraftOrder(
     }
 
     const lines = await loadOrderLines(tx as unknown as Db, row.id);
+
+    // C23d：顾客点确认时带了复述指纹 —— 和服务器按当前草稿算出来的不一致就拒掉。
+    // 没带这个头时照旧（向后兼容老测试和外部调用）。
+    if (options.recapVersion) {
+      const recapOfNow = toOrderView(
+        {
+          id: row.id,
+          status: "draft",
+          partySize: row.partySize,
+          totalCents: row.totalCents,
+        },
+        lines,
+      ).recap_version;
+
+      if (options.recapVersion !== recapOfNow) {
+        return { status: "recap_stale" };
+      }
+    }
+
     const current = await loadPricedItems(
       tx as unknown as Db,
       row.restaurantId,

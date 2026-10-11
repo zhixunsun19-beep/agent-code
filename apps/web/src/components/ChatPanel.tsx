@@ -16,8 +16,16 @@ const ORDER_CANCELLED_REPLY = "这份草稿已经取消了，需要的话请让�
 const RESTAURANT_CLOSED_REPLY = "餐厅现在休息中，暂时不能下单";
 const ORDER_ALREADY_CONFIRMED_REPLY = "请先点『提交给厨房』或取消当前确认单，再另开新单";
 const ALREADY_SUBMITTED_REPLY = "这份订单已经提交给厨房了";
-
-/** C23c：已提交订单的进度轮询间隔（毫秒）——顾客盯着看「哪道菜好了」 */
+/** C23d：复述对不上（草稿刚被改过） */
+const RECAP_STALE_REPLY = "订单刚有变动，请重新核对后再确认";
+/** C23d：取消时这单已经进厨房了 */
+const CANCEL_LOCKED_REPLY = "这单已经送进厨房了，取消不了，请找服务员";
+const CANCEL_FAILED_REPLY = "取消没成功，请稍后再试";
+/** C23d：AI 改了窗内已确认单 → 这单退回草稿，要顾客重新确认 */
+const RECONFIRM_TITLE = "订单已修改，请重新核对并点「确认下单」";
+/** C23d：AI 只是发起取消，真正的取消要顾客点按钮 */
+const CANCEL_PROMPT = "要取消这单吗？取消后厨房不会做";
+/** C23d：已提交订单的进度轮询间隔（毫秒）——顾客盯着看「哪道菜好了」 */
 export const KITCHEN_PROGRESS_POLL_MS = 3000;
 
 /** C23b：确认时被「今日售罄 / 份数不够」拦下 —— 菜名和替代菜都来自服务端返回体 */
@@ -73,6 +81,9 @@ export type DraftOrderCard = {
   }>;
   total_cents: number;
   bill_text: string;
+  /** C23d：草稿才有 —— 下单前的服务器复述，和它的指纹（确认时要回传 X-Recap-Version） */
+  recap_text?: string;
+  recap_version?: string;
   submitted_at?: string;
 };
 
@@ -115,6 +126,12 @@ function asOrderCard(value: unknown): DraftOrderCard | null {
   }
 
   return null;
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
 }
 
 function asSubmittedList(value: unknown): DraftOrderCard[] {
@@ -190,16 +207,28 @@ function DraftOrderCardView({
   submitting,
   sending,
   confirmBlocked,
+  reconfirmNotice,
+  cancelPending,
+  cancelling,
   onConfirm,
   onSubmit,
+  onCancelConfirm,
+  onCancelDismiss,
 }: {
   draftOrder: DraftOrderCard;
   confirming: boolean;
   submitting: boolean;
   sending: boolean;
   confirmBlocked: boolean;
+  /** C23d：这单刚从窗内正式单退回草稿（显示金额变化） */
+  reconfirmNotice: { previousTotalCents: number; totalCents: number } | null;
+  /** C23d：AI 已发起取消，等顾客点按钮 */
+  cancelPending: boolean;
+  cancelling: boolean;
   onConfirm: () => void;
   onSubmit: () => void;
+  onCancelConfirm: () => void;
+  onCancelDismiss: () => void;
 }) {
   const busy = confirming || submitting || sending;
 
@@ -207,6 +236,15 @@ function DraftOrderCardView({
     <div className="max-w-[85%] rounded-2xl border border-neutral-200 bg-white px-3 py-3 text-sm text-neutral-800 shadow-sm">
       {draftOrder.status === "cancelled" ? <p>已取消</p> : null}
       {draftOrder.status === "confirmed" ? <p>已确认（还可改）</p> : null}
+      {reconfirmNotice ? (
+        <div className="mb-2 rounded-lg border border-amber-300 bg-amber-50 px-2 py-2 text-xs text-amber-800">
+          <p className="font-medium">{RECONFIRM_TITLE}</p>
+          <p className="mt-0.5">
+            原合计 {formatYuan(reconfirmNotice.previousTotalCents)} 元 → 现合计{" "}
+            {formatYuan(reconfirmNotice.totalCents)} 元
+          </p>
+        </div>
+      ) : null}
       <table className={`w-full text-left text-sm${draftOrder.status === "cancelled" ? " line-through" : ""}`}>
         <thead>
           <tr>
@@ -245,6 +283,40 @@ function DraftOrderCardView({
       draftOrder.remaining_seconds > 0 ? (
         <p className="mt-1 text-xs text-neutral-500">大约还可改 {draftOrder.remaining_seconds} 秒</p>
       ) : null}
+
+      {/* C23d：确认下单之前必须看到服务器生成的复述（金额只来自服务器） */}
+      {draftOrder.status === "draft" && draftOrder.recap_text ? (
+        <div className="mt-3 rounded-lg border border-neutral-200 bg-neutral-50 px-2 py-2">
+          <p className="text-xs text-neutral-500">请核对</p>
+          <p className="mt-1 whitespace-pre-line text-xs text-neutral-700">{draftOrder.recap_text}</p>
+        </div>
+      ) : null}
+
+      {/* C23d：AI 只是发起取消，等顾客自己点按钮 */}
+      {cancelPending ? (
+        <div className="mt-3 rounded-lg border border-rose-300 bg-rose-50 px-2 py-2 text-xs text-rose-800">
+          <p>{CANCEL_PROMPT}</p>
+          <div className="mt-2 flex gap-2">
+            <button
+              type="button"
+              onClick={onCancelConfirm}
+              disabled={cancelling}
+              className="rounded-lg bg-rose-600 px-3 py-1.5 text-sm text-white disabled:bg-rose-300"
+            >
+              确认取消
+            </button>
+            <button
+              type="button"
+              onClick={onCancelDismiss}
+              disabled={cancelling}
+              className="rounded-lg border border-rose-300 px-3 py-1.5 text-sm text-rose-700"
+            >
+              先不取消
+            </button>
+          </div>
+        </div>
+      ) : null}
+
       {draftOrder.status === "draft" ? (
         <button
           type="button"
@@ -288,6 +360,14 @@ export const ChatPanel = forwardRef<ChatPanelHandle, { codeId: string; greeting:
   const [confirming, setConfirming] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [confirmBlocked, setConfirmBlocked] = useState(false);
+  /** C23d：这单刚从窗内正式单退回草稿（显示原合计 → 现合计） */
+  const [reconfirmNotice, setReconfirmNotice] = useState<{
+    previousTotalCents: number;
+    totalCents: number;
+  } | null>(null);
+  /** C23d：AI 已发起取消，等顾客点「确认取消」 */
+  const [cancelPending, setCancelPending] = useState<{ orderId: string } | null>(null);
+  const [cancelling, setCancelling] = useState(false);
 
   const scrollAreaRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -402,10 +482,61 @@ export const ChatPanel = forwardRef<ChatPanelHandle, { codeId: string; greeting:
     });
   }
 
+  /** C23d：重新拉一次草稿/已提交单（复述过期、取消成功后用） */
+  async function refreshCustomerOrder(): Promise<void> {
+    const stored = window.localStorage.getItem(`agent-code:session:${codeId}`);
+
+    if (!stored) {
+      return;
+    }
+
+    try {
+      const response = await fetch(`/api/sessions/${stored}/draft-order`);
+
+      if (!response.ok) {
+        return;
+      }
+
+      const payload = await jsonBody(response);
+      const next = asOrderCard(payload.draft_order);
+
+      if (next && (next.status === "draft" || next.status === "confirmed" || next.status === "cancelled")) {
+        setDraftOrder(next);
+      } else {
+        setDraftOrder(null);
+      }
+
+      if (Array.isArray(payload.submitted_orders)) {
+        setSubmittedOrders(asSubmittedList(payload.submitted_orders));
+      }
+    } catch {
+      // 刷新失败不打扰顾客：提示已经给过了
+    }
+  }
+
   function readDraftFromPayload(payload: Record<string, unknown>, replyKey: number): void {
     if (Array.isArray(payload.submitted_orders)) {
       setSubmittedOrders(asSubmittedList(payload.submitted_orders));
     }
+
+    // C23d：AI 发起取消 → 卡片上出现「确认取消 / 先不取消」；下一轮没有就收起
+    const cancel = asRecord(payload.cancel_pending);
+    setCancelPending(
+      cancel && typeof cancel.order_id === "string" ? { orderId: cancel.order_id } : null,
+    );
+
+    // C23d：这单刚从窗内正式单退回草稿 → 显示「订单已修改，请重新核对」
+    const reconfirm = asRecord(payload.reconfirm);
+    setReconfirmNotice(
+      reconfirm &&
+        typeof reconfirm.previous_total_cents === "number" &&
+        typeof reconfirm.total_cents === "number"
+        ? {
+            previousTotalCents: reconfirm.previous_total_cents,
+            totalCents: reconfirm.total_cents,
+          }
+        : null,
+    );
 
     const next = asOrderCard(payload.draft_order);
 
@@ -501,7 +632,11 @@ export const ChatPanel = forwardRef<ChatPanelHandle, { codeId: string; greeting:
     try {
       const response = await fetch(`/api/sessions/${sessionId}/orders/${draftOrder.id}/confirm`, {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: {
+          "content-type": "application/json",
+          // C23d：把顾客看到的复述指纹带上；服务器对不上就 409 recap_stale
+          ...(draftOrder.recap_version ? { "X-Recap-Version": draftOrder.recap_version } : {}),
+        },
         // 故意只发空对象：价格、菜品、status 都不由前端说了算
         body: JSON.stringify({}),
       });
@@ -514,6 +649,13 @@ export const ChatPanel = forwardRef<ChatPanelHandle, { codeId: string; greeting:
 
       if (response.status === 409) {
         const payload = await jsonBody(response).catch(() => ({}) as Record<string, unknown>);
+
+        // C23d：复述对不上 → 提示并拉最新草稿（新指纹随卡片更新，顾客重新核对后再点）
+        if (payload.error === "recap_stale") {
+          addBubble("assistant", RECAP_STALE_REPLY);
+          await refreshCustomerOrder();
+          return;
+        }
 
         if (payload.error === "already_confirmed") {
           setDraftOrder(null);
@@ -567,6 +709,8 @@ export const ChatPanel = forwardRef<ChatPanelHandle, { codeId: string; greeting:
       const success = `已确认（还可改）`;
 
       // 确认成功后留下可改/可提交卡
+      setReconfirmNotice(null);
+
       if (order && typeof order === "object" && "id" in order) {
         setDraftOrder({ ...order, status: "confirmed" });
       } else {
@@ -632,11 +776,79 @@ export const ChatPanel = forwardRef<ChatPanelHandle, { codeId: string; greeting:
       const success = `已提交给厨房（订单号末 6 位：${orderId.slice(-6)}）`;
 
       sinkToSubmitted(order ?? draftOrder);
+      setReconfirmNotice(null);
       addBubble("assistant", success);
     } catch {
       addBubble("assistant", SUBMIT_FAILED_REPLY);
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  /**
+   * C23d：顾客点「确认取消」—— 只有这个按钮会真的取消（AI 只能发起请求）。
+   * 请求体是空对象：取消谁由网址里的 orderId 决定，不由前端说。
+   */
+  async function confirmCancelOrder() {
+    if (!cancelPending || cancelling) {
+      return;
+    }
+
+    const sessionId = window.localStorage.getItem(`agent-code:session:${codeId}`);
+
+    if (!sessionId) {
+      addBubble("assistant", CANCEL_FAILED_REPLY);
+      return;
+    }
+
+    setCancelling(true);
+
+    try {
+      const response = await fetch(
+        `/api/sessions/${sessionId}/orders/${cancelPending.orderId}/cancel`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({}),
+        },
+      );
+
+      if (response.status === 409) {
+        const payload = await jsonBody(response).catch(() => ({}) as Record<string, unknown>);
+
+        setCancelPending(null);
+
+        if (payload.error === "order_locked") {
+          addBubble("assistant", CANCEL_LOCKED_REPLY);
+          await refreshCustomerOrder();
+          return;
+        }
+
+        if (payload.error === "order_cancelled") {
+          addBubble("assistant", "这单已经取消了");
+          return;
+        }
+
+        addBubble("assistant", CANCEL_FAILED_REPLY);
+        return;
+      }
+
+      if (!response.ok) {
+        addBubble("assistant", CANCEL_FAILED_REPLY);
+        return;
+      }
+
+      const payload = await jsonBody(response);
+      const order = asOrderCard(payload.order);
+
+      setCancelPending(null);
+      setReconfirmNotice(null);
+      setDraftOrder({ ...(order ?? draftOrder!), status: "cancelled" });
+      addBubble("assistant", "已取消");
+    } catch {
+      addBubble("assistant", CANCEL_FAILED_REPLY);
+    } finally {
+      setCancelling(false);
     }
   }
 
@@ -692,11 +904,20 @@ export const ChatPanel = forwardRef<ChatPanelHandle, { codeId: string; greeting:
         submitting={submitting}
         sending={sending}
         confirmBlocked={confirmBlocked}
+        reconfirmNotice={reconfirmNotice}
+        cancelPending={cancelPending !== null && cancelPending.orderId === draftOrder.id}
+        cancelling={cancelling}
         onConfirm={() => {
           void confirmOrder();
         }}
         onSubmit={() => {
           void submitToKitchen();
+        }}
+        onCancelConfirm={() => {
+          void confirmCancelOrder();
+        }}
+        onCancelDismiss={() => {
+          setCancelPending(null);
         }}
       />
     ) : null;

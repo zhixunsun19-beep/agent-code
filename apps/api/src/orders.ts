@@ -3,6 +3,7 @@ import type { FastifyInstance } from "fastify";
 
 import { loadSessionContext } from "./conversation";
 import {
+  cancelOrderByCustomer,
   confirmDraftOrder,
   loadCustomerOrderView,
   loadSubmittedOrders,
@@ -68,15 +69,27 @@ export function registerOrderRoutes(app: FastifyInstance, options: { db: Db }): 
         return;
       }
 
+      // C23d：顾客页会带 X-Recap-Version；老调用不带，行为不变（空串按没带处理）
+      const rawRecapVersion = request.headers["x-recap-version"];
+      const recapVersion =
+        typeof rawRecapVersion === "string" && rawRecapVersion.trim() !== ""
+          ? rawRecapVersion.trim()
+          : undefined;
+
       const confirmed = await confirmDraftOrder(
         db,
         result.context.sessionId,
         request.params.orderId,
-        { restaurantOpen: result.context.isOpen },
+        { restaurantOpen: result.context.isOpen, ...(recapVersion ? { recapVersion } : {}) },
       );
 
       if (confirmed.status === "order_not_found") {
         reply.code(404).send({ error: "order_not_found" });
+        return;
+      }
+
+      if (confirmed.status === "recap_stale") {
+        reply.code(409).send({ error: "recap_stale" });
         return;
       }
 
@@ -183,6 +196,52 @@ export function registerOrderRoutes(app: FastifyInstance, options: { db: Db }): 
       }
 
       reply.send({ order: submitted.order });
+    },
+  );
+
+  // C23d：顾客点「确认取消」—— 只有这条路真的取消（AI 只能发起取消请求）
+  app.post<{ Params: { sessionId: string; orderId: string }; Body: unknown }>(
+    "/api/sessions/:sessionId/orders/:orderId/cancel",
+    async (request, reply) => {
+      if (!isEmptyConfirmBody(request.body)) {
+        reply.code(400).send({ error: "invalid_request" });
+        return;
+      }
+
+      const result = await loadSessionContext(db, request.params.sessionId);
+
+      if (result.status === "not_found") {
+        reply.code(404).send({ error: "session_not_found" });
+        return;
+      }
+
+      if (result.status === "disabled") {
+        reply.code(410).send({ error: "code_disabled" });
+        return;
+      }
+
+      const cancelled = await cancelOrderByCustomer(
+        db,
+        result.context.sessionId,
+        request.params.orderId,
+      );
+
+      if (cancelled.status === "order_not_found") {
+        reply.code(404).send({ error: "order_not_found" });
+        return;
+      }
+
+      if (cancelled.status === "order_cancelled") {
+        reply.code(409).send({ error: "order_cancelled" });
+        return;
+      }
+
+      if (cancelled.status === "order_locked") {
+        reply.code(409).send({ error: "order_locked" });
+        return;
+      }
+
+      reply.send({ order: cancelled.order });
     },
   );
 }

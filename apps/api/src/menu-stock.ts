@@ -217,6 +217,7 @@ export async function precheckStock(
   restaurantId: string,
   lines: StockPrecheckLine[],
   businessDate: string,
+  options: { heldByOrder?: Map<string, number> } = {},
 ): Promise<StockPrecheckResult> {
   if (lines.length === 0) {
     return { status: "ok" };
@@ -229,10 +230,26 @@ export async function precheckStock(
     businessDate,
   );
 
+  /**
+   * C23d：改**窗内已确认单**时，这一单自己占的份数仍然算在 `sold` 里。
+   * 提前检查要先把「自己那份」减掉，否则「剩 2 份、自己占了 2 份、想改成 1 份」会被误判成卖完。
+   */
+  const effective = (itemId: string): DailyStockSnapshot | undefined => {
+    const snapshot = stock.get(itemId.toLowerCase());
+
+    if (!snapshot) {
+      return undefined;
+    }
+
+    const held = options.heldByOrder?.get(itemId.toLowerCase()) ?? 0;
+
+    return held === 0 ? snapshot : { ...snapshot, sold: Math.max(snapshot.sold - held, 0) };
+  };
+
   const soldOut: Array<{ item_id: string; name: string }> = [];
 
   for (const line of lines) {
-    if (isSoldOutToday(stock.get(line.itemId.toLowerCase()))) {
+    if (isSoldOutToday(effective(line.itemId))) {
       const itemId = line.itemId.toLowerCase();
 
       if (!soldOut.some((entry) => entry.item_id === itemId)) {
@@ -249,8 +266,7 @@ export async function precheckStock(
   }
 
   for (const line of lines) {
-    const snapshot = stock.get(line.itemId.toLowerCase());
-    const remaining = remainingOf(snapshot);
+    const remaining = remainingOf(effective(line.itemId));
 
     if (remaining !== null && remaining < line.quantity) {
       return {
