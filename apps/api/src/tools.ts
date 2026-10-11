@@ -220,7 +220,7 @@ export function createMenuToolRegistry(db: Db): ToolRegistry {
     {
       name: "get_order_status",
       description:
-        "查询本会话已提交给厨房的订单进度（只读）。返回每张单的订单号末 6 位、status、progress_label（已提交/制作中/可取餐/已完成）。不需要任何参数。不要传 sessionId / tableId。没有已交厨房的单时 orders 为空数组。",
+        "查询本会话已提交给厨房的订单进度（只读）。返回每张单的订单号末 6 位、status、progress_label（已提交/制作中/可取餐/已完成）、progress_text（按道显示的进度，如「5 道菜已上 3 道」/「菜已上齐」），以及每道菜的 name、quantity、kitchen_label（待做/在做/已出餐）。不需要任何参数。不要传 sessionId / tableId。没有已交厨房的单时 orders 为空数组。",
       inputSchema: { type: "object", properties: {}, additionalProperties: false },
       execute: async (_args, context) => {
         const submitted = await loadSubmittedOrders(db, context.sessionId);
@@ -232,6 +232,12 @@ export function createMenuToolRegistry(db: Db): ToolRegistry {
               status: order.status,
               progress_label:
                 order.progress_label ?? KITCHEN_STATUS_LABEL_ZH[order.status] ?? order.status,
+              progress_text: order.progress_text,
+              items: order.items.map((item) => ({
+                name: item.name,
+                quantity: item.quantity,
+                kitchen_label: item.kitchen_label ?? "待做",
+              })),
             })),
           },
         };

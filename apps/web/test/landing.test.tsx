@@ -1,6 +1,7 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { KITCHEN_PROGRESS_POLL_MS } from "../src/components/ChatPanel";
 import { CodeErrorView } from "../src/components/CodeErrorView";
 import { LandingView, type ResolvedCode } from "../src/components/LandingView";
 
@@ -1229,6 +1230,107 @@ describe("C12f：已提交列表与多单", () => {
     expect(screen.queryByText("确认下单")).toBeNull();
     // 菜名明细在列表里
     expect(screen.getByText((content) => content.includes("米饭") && content.includes("×"))).toBeDefined();
+  });
+});
+
+describe("C23c：已提交订单按道显示后厨进度", () => {
+  it("显示总体进度文案 + 每道菜的待做/在做/已出餐", async () => {
+    window.localStorage.setItem(SESSION_KEY, "sess-c23c-progress");
+    const submitted = {
+      ...SAMPLE_DRAFT,
+      id: "order-c23c-aaaaaa",
+      status: "submitted" as const,
+      item_count: 2,
+      served_count: 1,
+      progress_text: "2 道菜已上 1 道",
+      items: [
+        { ...SAMPLE_DRAFT.items[0], name: "拍黄瓜", quantity: 1, kitchen_label: "已出餐" },
+        {
+          ...SAMPLE_DRAFT.items[0],
+          name: "米饭",
+          quantity: 2,
+          line_key: "rice",
+          kitchen_label: "在做",
+        },
+      ],
+    };
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((url: string) => {
+        if (typeof url === "string" && url.includes("/draft-order")) {
+          return Promise.resolve(
+            jsonResponse(200, { draft_order: null, submitted_orders: [submitted] }),
+          );
+        }
+        return Promise.resolve(jsonResponse(200, { reply: "你好" }));
+      }),
+    );
+
+    render(<LandingView code={baseCode} />);
+
+    expect(await screen.findByText("已提交订单")).toBeDefined();
+    // 整单进度文案
+    expect(screen.getByText((content) => content.includes("2 道菜已上 1 道"))).toBeDefined();
+    // 每道菜各自的后厨状态
+    expect(screen.getByText("已出餐")).toBeDefined();
+    expect(screen.getByText("在做")).toBeDefined();
+    // 同一道菜两行也不会撞 key（line_key 生效）
+    expect(screen.getByText((content) => content.includes("拍黄瓜") && content.includes("×"))).toBeDefined();
+    expect(screen.getByText((content) => content.includes("米饭") && content.includes("×"))).toBeDefined();
+  });
+
+  it("每 3 秒轮询一次：菜从「待做」刷成「已出餐」", async () => {
+    vi.useFakeTimers();
+    window.localStorage.setItem(SESSION_KEY, "sess-c23c-poll");
+
+    const baseOrder = {
+      ...SAMPLE_DRAFT,
+      id: "order-c23c-poll",
+      status: "submitted" as const,
+      items: [{ ...SAMPLE_DRAFT.items[0], name: "米饭", quantity: 1, kitchen_label: "待做" }],
+    };
+    const updatedOrder = {
+      ...baseOrder,
+      served_count: 1,
+      progress_text: "菜已上齐",
+      items: [{ ...baseOrder.items[0], kitchen_label: "已出餐" }],
+    };
+
+    let draftOrderCalls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((url: string) => {
+        if (typeof url === "string" && url.includes("/draft-order")) {
+          draftOrderCalls += 1;
+          const payload = draftOrderCalls === 1 ? baseOrder : updatedOrder;
+          return Promise.resolve(
+            jsonResponse(200, { draft_order: null, submitted_orders: [payload] }),
+          );
+        }
+        return Promise.resolve(jsonResponse(200, { reply: "你好" }));
+      }),
+    );
+
+    try {
+      render(<LandingView code={baseCode} />);
+
+      // 不推进 3 秒，只冲掉微任务：首次拉取是挂载时那一次
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1);
+      });
+
+      expect(screen.getByText((content) => content.includes("待做"))).toBeDefined();
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(KITCHEN_PROGRESS_POLL_MS);
+      });
+
+      expect(screen.getByText("已出餐")).toBeDefined();
+      expect(screen.getByText((content) => content.includes("菜已上齐"))).toBeDefined();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

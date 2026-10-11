@@ -633,6 +633,10 @@ export const orders = pgTable(
 /** C23a：订单行里的加料快照（下单那一刻的名字和价格，之后商家改价不影响已下的单） */
 export type OrderAddonSnapshot = { id: string; name: string; price_cents: number };
 
+/** C23c：后厨行级进度（一道菜 = 订单里的一行） */
+export const ORDER_ITEM_KITCHEN_STATUSES = ['queued', 'cooking', 'done'] as const;
+export type OrderItemKitchenStatus = (typeof ORDER_ITEM_KITCHEN_STATUSES)[number];
+
 /** 订单里的一行。单价、小计都是下单/确认时服务端按菜单写进去的快照 */
 export const orderItems = pgTable(
   'order_items',
@@ -667,15 +671,23 @@ export const orderItems = pgTable(
      * 备注不算进 line_key。
      */
     lineKey: text('line_key').notNull(),
+    /** C23c：这道菜的后厨进度 queued → cooking → done（只有已交厨房的订单才有意义） */
+    kitchenStatus: text('kitchen_status').notNull().default('queued'),
+    kitchenUpdatedAt: timestamp('kitchen_updated_at', { withTimezone: true }),
     sortOrder: integer('sort_order').notNull().default(0),
   },
   (table) => [
     unique('order_items_order_id_line_key_key').on(table.orderId, table.lineKey),
     index('order_items_order_id_sort_order_idx').on(table.orderId, table.sortOrder),
+    index('order_items_order_id_kitchen_status_idx').on(table.orderId, table.kitchenStatus),
     check('order_items_quantity_check', sql`${table.quantity} between 1 and 10`),
     check('order_items_unit_price_cents_check', sql`${table.unitPriceCents} >= 0`),
     check('order_items_subtotal_cents_check', sql`${table.subtotalCents} >= 0`),
     check('order_items_spice_level_check', sql`${table.spiceLevel} between 0 and 3`),
+    check(
+      'order_items_kitchen_status_check',
+      sql`${table.kitchenStatus} in ('queued', 'cooking', 'done')`,
+    ),
   ],
 );
 

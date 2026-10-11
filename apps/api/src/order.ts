@@ -258,6 +258,9 @@ export type OrderLineView = {
   spice_level?: number;
   spice_label?: string;
   addons?: OrderAddon[];
+  /** C23c：只在「已交厨房的单」里出现 —— 这道菜的后厨状态与中文标签 */
+  kitchen_status?: string;
+  kitchen_label?: string;
 };
 
 export type OrderView = {
@@ -285,6 +288,36 @@ export const KITCHEN_STATUS_LABEL_ZH: Record<KitchenOrderStatus, string> = {
 
 export function isKitchenStatus(status: string): status is KitchenOrderStatus {
   return (KITCHEN_STATUSES as readonly string[]).includes(status);
+}
+
+/** C23c：行级（一道菜）后厨状态 */
+export const KITCHEN_ITEM_STATUSES = ["queued", "cooking", "done"] as const;
+export type KitchenItemStatus = (typeof KITCHEN_ITEM_STATUSES)[number];
+
+export const KITCHEN_ITEM_LABEL_ZH: Record<KitchenItemStatus, string> = {
+  queued: "待做",
+  cooking: "在做",
+  done: "已出餐",
+};
+
+export function isKitchenItemStatus(status: string): status is KitchenItemStatus {
+  return (KITCHEN_ITEM_STATUSES as readonly string[]).includes(status);
+}
+
+/** 单道只能顺推：queued → cooking → done；其它为非法 */
+export function nextKitchenItemStatus(current: KitchenItemStatus): "cooking" | "done" | null {
+  if (current === "queued") return "cooking";
+  if (current === "cooking") return "done";
+  return null;
+}
+
+/** C23c：顾客端按道显示的进度文案（全部上齐写「菜已上齐」） */
+export function kitchenProgressText(itemCount: number, servedCount: number): string {
+  if (itemCount <= 0 || servedCount >= itemCount) {
+    return "菜已上齐";
+  }
+
+  return `${itemCount} 道菜已上 ${servedCount} 道`;
 }
 
 /** 合法顺推：submitted→preparing→ready→served；其它为非法 */
@@ -558,6 +591,8 @@ type OrderLineRow = {
   variantName?: string | null;
   spiceLevel?: number | null;
   addons?: OrderAddon[];
+  /** C23c：行级后厨状态（草稿行没有，是 null / undefined） */
+  kitchenStatus?: string | null;
 };
 
 export function toOrderView(
@@ -614,6 +649,19 @@ export function toOrderView(
       }
     }
 
+    // C23c：只有「已交厨房的单」的每一道才带后厨状态。
+    // 必须同时看**整单状态**：order_items.kitchen_status 列有默认值 'queued'，
+    // 草稿 / 窗内已确认单的行也是 'queued'，但不能对外显示（工具输出是内存里现算的行、
+    // 没有这个字段，两边会不一致 —— C12 那条 toEqual 就是因此变红的）。
+    if (
+      isKitchenStatus(order.status) &&
+      line.kitchenStatus &&
+      isKitchenItemStatus(line.kitchenStatus)
+    ) {
+      item.kitchen_status = line.kitchenStatus;
+      item.kitchen_label = KITCHEN_ITEM_LABEL_ZH[line.kitchenStatus];
+    }
+
     return item;
   });
 
@@ -667,6 +715,7 @@ async function loadOrderLines(db: Db, orderId: string): Promise<OrderLineRow[]> 
       variantName: orderItems.variantName,
       spiceLevel: orderItems.spiceLevel,
       addons: orderItems.addons,
+      kitchenStatus: orderItems.kitchenStatus,
     })
     .from(orderItems)
     .where(eq(orderItems.orderId, orderId))
@@ -793,12 +842,26 @@ export type SubmittedOrderSummary = {
   id: string;
   status: KitchenOrderStatus;
   progress_label: string;
+  /** C23c：一共几道菜（一行 = 一道） */
+  item_count: number;
+  /** C23c：已经出餐几道 */
+  served_count: number;
+  /** C23c：按道显示的进度文案（全部上齐是「菜已上齐」） */
+  progress_text: string;
   party_size: number;
   items: OrderLineView[];
   total_cents: number;
   bill_text: string;
   submitted_at?: string;
 };
+
+/** C23c：一张已提交单里「一共几道 / 已上几道」（一道 = 一行） */
+function submittedLineCounts(items: OrderLineView[]): { itemCount: number; servedCount: number } {
+  return {
+    itemCount: items.length,
+    servedCount: items.filter((item) => item.kitchen_status === "done").length,
+  };
+}
 
 /** 本会话全部已提交给厨房的单（含进度态），按 submitted_at 降序 */
 export async function loadSubmittedOrders(
@@ -827,10 +890,14 @@ export async function loadSubmittedOrders(
     const lines = await loadOrderLines(db, row.id);
     const view = toOrderView(row, lines, now);
     const kitchenStatus = isKitchenStatus(view.status) ? view.status : "submitted";
+    const lineStatuses = submittedLineCounts(view.items);
     result.push({
       id: view.id,
       status: kitchenStatus,
       progress_label: KITCHEN_STATUS_LABEL_ZH[kitchenStatus],
+      item_count: lineStatuses.itemCount,
+      served_count: lineStatuses.servedCount,
+      progress_text: kitchenProgressText(lineStatuses.itemCount, lineStatuses.servedCount),
       party_size: view.party_size,
       items: view.items,
       total_cents: view.total_cents,
@@ -2034,6 +2101,14 @@ export async function advanceOrderProgress(
 
     if (!updated || !isKitchenStatus(updated.status)) {
       return { status: "invalid_transition" };
+    }
+
+    // C23c：整单直接推到 served 时，把每道菜也标成已出餐，和逐道推进保持一致
+    if (targetStatus === "served") {
+      await tx
+        .update(orderItems)
+        .set({ kitchenStatus: "done", kitchenUpdatedAt: new Date() })
+        .where(eq(orderItems.orderId, orderId));
     }
 
     const [tableRow] = updated.tableId

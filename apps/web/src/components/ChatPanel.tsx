@@ -17,9 +17,11 @@ const RESTAURANT_CLOSED_REPLY = "餐厅现在休息中，暂时不能下单";
 const ORDER_ALREADY_CONFIRMED_REPLY = "请先点『提交给厨房』或取消当前确认单，再另开新单";
 const ALREADY_SUBMITTED_REPLY = "这份订单已经提交给厨房了";
 
+/** C23c：已提交订单的进度轮询间隔（毫秒）——顾客盯着看「哪道菜好了」 */
+export const KITCHEN_PROGRESS_POLL_MS = 3000;
+
 /** C23b：确认时被「今日售罄 / 份数不够」拦下 —— 菜名和替代菜都来自服务端返回体 */
-function soldOutReply(payload: Record<string, unknown>): string {
-  const names = (Array.isArray(payload.items) ? payload.items : [])
+function soldOutReply(payload: Record<string, unknown>): string {  const names = (Array.isArray(payload.items) ? payload.items : [])
     .map((item) => (item && typeof item === "object" ? (item as { name?: unknown }).name : undefined))
     .filter((name): name is string => typeof name === "string" && name !== "");
 
@@ -47,6 +49,10 @@ export type DraftOrderCard = {
   status: "draft" | "confirmed" | "cancelled" | "submitted" | "preparing" | "ready" | "served";
   remaining_seconds?: number;
   progress_label?: string;
+  /** C23c：一共几道菜 / 已出餐几道 / 按道进度文案（如「2 道菜已上 1 道」「菜已上齐」） */
+  item_count?: number;
+  served_count?: number;
+  progress_text?: string;
   party_size: number;
   items: Array<{
     item_id: string;
@@ -62,6 +68,8 @@ export type DraftOrderCard = {
     spice_level?: number;
     spice_label?: string;
     addons?: Array<{ id: string; name: string; price_cents: number }>;
+    /** C23c：这一道的后厨状态中文（待做 / 在做 / 已出餐），只有已交厨房的单才有 */
+    kitchen_label?: string;
   }>;
   total_cents: number;
   bill_text: string;
@@ -144,7 +152,7 @@ function SubmittedOrdersList({ orders }: { orders: DraftOrderCard[] }) {
             className="max-w-[85%] rounded-2xl border border-neutral-200 bg-neutral-50 px-3 py-3 text-sm text-neutral-800"
           >
             <p>
-              {progress}（订单号末 6 位：{order.id.slice(-6)}）
+              {`${progress}${order.progress_text ? ` · ${order.progress_text}` : ""}（订单号末 6 位：${order.id.slice(-6)}）`}
             </p>
             <ul className="mt-2 space-y-1">
               {order.items.map((item) => {
@@ -153,6 +161,11 @@ function SubmittedOrdersList({ orders }: { orders: DraftOrderCard[] }) {
                 return (
                   <li key={`${order.id}-${item.line_key ?? item.item_id}`}>
                     {item.name} × {item.quantity}
+                    {item.kitchen_label ? (
+                      <span className="ml-2 rounded bg-neutral-200 px-1.5 py-0.5 text-xs text-neutral-600">
+                        {item.kitchen_label}
+                      </span>
+                    ) : null}
                     {optionLabel ? (
                       <span className="block text-xs text-neutral-500">{optionLabel}</span>
                     ) : null}
@@ -348,6 +361,37 @@ export const ChatPanel = forwardRef<ChatPanelHandle, { codeId: string; greeting:
       .catch(() => {
         // 拉草稿失败不影响聊天
       });
+  }, [codeId]);
+
+  // C23c：已提交订单的后厨进度每 3 秒刷一次（只更新已提交列表，不动聊天里的草稿）。
+  // 内容没变就不 setState —— 免得每 3 秒触发一次「滚到底部」。
+  useEffect(() => {
+    const timer = setInterval(() => {
+      const stored = window.localStorage.getItem(`agent-code:session:${codeId}`);
+
+      if (!stored) {
+        return;
+      }
+
+      void fetch(`/api/sessions/${stored}/draft-order`)
+        .then(async (response) => {
+          if (!response.ok) {
+            return;
+          }
+
+          const payload = await jsonBody(response);
+          const next = asSubmittedList(payload.submitted_orders);
+
+          setSubmittedOrders((previous) =>
+            JSON.stringify(previous) === JSON.stringify(next) ? previous : next,
+          );
+        })
+        .catch(() => {
+          // 轮询失败静默，下一轮再试
+        });
+    }, KITCHEN_PROGRESS_POLL_MS);
+
+    return () => clearInterval(timer);
   }, [codeId]);
 
   function postMessage(sessionId: string, content: string) {
