@@ -47,7 +47,7 @@ export function createMenuToolRegistry(db: Db): ToolRegistry {
     {
       name: "get_menu",
       description:
-        "查询本店当前在售的完整菜单，按分类分组。返回每道菜的 id、name、description、priceCents（价格，单位：分）、spicyLevel（0 不辣、1 微辣、2 中辣、3 特辣）、tags。不需要任何参数。",
+        "查询本店当前在售的完整菜单，按分类分组。返回每道菜的 id、name、description、priceCents（价格，单位：分）、spicyLevel（0 不辣、1 微辣、2 中辣、3 特辣）、tags，以及可选项：variants（规格 [{id,name,priceCents,isDefault}]）、addons（加料 [{id,name,priceCents}]）、spiceChoices（这道菜可选的辣度，空数组=不能选辣度）。顾客要选规格/辣度/加料时，就用这里的 id 填给 create_draft_order / update_draft_order。不需要任何参数。",
       inputSchema: { type: "object", properties: {}, additionalProperties: false },
       execute: async (_args, context) => {
         const menu = await getRestaurantMenu(db, context.restaurantId);

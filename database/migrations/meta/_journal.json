@@ -225,6 +225,13 @@
       "when": 1791530000000,
       "tag": "0031_planner_conversations",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1791540000000,
+      "tag": "0032_menu_options",
+      "breakpoints": true
     }
   ]
 }

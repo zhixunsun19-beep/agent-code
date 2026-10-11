@@ -111,6 +111,19 @@ export async function handleGetMenu(
           spicy_level: item.spicyLevel,
           description: item.description,
           tags: item.tags,
+          // C23a：规格 / 加料 / 可选辣度（下划线命名，和外部接口其它字段一致）
+          variants: item.variants.map((variant) => ({
+            id: variant.id,
+            name: variant.name,
+            price_cents: variant.priceCents,
+            is_default: variant.isDefault,
+          })),
+          addons: item.addons.map((addon) => ({
+            id: addon.id,
+            name: addon.name,
+            price_cents: addon.priceCents,
+          })),
+          spice_choices: item.spiceChoices,
         })),
       })),
     },

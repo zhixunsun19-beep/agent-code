@@ -9,7 +9,12 @@ import {
 import { and, asc, eq } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 
-/** 菜单里的一道菜：只给顾客能看的字段，不带上下架、排序、时间戳这些内部列 */
+import { loadItemOptions, type MenuOptionAddon, type MenuOptionVariant } from "./recommend";
+
+/**
+ * 菜单里的一道菜：只给顾客能看的字段，不带上下架、排序、时间戳这些内部列。
+ * （`getMenuItem` 的输出仍然是这 6 个字段，C23a 的选项只挂在 `getRestaurantMenu` 上。）
+ */
 export type MenuEntry = {
   id: string;
   name: string;
@@ -19,11 +24,19 @@ export type MenuEntry = {
   tags: MenuTag[];
 };
 
+/** C23a：菜单里的一道菜 = 基础字段 + 规格 / 加料 / 可选辣度 */
+export type MenuItemEntry = MenuEntry & {
+  variants: MenuOptionVariant[];
+  addons: MenuOptionAddon[];
+  /** 可选的辣度（升序）；空数组 = 这道菜不能选辣度 */
+  spiceChoices: number[];
+};
+
 /** 一个分类，和它下面所有在售的菜 */
 export type MenuSection = {
   id: string;
   name: string;
-  items: MenuEntry[];
+  items: MenuItemEntry[];
 };
 
 export type RestaurantMenu = {
@@ -78,6 +91,7 @@ export async function getRestaurantMenu(
       description: menuItems.description,
       priceCents: menuItems.priceCents,
       spicyLevel: menuItems.spicyLevel,
+      spiceChoices: menuItems.spiceChoices,
       tags: menuItems.tags,
     })
     .from(menuCategories)
@@ -100,6 +114,13 @@ export async function getRestaurantMenu(
       asc(menuItems.name),
     );
 
+  // C23a：一次查出这些菜的规格 / 加料（只查本店、在售）
+  const itemOptions = await loadItemOptions(
+    db,
+    restaurantId,
+    rows.map((row) => row.itemId),
+  );
+
   // rows 已按分类排好，Map 的插入顺序就是分类顺序
   const sections = new Map<string, MenuSection>();
 
@@ -111,6 +132,8 @@ export async function getRestaurantMenu(
       sections.set(row.categoryId, section);
     }
 
+    const options = itemOptions.get(row.itemId.toLowerCase());
+
     section.items.push({
       id: row.itemId,
       name: row.itemName,
@@ -118,6 +141,18 @@ export async function getRestaurantMenu(
       priceCents: row.priceCents,
       spicyLevel: row.spicyLevel,
       tags: row.tags,
+      variants: (options?.variants ?? []).map((variant) => ({
+        id: variant.id,
+        name: variant.name,
+        priceCents: variant.priceCents,
+        isDefault: variant.isDefault,
+      })),
+      addons: (options?.addons ?? []).map((addon) => ({
+        id: addon.id,
+        name: addon.name,
+        priceCents: addon.priceCents,
+      })),
+      spiceChoices: [...row.spiceChoices].sort((a, b) => a - b),
     });
   }
 

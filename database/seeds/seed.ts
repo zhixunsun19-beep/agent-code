@@ -10,7 +10,7 @@
  */
 import 'dotenv/config';
 
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import type { PgTable } from 'drizzle-orm/pg-core';
 
 import {
@@ -23,7 +23,9 @@ import {
   halls,
   malls,
   menuCategories,
+  menuItemAddons,
   menuItems,
+  menuItemVariants,
   organizations,
   restaurants,
   showtimes,
@@ -506,6 +508,138 @@ const SUSHI_MENU_ITEM_SEEDS: Array<{
   },
 ];
 
+// ------------------------------------------------ C23a：菜品规格 / 加料 / 可选辣度
+
+/** 水煮鱼 / 米饭 / 酸梅汤 的菜品 id（下面规格、加料按它挂） */
+const ITEM_ID = {
+  shuiZhuYu: 'f0000000-0000-4000-8000-000000000005',
+  maPoDouFu: 'f0000000-0000-4000-8000-000000000006',
+  gongBaoJiDing: 'f0000000-0000-4000-8000-000000000007',
+  miFan: 'f0000000-0000-4000-8000-000000000018',
+  danDanMian: 'f0000000-0000-4000-8000-000000000019',
+  suanMeiTang: 'f0000000-0000-4000-8000-000000000021',
+} as const;
+
+/**
+ * 规格（uuid 前缀 f5）：每个规格一个**绝对价格**；每道菜最多一个默认。
+ * 默认规格价都等于这道菜现在的 price_cents，所以现有测试里的价格不变。
+ */
+const MENU_VARIANT_SEEDS: Array<{
+  id: string;
+  menuItemId: string;
+  name: string;
+  priceCents: number;
+  isDefault?: boolean;
+  sortOrder: number;
+}> = [
+  // 水煮鱼：标准份 88（默认）/ 大份 118
+  {
+    id: 'f5000000-0000-4000-8000-000000000001',
+    menuItemId: ITEM_ID.shuiZhuYu,
+    name: '标准份',
+    priceCents: 8800,
+    isDefault: true,
+    sortOrder: 10,
+  },
+  {
+    id: 'f5000000-0000-4000-8000-000000000002',
+    menuItemId: ITEM_ID.shuiZhuYu,
+    name: '大份',
+    priceCents: 11800,
+    sortOrder: 20,
+  },
+  // 米饭：小碗 3（默认）/ 大碗 5
+  {
+    id: 'f5000000-0000-4000-8000-000000000003',
+    menuItemId: ITEM_ID.miFan,
+    name: '小碗',
+    priceCents: 300,
+    isDefault: true,
+    sortOrder: 10,
+  },
+  {
+    id: 'f5000000-0000-4000-8000-000000000004',
+    menuItemId: ITEM_ID.miFan,
+    name: '大碗',
+    priceCents: 500,
+    sortOrder: 20,
+  },
+  // 酸梅汤：杯 12（默认）/ 扎 36
+  {
+    id: 'f5000000-0000-4000-8000-000000000005',
+    menuItemId: ITEM_ID.suanMeiTang,
+    name: '杯',
+    priceCents: 1200,
+    isDefault: true,
+    sortOrder: 10,
+  },
+  {
+    id: 'f5000000-0000-4000-8000-000000000006',
+    menuItemId: ITEM_ID.suanMeiTang,
+    name: '扎',
+    priceCents: 3600,
+    sortOrder: 20,
+  },
+];
+
+/** 加料（uuid 前缀 f6）：每样加料一行最多选一次 */
+const MENU_ADDON_SEEDS: Array<{
+  id: string;
+  menuItemId: string;
+  name: string;
+  priceCents: number;
+  sortOrder: number;
+}> = [
+  // 水煮鱼
+  {
+    id: 'f6000000-0000-4000-8000-000000000001',
+    menuItemId: ITEM_ID.shuiZhuYu,
+    name: '加豆腐',
+    priceCents: 500,
+    sortOrder: 10,
+  },
+  {
+    id: 'f6000000-0000-4000-8000-000000000002',
+    menuItemId: ITEM_ID.shuiZhuYu,
+    name: '加豆芽',
+    priceCents: 300,
+    sortOrder: 20,
+  },
+  {
+    id: 'f6000000-0000-4000-8000-000000000003',
+    menuItemId: ITEM_ID.shuiZhuYu,
+    name: '加宽粉',
+    priceCents: 400,
+    sortOrder: 30,
+  },
+  // 麻婆豆腐
+  {
+    id: 'f6000000-0000-4000-8000-000000000004',
+    menuItemId: ITEM_ID.maPoDouFu,
+    name: '加肉末',
+    priceCents: 600,
+    sortOrder: 10,
+  },
+  // 担担面
+  {
+    id: 'f6000000-0000-4000-8000-000000000005',
+    menuItemId: ITEM_ID.danDanMian,
+    name: '加蛋',
+    priceCents: 200,
+    sortOrder: 10,
+  },
+];
+
+/**
+ * 可选辣度。用「只补还是 `{}` 的种子行」的 update 写入，别覆盖商家后来改过的。
+ */
+const MENU_SPICE_CHOICES: Array<{ menuItemId: string; spiceChoices: number[] }> = [
+  { menuItemId: ITEM_ID.shuiZhuYu, spiceChoices: [1, 2, 3] },
+  { menuItemId: ITEM_ID.maPoDouFu, spiceChoices: [0, 1, 2, 3] },
+  { menuItemId: ITEM_ID.gongBaoJiDing, spiceChoices: [0, 1, 2] },
+  { menuItemId: ITEM_ID.danDanMian, spiceChoices: [0, 1, 2] },
+];
+
 function buildRows() {
   return {
     organizationRows: [
@@ -931,6 +1065,45 @@ async function seed(db: Db): Promise<void> {
   }
   await db.insert(menuCategories).values(rows.menuCategoryRows).onConflictDoNothing();
   await db.insert(menuItems).values(rows.menuItemRows).onConflictDoNothing();
+  // C23a：规格 / 加料（新行直接插）；可选辣度只补「还是 `{}`」的种子行，别覆盖商家改过的
+  await db
+    .insert(menuItemVariants)
+    .values(
+      MENU_VARIANT_SEEDS.map((variant) => ({
+        id: variant.id,
+        menuItemId: variant.menuItemId,
+        name: variant.name,
+        priceCents: variant.priceCents,
+        isDefault: variant.isDefault ?? false,
+        isAvailable: true,
+        sortOrder: variant.sortOrder,
+      })),
+    )
+    .onConflictDoNothing();
+  await db
+    .insert(menuItemAddons)
+    .values(
+      MENU_ADDON_SEEDS.map((addon) => ({
+        id: addon.id,
+        menuItemId: addon.menuItemId,
+        name: addon.name,
+        priceCents: addon.priceCents,
+        isAvailable: true,
+        sortOrder: addon.sortOrder,
+      })),
+    )
+    .onConflictDoNothing();
+  for (const row of MENU_SPICE_CHOICES) {
+    await db
+      .update(menuItems)
+      .set({ spiceChoices: row.spiceChoices })
+      .where(
+        and(
+          eq(menuItems.id, row.menuItemId),
+          sql`${menuItems.spiceChoices} = '{}'::integer[]`,
+        ),
+      );
+  }
   await db.insert(tables).values(rows.tableRows).onConflictDoNothing();
   await db.insert(agents).values(rows.agentRows).onConflictDoNothing();
   await db.insert(agents).values(cinema.cinemaAgentRows).onConflictDoNothing();
@@ -965,6 +1138,8 @@ async function seed(db: Db): Promise<void> {
     agent_codes: await countRows(db, agentCodes),
     menu_categories: await countRows(db, menuCategories),
     menu_items: await countRows(db, menuItems),
+    menu_item_variants: await countRows(db, menuItemVariants),
+    menu_item_addons: await countRows(db, menuItemAddons),
   };
   const activeCodes = await countActiveCodes(db);
   const availableMenuItems = await countAvailableMenuItems(db);
@@ -982,6 +1157,8 @@ async function seed(db: Db): Promise<void> {
   console.log(`agent_codes   : ${counts.agent_codes}（active ${activeCodes}）`);
   console.log(`menu_categories : ${counts.menu_categories}`);
   console.log(`menu_items : ${counts.menu_items}（在售 ${availableMenuItems}）`);
+  console.log(`menu_item_variants : ${counts.menu_item_variants}`);
+  console.log(`menu_item_addons : ${counts.menu_item_addons}`);
 }
 
 async function main(): Promise<void> {

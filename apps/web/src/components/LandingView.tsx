@@ -20,6 +20,10 @@ export type ResolvedCode = {
   table: { id: string; label: string } | null;
 };
 
+/** C23a：规格 / 加料（可选，老响应里没有也不影响） */
+type MenuItemVariant = { id: string; name: string; priceCents: number; isDefault: boolean };
+type MenuItemAddon = { id: string; name: string; priceCents: number };
+
 type MenuItem = {
   id: string;
   name: string;
@@ -27,6 +31,10 @@ type MenuItem = {
   priceCents: number;
   spicyLevel: number;
   tags: string[];
+  variants?: MenuItemVariant[];
+  addons?: MenuItemAddon[];
+  /** 这道菜可选的辣度；空数组 / 不传 = 不能选 */
+  spiceChoices?: number[];
 };
 
 type MenuCategory = {
@@ -261,6 +269,28 @@ export function LandingView({ code }: { code: ResolvedCode }) {
                               {spicyLabel(item.spicyLevel)}
                               {item.description ? ` · ${item.description}` : ""}
                             </p>
+                            {/* C23a：规格 / 可选辣度 / 加料，各一行小字 */}
+                            {item.variants && item.variants.length > 0 ? (
+                              <p className="mt-0.5 text-xs text-neutral-500">
+                                规格：
+                                {item.variants
+                                  .map((variant) => `${variant.name} ${formatYuan(variant.priceCents)} 元`)
+                                  .join(" / ")}
+                              </p>
+                            ) : null}
+                            {item.spiceChoices && item.spiceChoices.length > 0 ? (
+                              <p className="mt-0.5 text-xs text-neutral-500">
+                                辣度可选：{item.spiceChoices.map((level) => spicyLabel(level)).join(" / ")}
+                              </p>
+                            ) : null}
+                            {item.addons && item.addons.length > 0 ? (
+                              <p className="mt-0.5 text-xs text-neutral-500">
+                                加料：
+                                {item.addons
+                                  .map((addon) => `${addon.name} +${formatYuan(addon.priceCents)} 元`)
+                                  .join(" / ")}
+                              </p>
+                            ) : null}
                           </li>
                         ))}
                       </ul>

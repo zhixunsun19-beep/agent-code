@@ -4,10 +4,12 @@ import { and, asc, desc, eq, gte, inArray, ne } from "drizzle-orm";
 
 import { isUniqueViolation } from "./admin";
 import {
+  defaultVariant,
   formatYuan,
+  loadItemOptions,
   loadPricedItems,
+  type MenuItemOptions,
   type PricedItem,
-  type RecommendItemArg,
 } from "./recommend";
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -28,6 +30,40 @@ export function remainingEditSeconds(confirmedAt: Date, now: Date): number {
 }
 
 /**
+ * C23a：订单行**可选**的规格 / 辣度 / 加料 / 备注字段。
+ *
+ * 单独抽出来给 create / update 共用。**一个价格字段都没有** —— 加上每层
+ * `additionalProperties: false`，模型传 price / total / unit_price 之类一律被拒。
+ */
+const LINE_OPTION_PROPERTIES: Record<string, unknown> = {
+  variant_id: {
+    type: "string",
+    minLength: 1,
+    maxLength: 64,
+    description: "规格 id（来自 get_menu 结果里的 variants[].id）；这道菜没有规格就不要传",
+  },
+  spice_level: {
+    type: "integer",
+    minimum: 0,
+    maximum: 3,
+    description:
+      "辣度：0 不辣、1 微辣、2 中辣、3 特辣；只能是 get_menu 里这道菜 spiceChoices 允许的值，不能选就不要传",
+  },
+  addon_ids: {
+    type: "array",
+    maxItems: 5,
+    uniqueItems: true,
+    items: { type: "string", minLength: 1, maxLength: 64 },
+    description: "加料 id（来自 get_menu 结果里的 addons[].id），最多 5 样、每样最多一次",
+  },
+  note: {
+    type: "string",
+    maxLength: 50,
+    description: "这道菜的备注，最多 50 字，比如不要香菜、少辣",
+  },
+};
+
+/**
  * `create_draft_order` 的参数规则。
  *
  * 和 recommend_items 一样：**只有这一份**，既发给模型看，也用来校验。
@@ -42,7 +78,8 @@ export const CREATE_DRAFT_ORDER_SCHEMA: Record<string, unknown> = {
       type: "array",
       minItems: 1,
       maxItems: 15,
-      description: "要下的菜：菜品 id（来自 get_menu / recommend_items）和份数。不要传价格",
+      description:
+        "要下的菜：菜品 id（来自 get_menu / recommend_items）、份数，以及可选的规格 id、辣度、加料 id、备注。不要传价格",
       items: {
         type: "object",
         properties: {
@@ -53,6 +90,7 @@ export const CREATE_DRAFT_ORDER_SCHEMA: Record<string, unknown> = {
             description: "菜品 id（来自 get_menu 的结果）",
           },
           quantity: { type: "integer", minimum: 1, maximum: 10, description: "份数" },
+          ...LINE_OPTION_PROPERTIES,
         },
         required: ["item_id", "quantity"],
         additionalProperties: false,
@@ -64,7 +102,7 @@ export const CREATE_DRAFT_ORDER_SCHEMA: Record<string, unknown> = {
 };
 
 export const CREATE_DRAFT_ORDER_DESCRIPTION =
-  "把顾客确认要吃的菜交给服务端生成**草稿订单**。只传 party_size 和菜品 id、份数，不要传任何价格、总价或 status。单价、小计、总价一律由服务端按数据库计算。通过时返回 order_id、status（一定是 draft）、每道菜的 name / unit_price_cents / quantity / subtotal_cents、total_cents，以及 bill_text——回给顾客时账目必须逐字照抄 bill_text，并请顾客点界面上的「确认下单」按钮。在顾客点确认之前，这不是正式订单。本会话已有已提交给厨房的单时仍可再建新草稿（例如饮料另算）。不通过时返回 error：invalid_arguments、item_not_found、draft_exists（本会话已有待确认的草稿，不会替换；要改请用 update_draft_order）、confirm_pending（本会话已有未提交的已确认单，请顾客先点『提交给厨房』或取消后再另开新单）。不要声称已经下单成功。";
+  "把顾客确认要吃的菜交给服务端生成**草稿订单**。只传 party_size 和菜品 id、份数，不要传任何价格、总价或 status。单价、小计、总价一律由服务端按数据库计算。通过时返回 order_id、status（一定是 draft）、每道菜的 name / unit_price_cents / quantity / subtotal_cents、total_cents，以及 bill_text——回给顾客时账目必须逐字照抄 bill_text，并请顾客点界面上的「确认下单」按钮。在顾客点确认之前，这不是正式订单。顾客说了规格、辣度、加料时，用 get_menu 结果里这道菜的 variants[].id、spiceChoices、addons[].id 填 variant_id、spice_level、addon_ids（每样加料最多一次）；口味或忌口要求写进 note。没有的规格或加料如实说没有、并把可选项列给顾客。本会话已有已提交给厨房的单时仍可再建新草稿（例如饮料另算）。不通过时返回 error：invalid_arguments、item_not_found、draft_exists（本会话已有待确认的草稿，不会替换；要改请用 update_draft_order）、confirm_pending（本会话已有未提交的已确认单，请顾客先点『提交给厨房』或取消后再另开新单）。不要声称已经下单成功。";
 
 export const GET_DRAFT_ORDER_SCHEMA: Record<string, unknown> = {
   type: "object",
@@ -82,7 +120,8 @@ export const UPDATE_DRAFT_ORDER_SCHEMA: Record<string, unknown> = {
       type: "array",
       minItems: 1,
       maxItems: 15,
-      description: "改完之后的完整菜单：菜品 id、份数和可选备注。不要传价格",
+      description:
+        "改完之后的完整菜单：菜品 id、份数，以及可选的规格 id、辣度、加料 id、备注。不要传价格",
       items: {
         type: "object",
         properties: {
@@ -93,11 +132,7 @@ export const UPDATE_DRAFT_ORDER_SCHEMA: Record<string, unknown> = {
             description: "菜品 id（来自 get_menu / get_draft_order 的结果）",
           },
           quantity: { type: "integer", minimum: 1, maximum: 10, description: "份数" },
-          note: {
-            type: "string",
-            maxLength: 50,
-            description: "这道菜的备注，最多 50 字，比如不要香菜、少辣",
-          },
+          ...LINE_OPTION_PROPERTIES,
         },
         required: ["item_id", "quantity"],
         additionalProperties: false,
@@ -109,7 +144,7 @@ export const UPDATE_DRAFT_ORDER_SCHEMA: Record<string, unknown> = {
 };
 
 export const UPDATE_DRAFT_ORDER_DESCRIPTION =
-  "修改本会话当前可改的订单：优先改待确认草稿；没有草稿时，若已确认单仍在确认后 3 分钟可修改窗内，也可整单替换（status 仍为 confirmed）。items 交**改完之后的完整菜单**（没改的菜也要带上，原有备注也要带上）。每项只传 item_id、quantity（1–10）和可选的 note（最多 50 字）。不要传 order_id、价格、总价、人数或 status。服务端按当前菜单价格重新计算，返回新的订单和 bill_text——回给顾客时账目必须逐字照抄 bill_text。改草稿时请顾客重新核对后点「确认下单」；改窗内已确认单后无需再确认，可请顾客点「提交给厨房」。备注只是转给后厨的文字，不影响价格和任何规则。不通过时返回 error：invalid_arguments、item_not_found（整单不改）、no_draft、order_locked（已提交给厨房或已超过 3 分钟可修改时间，请顾客找服务员）。不要声称已经下单成功。";
+  "修改本会话当前可改的订单：优先改待确认草稿；没有草稿时，若已确认单仍在确认后 3 分钟可修改窗内，也可整单替换（status 仍为 confirmed）。items 交**改完之后的完整菜单**（没改的菜也要带上，原有备注也要带上）。每项传 item_id、quantity（1–10），以及可选的 variant_id、spice_level、addon_ids、note（规格、辣度、加料 id 来自 get_menu 结果里的 variants[].id、spiceChoices、addons[].id；每样加料最多一次）。不要传 order_id、价格、总价、人数或 status。服务端按当前菜单价格重新计算，返回新的订单和 bill_text——回给顾客时账目必须逐字照抄 bill_text。改草稿时请顾客重新核对后点「确认下单」；改窗内已确认单后无需再确认，可请顾客点「提交给厨房」。备注只是转给后厨的文字，不影响价格和任何规则。不通过时返回 error：invalid_arguments、item_not_found（整单不改）、no_draft、order_locked（已提交给厨房或已超过 3 分钟可修改时间，请顾客找服务员）。不要声称已经下单成功。";
 
 export const CANCEL_DRAFT_ORDER_SCHEMA: Record<string, unknown> = {
   type: "object",
@@ -120,14 +155,85 @@ export const CANCEL_DRAFT_ORDER_SCHEMA: Record<string, unknown> = {
 export const CANCEL_DRAFT_ORDER_DESCRIPTION =
   "取消本会话当前可取消的订单（顾客明确说不要了、取消时才调用）：优先取消待确认草稿；没有草稿时，若已确认单仍在确认后 3 分钟可修改窗内，也可取消（status→cancelled）。取消后可以再用 create_draft_order 建新草稿。不需要任何参数。不通过时返回 error：no_draft、order_locked（已提交给厨房或已超过 3 分钟可修改时间，请顾客找服务员）。";
 
+/** C23a：订单行参数 —— 菜品 id、份数，加可选的规格 / 辣度 / 加料 / 备注（**没有价格**） */
+export type DraftLineArg = {
+  item_id: string;
+  quantity: number;
+  variant_id?: string;
+  spice_level?: number;
+  addon_ids?: string[];
+  note?: string;
+};
+
 export type DraftOrderArgs = {
   party_size: number;
-  items: RecommendItemArg[];
+  items: DraftLineArg[];
 };
 
 export type UpdateDraftOrderArgs = {
-  items: Array<RecommendItemArg & { note?: string }>;
+  items: DraftLineArg[];
 };
+
+/** C23a：订单行里的加料快照 */
+export type OrderAddon = { id: string; name: string; price_cents: number };
+
+/** 辣度中文标签，下标就是 0–3 */
+export const SPICE_LABELS = ["不辣", "微辣", "中辣", "特辣"] as const;
+
+export function spiceLabel(level: number): string {
+  return SPICE_LABELS[level] ?? String(level);
+}
+
+/**
+ * C23a：订单行的唯一键。
+ *
+ * 没有任何选项 = 小写 `menu_item_id`（与老数据一致）；
+ * 有选项 = `menu_item_id|v:<variant_id或->|s:<辣度或->|a:<排序后的加料 id 用逗号连>`。
+ * 备注不算进 line_key。
+ */
+export function buildLineKey(item: DraftLineArg): string {
+  const itemId = item.item_id.toLowerCase();
+  const hasOptions =
+    item.variant_id !== undefined ||
+    item.spice_level !== undefined ||
+    (item.addon_ids?.length ?? 0) > 0;
+
+  if (!hasOptions) {
+    return itemId;
+  }
+
+  const variant = item.variant_id !== undefined ? item.variant_id.toLowerCase() : "-";
+  const spice = item.spice_level !== undefined ? String(item.spice_level) : "-";
+  const addons = [...(item.addon_ids ?? [])]
+    .map((id) => id.toLowerCase())
+    .sort()
+    .join(",");
+
+  return `${itemId}|v:${variant}|s:${spice}|a:${addons}`;
+}
+
+/** C23a：把「规格·辣度·加料」拼成展示串（只用于账单/复述；账在别处算） */
+export function formatOptionLabel(line: {
+  variantName?: string | null;
+  spiceLevel?: number | null;
+  addons?: OrderAddon[];
+}): string | null {
+  const parts: string[] = [];
+
+  if (line.variantName) {
+    parts.push(line.variantName);
+  }
+
+  if (line.spiceLevel !== null && line.spiceLevel !== undefined) {
+    parts.push(spiceLabel(line.spiceLevel));
+  }
+
+  for (const addon of line.addons ?? []) {
+    parts.push(addon.name);
+  }
+
+  return parts.length > 0 ? parts.join("·") : null;
+}
 
 export type OrderLineView = {
   item_id: string;
@@ -136,6 +242,13 @@ export type OrderLineView = {
   unit_price_cents: number;
   subtotal_cents: number;
   note?: string;
+  /** C23a：**只在这一行真有选项时**才出现（没有任何选项的老订单 JSON 逐字不变） */
+  line_key?: string;
+  variant_id?: string;
+  variant_name?: string;
+  spice_level?: number;
+  spice_label?: string;
+  addons?: OrderAddon[];
 };
 
 export type OrderView = {
@@ -175,7 +288,19 @@ export function nextKitchenStatus(
   return null;
 }
 
-type PricedLine = { row: PricedItem; quantity: number; subtotalCents: number; note?: string | null };
+type PricedLine = {
+  row: PricedItem;
+  quantity: number;
+  /** 单价 = 规格价（没有规格就是菜品价）+ 所选加料价之和 */
+  unitPriceCents: number;
+  subtotalCents: number;
+  variantId: string | null;
+  variantName: string | null;
+  spiceLevel: number | null;
+  addons: OrderAddon[];
+  lineKey: string;
+  note?: string | null;
+};
 
 type LineItemsResult =
   | { ok: true; priced: PricedLine[]; totalCents: number }
@@ -192,14 +317,25 @@ export function normalizeNote(raw: string | undefined): string | null {
 }
 
 /**
- * 渲染订单账单文字。没有备注时与 recommend.ts 的 renderBillText 逐字相同。
+ * 渲染订单账单文字。
+ *
+ * 没有选项、没有备注的行与 recommend.ts 的 renderBillText **逐字相同**；
+ * C23a 有选项的行写成 `水煮鱼（大份·微辣·加豆腐）1 份 123 元`（optionLabel 由调用方拼好）。
  */
 export function renderOrderBillText(
-  lines: Array<{ name: string; quantity: number; subtotalCents: number; note?: string | null }>,
+  lines: Array<{
+    name: string;
+    quantity: number;
+    subtotalCents: number;
+    note?: string | null;
+    /** 已经拼好的选项串；空 / 未传就不写括号 */
+    optionLabel?: string | null;
+  }>,
   totalCents: number,
 ): string {
   const textLines = lines.map((line) => {
-    const base = `${line.name} ${line.quantity} 份 ${formatYuan(line.subtotalCents)} 元`;
+    const name = line.optionLabel ? `${line.name}（${line.optionLabel}）` : line.name;
+    const base = `${name} ${line.quantity} 份 ${formatYuan(line.subtotalCents)} 元`;
     return line.note ? `${base}（备注：${line.note}）` : base;
   });
 
@@ -208,22 +344,37 @@ export function renderOrderBillText(
 }
 
 /**
- * 按模型给的 id/份数核算一行行价格。**纯函数、不连库**。
+ * 按模型给的「菜 + 选项」核算一行行价格。**纯函数、不连库**。
  *
- * 检查顺序固定：重复 id → 菜品存在 → 通过。金额全部是整数分。
+ * 检查顺序固定（前一步不过就整单打回）：
+ * 1. 重复行（同一个 line_key 出现两次）→ bad_args（details 继续用 `duplicate_item_ids`）；
+ * 2. 菜品不存在 / 下架 / 别家店 → item_not_found；
+ * 3. 规格或加料 id 不存在 / 已停用 / 不属于这道菜 → option_not_found；
+ * 4. 这道菜不允许这个辣度 → spice_not_allowed；
+ * 5. 通过。
+ *
+ * `options` 是 `loadItemOptions` 的结果（这道菜的规格/加料/可选辣度）。金额全部是整数分。
  */
-export function evaluateLineItems(items: RecommendItemArg[], rows: PricedItem[]): LineItemsResult {
-  const firstSpelling = new Map<string, string>();
+export function evaluateLineItems(
+  items: DraftLineArg[],
+  rows: PricedItem[],
+  options: Map<string, MenuItemOptions> = new Map(),
+): LineItemsResult {
+  // 1. 重复行：同一个 line_key 出现两次
+  const lineKeys = items.map((item) => buildLineKey(item));
+  const firstIndexByKey = new Map<string, number>();
   const duplicateItemIds: string[] = [];
 
-  for (const item of items) {
-    const key = item.item_id.toLowerCase();
-    const original = firstSpelling.get(key);
+  for (let index = 0; index < items.length; index += 1) {
+    const key = lineKeys[index]!;
+    const firstIndex = firstIndexByKey.get(key);
 
-    if (original === undefined) {
-      firstSpelling.set(key, item.item_id);
+    if (firstIndex === undefined) {
+      firstIndexByKey.set(key, index);
       continue;
     }
+
+    const original = items[firstIndex]!.item_id;
 
     if (!duplicateItemIds.includes(original)) {
       duplicateItemIds.push(original);
@@ -231,9 +382,13 @@ export function evaluateLineItems(items: RecommendItemArg[], rows: PricedItem[])
   }
 
   if (duplicateItemIds.length > 0) {
-    return { ok: false, outcome: { kind: "bad_args", details: { duplicate_item_ids: duplicateItemIds } } };
+    return {
+      ok: false,
+      outcome: { kind: "bad_args", details: { duplicate_item_ids: duplicateItemIds } },
+    };
   }
 
+  // 2. 菜品存在
   const byId = new Map<string, PricedItem>();
 
   for (const row of rows) {
@@ -255,14 +410,121 @@ export function evaluateLineItems(items: RecommendItemArg[], rows: PricedItem[])
     };
   }
 
-  const priced = items.map((item) => {
-    const row = byId.get(item.item_id.toLowerCase());
+  // 3. 规格 / 加料：逐个解析（不存在 / 已停用 / 不属于这道菜都算 option_not_found）
+  const resolved: Array<{
+    row: PricedItem;
+    variantId: string | null;
+    variantName: string | null;
+    variantPriceCents: number;
+    addons: OrderAddon[];
+  }> = [];
+
+  for (const item of items) {
+    const itemId = item.item_id.toLowerCase();
+    const row = byId.get(itemId);
+    const itemOptions = options.get(itemId);
 
     if (!row) {
       throw new Error("priced item missing");
     }
 
-    return { row, quantity: item.quantity, subtotalCents: row.priceCents * item.quantity };
+    let variantId: string | null = null;
+    let variantName: string | null = null;
+    let variantPriceCents = row.priceCents;
+
+    // 只传了辣度/加料、没传规格 → 用默认规格（菜的价格永远等于默认规格价，所以没规格时不影响）
+    const wantsDefaultVariant =
+      item.variant_id === undefined &&
+      (item.spice_level !== undefined || (item.addon_ids?.length ?? 0) > 0);
+
+    if (item.variant_id !== undefined) {
+      const wanted = item.variant_id.toLowerCase();
+      const variant = itemOptions?.variants.find((entry) => entry.id === wanted) ?? null;
+
+      if (!variant) {
+        return {
+          ok: false,
+          outcome: {
+            kind: "not_found",
+            errorCode: "option_not_found",
+            details: { item_id: item.item_id, variant_id: item.variant_id },
+          },
+        };
+      }
+
+      variantId = variant.id;
+      variantName = variant.name;
+      variantPriceCents = variant.priceCents;
+    } else if (wantsDefaultVariant) {
+      const fallback = defaultVariant(itemOptions);
+
+      if (fallback) {
+        variantId = fallback.id;
+        variantName = fallback.name;
+        variantPriceCents = fallback.priceCents;
+      }
+    }
+
+    const addons: OrderAddon[] = [];
+
+    for (const rawAddonId of item.addon_ids ?? []) {
+      const wanted = rawAddonId.toLowerCase();
+      const addon = itemOptions?.addons.find((entry) => entry.id === wanted) ?? null;
+
+      if (!addon) {
+        return {
+          ok: false,
+          outcome: {
+            kind: "not_found",
+            errorCode: "option_not_found",
+            details: { item_id: item.item_id, addon_ids: item.addon_ids },
+          },
+        };
+      }
+
+      addons.push({ id: addon.id, name: addon.name, price_cents: addon.priceCents });
+    }
+
+    resolved.push({ row, variantId, variantName, variantPriceCents, addons });
+  }
+
+  // 4. 辣度：只能选这道菜 spiceChoices 允许的值
+  for (const item of items) {
+    if (item.spice_level === undefined) {
+      continue;
+    }
+
+    const allowed = options.get(item.item_id.toLowerCase())?.spiceChoices ?? [];
+
+    if (!allowed.includes(item.spice_level)) {
+      return {
+        ok: false,
+        outcome: {
+          kind: "rejected_rule",
+          errorCode: "spice_not_allowed",
+          details: { item_id: item.item_id, allowed },
+        },
+      };
+    }
+  }
+
+  // 5. 通过：算价（整数分）
+  const priced: PricedLine[] = items.map((item, index) => {
+    const entry = resolved[index]!;
+    const addonCents = entry.addons.reduce((sum, addon) => sum + addon.price_cents, 0);
+    const unitPriceCents = entry.variantPriceCents + addonCents;
+
+    return {
+      row: entry.row,
+      quantity: item.quantity,
+      unitPriceCents,
+      subtotalCents: unitPriceCents * item.quantity,
+      variantId: entry.variantId,
+      variantName: entry.variantName,
+      spiceLevel: item.spice_level ?? null,
+      addons: entry.addons,
+      lineKey: lineKeys[index]!,
+    };
   });
 
   const totalCents = priced.reduce((sum, entry) => sum + entry.subtotalCents, 0);
@@ -274,7 +536,22 @@ export function evaluateLineItems(items: RecommendItemArg[], rows: PricedItem[])
   return { ok: true, priced, totalCents };
 }
 
-function toOrderView(
+/** C23a：toOrderView 接受的一行（DB 行或内存里算出来的行） */
+type OrderLineRow = {
+  menuItemId: string;
+  name: string;
+  quantity: number;
+  unitPriceCents: number;
+  subtotalCents: number;
+  note?: string | null;
+  lineKey?: string | null;
+  variantId?: string | null;
+  variantName?: string | null;
+  spiceLevel?: number | null;
+  addons?: OrderAddon[];
+};
+
+export function toOrderView(
   order: {
     id: string;
     status: "draft" | "confirmed" | "cancelled" | KitchenOrderStatus;
@@ -283,14 +560,7 @@ function toOrderView(
     confirmedAt?: Date | null;
     submittedAt?: Date | null;
   },
-  lines: Array<{
-    menuItemId: string;
-    name: string;
-    quantity: number;
-    unitPriceCents: number;
-    subtotalCents: number;
-    note?: string | null;
-  }>,
+  lines: OrderLineRow[],
   now?: Date,
 ): OrderView {
   const items = lines.map((line) => {
@@ -304,6 +574,35 @@ function toOrderView(
 
     if (line.note) {
       item.note = line.note;
+    }
+
+    const variantId = line.variantId ?? null;
+    const spiceLevel = line.spiceLevel ?? null;
+    const addons = line.addons ?? [];
+    const hasOptions = variantId !== null || spiceLevel !== null || addons.length > 0;
+
+    // 只在真有选项时多带这些字段 —— 没有任何选项的老订单 JSON 逐字不变
+    if (hasOptions) {
+      if (line.lineKey) {
+        item.line_key = line.lineKey;
+      }
+
+      if (variantId) {
+        item.variant_id = variantId;
+      }
+
+      if (line.variantName) {
+        item.variant_name = line.variantName;
+      }
+
+      if (spiceLevel !== null) {
+        item.spice_level = spiceLevel;
+        item.spice_label = spiceLabel(spiceLevel);
+      }
+
+      if (addons.length > 0) {
+        item.addons = addons.map((addon) => ({ ...addon }));
+      }
     }
 
     return item;
@@ -321,6 +620,11 @@ function toOrderView(
         quantity: item.quantity,
         subtotalCents: item.subtotal_cents,
         note: item.note,
+        optionLabel: formatOptionLabel({
+          variantName: item.variant_name,
+          spiceLevel: item.spice_level,
+          addons: item.addons,
+        }),
       })),
       order.totalCents,
     ),
@@ -340,19 +644,7 @@ function toOrderView(
   return view;
 }
 
-async function loadOrderLines(
-  db: Db,
-  orderId: string,
-): Promise<
-  Array<{
-    menuItemId: string;
-    name: string;
-    quantity: number;
-    unitPriceCents: number;
-    subtotalCents: number;
-    note: string | null;
-  }>
-> {
+async function loadOrderLines(db: Db, orderId: string): Promise<OrderLineRow[]> {
   return db
     .select({
       menuItemId: orderItems.menuItemId,
@@ -361,6 +653,11 @@ async function loadOrderLines(
       unitPriceCents: orderItems.unitPriceCents,
       subtotalCents: orderItems.subtotalCents,
       note: orderItems.note,
+      lineKey: orderItems.lineKey,
+      variantId: orderItems.variantId,
+      variantName: orderItems.variantName,
+      spiceLevel: orderItems.spiceLevel,
+      addons: orderItems.addons,
     })
     .from(orderItems)
     .where(eq(orderItems.orderId, orderId))
@@ -606,6 +903,11 @@ function itemValues(
   unitPriceCents: number;
   subtotalCents: number;
   note: string | null;
+  variantId: string | null;
+  variantName: string | null;
+  spiceLevel: number | null;
+  addons: OrderAddon[];
+  lineKey: string;
   sortOrder: number;
 }> {
   return priced.map((entry, index) => ({
@@ -613,11 +915,33 @@ function itemValues(
     menuItemId: entry.row.id,
     name: entry.row.name,
     quantity: entry.quantity,
-    unitPriceCents: entry.row.priceCents,
+    unitPriceCents: entry.unitPriceCents,
     subtotalCents: entry.subtotalCents,
     note: entry.note ?? null,
+    variantId: entry.variantId,
+    variantName: entry.variantName,
+    spiceLevel: entry.spiceLevel,
+    addons: entry.addons,
+    lineKey: entry.lineKey,
     sortOrder: index,
   }));
+}
+
+/** C23a：把核算好的一行转成 toOrderView 要的形状 */
+function pricedToLineRow(entry: PricedLine): OrderLineRow {
+  return {
+    menuItemId: entry.row.id,
+    name: entry.row.name,
+    quantity: entry.quantity,
+    unitPriceCents: entry.unitPriceCents,
+    subtotalCents: entry.subtotalCents,
+    note: entry.note ?? null,
+    lineKey: entry.lineKey,
+    variantId: entry.variantId,
+    variantName: entry.variantName,
+    spiceLevel: entry.spiceLevel,
+    addons: entry.addons,
+  };
 }
 
 /**
@@ -674,7 +998,12 @@ export async function createDraftOrder(
         context.restaurantId,
         args.items.map((item) => item.item_id),
       );
-      const priced = evaluateLineItems(args.items, rows);
+      const options = await loadItemOptions(
+        tx as unknown as Db,
+        context.restaurantId,
+        args.items.map((item) => item.item_id),
+      );
+      const priced = evaluateLineItems(args.items, rows, options);
 
       if (!priced.ok) {
         return priced.outcome;
@@ -707,14 +1036,7 @@ export async function createDraftOrder(
             partySize: args.party_size,
             totalCents: priced.totalCents,
           },
-          priced.priced.map((entry) => ({
-            menuItemId: entry.row.id,
-            name: entry.row.name,
-            quantity: entry.quantity,
-            unitPriceCents: entry.row.priceCents,
-            subtotalCents: entry.subtotalCents,
-            note: entry.note ?? null,
-          })),
+          priced.priced.map(pricedToLineRow),
         ),
       };
     });
@@ -725,6 +1047,44 @@ export async function createDraftOrder(
 
     throw error;
   }
+}
+
+/** C23a：get_draft_order 交回模型的一行（真正有选项时才多带选项字段） */
+function toolLineEntry(item: OrderLineView): Record<string, unknown> {
+  const entry: Record<string, unknown> = {
+    item_id: item.item_id,
+    name: item.name,
+    quantity: item.quantity,
+    unit_price_cents: item.unit_price_cents,
+    subtotal_cents: item.subtotal_cents,
+  };
+
+  if (item.note !== undefined) {
+    entry.note = item.note;
+  }
+
+  if (item.line_key !== undefined) {
+    entry.line_key = item.line_key;
+  }
+
+  if (item.variant_id !== undefined) {
+    entry.variant_id = item.variant_id;
+  }
+
+  if (item.variant_name !== undefined) {
+    entry.variant_name = item.variant_name;
+  }
+
+  if (item.spice_level !== undefined) {
+    entry.spice_level = item.spice_level;
+    entry.spice_label = item.spice_label;
+  }
+
+  if (item.addons !== undefined) {
+    entry.addons = item.addons;
+  }
+
+  return entry;
 }
 
 /** 只读：本会话可操作单快照（草稿，或窗内已确认单）；无可操作单 → no_draft */
@@ -742,28 +1102,7 @@ export async function getDraftOrderForTool(
       return {
         kind: "ok" as const,
         data: {
-          items: draft.items.map((item) => {
-            const entry: {
-              item_id: string;
-              name: string;
-              quantity: number;
-              unit_price_cents: number;
-              subtotal_cents: number;
-              note?: string;
-            } = {
-              item_id: item.item_id,
-              name: item.name,
-              quantity: item.quantity,
-              unit_price_cents: item.unit_price_cents,
-              subtotal_cents: item.subtotal_cents,
-            };
-
-            if (item.note !== undefined) {
-              entry.note = item.note;
-            }
-
-            return entry;
-          }),
+          items: draft.items.map(toolLineEntry),
           total_cents: draft.total_cents,
           status: "draft" as const,
           editable: true,
@@ -790,28 +1129,7 @@ export async function getDraftOrderForTool(
       return {
         kind: "ok" as const,
         data: {
-          items: view.items.map((item) => {
-            const entry: {
-              item_id: string;
-              name: string;
-              quantity: number;
-              unit_price_cents: number;
-              subtotal_cents: number;
-              note?: string;
-            } = {
-              item_id: item.item_id,
-              name: item.name,
-              quantity: item.quantity,
-              unit_price_cents: item.unit_price_cents,
-              subtotal_cents: item.subtotal_cents,
-            };
-
-            if (item.note !== undefined) {
-              entry.note = item.note;
-            }
-
-            return entry;
-          }),
+          items: view.items.map(toolLineEntry),
           total_cents: view.total_cents,
           status: "confirmed" as const,
           confirmed_at: confirmed.confirmedAt.toISOString(),
@@ -898,18 +1216,21 @@ export async function updateDraftOrder(
       context.restaurantId,
       args.items.map((item) => item.item_id),
     );
-    const priced = evaluateLineItems(args.items, rows);
+    const options = await loadItemOptions(
+      tx as unknown as Db,
+      context.restaurantId,
+      args.items.map((item) => item.item_id),
+    );
+    const priced = evaluateLineItems(args.items, rows, options);
 
     if (!priced.ok) {
       return priced.outcome;
     }
 
-    const notesById = new Map(
-      args.items.map((item) => [item.item_id.toLowerCase(), normalizeNote(item.note)]),
-    );
-    const withNotes: PricedLine[] = priced.priced.map((entry) => ({
+    // 备注按**行**对应（同一道菜可以出现多行、选项不同），所以按参数顺序取，不按菜品 id
+    const withNotes: PricedLine[] = priced.priced.map((entry, index) => ({
       ...entry,
-      note: notesById.get(entry.row.id) ?? null,
+      note: normalizeNote(args.items[index]?.note),
     }));
 
     await tx.delete(orderItems).where(eq(orderItems.orderId, target.id));
@@ -927,14 +1248,7 @@ export async function updateDraftOrder(
           partySize: target.partySize,
           totalCents: priced.totalCents,
         },
-        withNotes.map((entry) => ({
-          menuItemId: entry.row.id,
-          name: entry.row.name,
-          quantity: entry.quantity,
-          unitPriceCents: entry.row.priceCents,
-          subtotalCents: entry.subtotalCents,
-          note: entry.note ?? null,
-        })),
+        withNotes.map(pricedToLineRow),
       ),
     };
   });
@@ -1125,6 +1439,11 @@ export async function confirmDraftOrder(
       row.restaurantId,
       lines.map((line) => line.menuItemId),
     );
+    const itemOptions = await loadItemOptions(
+      tx as unknown as Db,
+      row.restaurantId,
+      lines.map((line) => line.menuItemId),
+    );
     const byId = new Map<string, PricedItem>();
 
     for (const item of current) {
@@ -1139,15 +1458,63 @@ export async function confirmDraftOrder(
       return { status: "item_unavailable", item_ids: unavailable };
     }
 
-    const changed = lines
-      .filter((line) => {
-        const item = byId.get(line.menuItemId.toLowerCase());
-        return item !== undefined && item.priceCents !== line.unitPriceCents;
-      })
-      .map((line) => line.menuItemId.toLowerCase());
+    // C23a：按**当前**规格价 + 加料价重算单价。
+    // 规格/加料被停用或下架 → item_unavailable；现价和快照不一致 → price_changed。
+    const disabledOptions: string[] = [];
+    const changed: string[] = [];
+
+    for (const line of lines) {
+      const itemId = line.menuItemId.toLowerCase();
+      const item = byId.get(itemId);
+
+      if (!item) {
+        continue;
+      }
+
+      const lineOptions = itemOptions.get(itemId);
+      let unit = item.priceCents;
+
+      if (line.variantId) {
+        const variant =
+          lineOptions?.variants.find((entry) => entry.id === line.variantId) ?? null;
+
+        if (!variant) {
+          disabledOptions.push(itemId);
+          continue;
+        }
+
+        unit = variant.priceCents;
+      }
+
+      let addonMissing = false;
+
+      for (const addon of line.addons ?? []) {
+        const found = lineOptions?.addons.find((entry) => entry.id === addon.id) ?? null;
+
+        if (!found) {
+          addonMissing = true;
+          break;
+        }
+
+        unit += found.priceCents;
+      }
+
+      if (addonMissing) {
+        disabledOptions.push(itemId);
+        continue;
+      }
+
+      if (unit !== line.unitPriceCents) {
+        changed.push(itemId);
+      }
+    }
+
+    if (disabledOptions.length > 0) {
+      return { status: "item_unavailable", item_ids: [...new Set(disabledOptions)] };
+    }
 
     if (changed.length > 0) {
-      return { status: "price_changed", item_ids: changed };
+      return { status: "price_changed", item_ids: [...new Set(changed)] };
     }
 
     const [updated] = await tx
@@ -1289,7 +1656,57 @@ export type KitchenOrderItem = {
   unit_price_cents: number;
   subtotal_cents: number;
   note?: string | null;
+  /** C23a：真正有选项时才多带（没有选项的行字段和以前完全一样） */
+  line_key?: string;
+  variant_id?: string;
+  variant_name?: string;
+  spice_level?: number;
+  spice_label?: string;
+  addons?: OrderAddon[];
 };
+
+/** C23a：把一行转成厨房看板的行（有选项时才多带选项字段） */
+function kitchenLineEntry(line: OrderLineRow): KitchenOrderItem {
+  const item: KitchenOrderItem = {
+    name: line.name,
+    quantity: line.quantity,
+    unit_price_cents: line.unitPriceCents,
+    subtotal_cents: line.subtotalCents,
+  };
+
+  if (line.note) {
+    item.note = line.note;
+  }
+
+  const variantId = line.variantId ?? null;
+  const spiceLevel = line.spiceLevel ?? null;
+  const addons = line.addons ?? [];
+
+  if (variantId !== null || spiceLevel !== null || addons.length > 0) {
+    if (line.lineKey) {
+      item.line_key = line.lineKey;
+    }
+
+    if (variantId) {
+      item.variant_id = variantId;
+    }
+
+    if (line.variantName) {
+      item.variant_name = line.variantName;
+    }
+
+    if (spiceLevel !== null) {
+      item.spice_level = spiceLevel;
+      item.spice_label = spiceLabel(spiceLevel);
+    }
+
+    if (addons.length > 0) {
+      item.addons = addons;
+    }
+  }
+
+  return item;
+}
 
 export type KitchenOrderRow = {
   id: string;
@@ -1346,11 +1763,17 @@ export async function listKitchenOrders(
   const lines = await db
     .select({
       orderId: orderItems.orderId,
+      menuItemId: orderItems.menuItemId,
       name: orderItems.name,
       quantity: orderItems.quantity,
       unitPriceCents: orderItems.unitPriceCents,
       subtotalCents: orderItems.subtotalCents,
       note: orderItems.note,
+      lineKey: orderItems.lineKey,
+      variantId: orderItems.variantId,
+      variantName: orderItems.variantName,
+      spiceLevel: orderItems.spiceLevel,
+      addons: orderItems.addons,
     })
     .from(orderItems)
     .where(inArray(orderItems.orderId, orderIds))
@@ -1359,16 +1782,7 @@ export async function listKitchenOrders(
   const itemsByOrder = new Map<string, KitchenOrderItem[]>();
   for (const line of lines) {
     const list = itemsByOrder.get(line.orderId) ?? [];
-    const item: KitchenOrderItem = {
-      name: line.name,
-      quantity: line.quantity,
-      unit_price_cents: line.unitPriceCents,
-      subtotal_cents: line.subtotalCents,
-    };
-    if (line.note) {
-      item.note = line.note;
-    }
-    list.push(item);
+    list.push(kitchenLineEntry(line));
     itemsByOrder.set(line.orderId, list);
   }
 
@@ -1462,18 +1876,7 @@ export async function advanceOrderProgress(
       : [undefined];
 
     const lines = await loadOrderLines(tx as unknown as Db, updated.id);
-    const items: KitchenOrderItem[] = lines.map((line) => {
-      const item: KitchenOrderItem = {
-        name: line.name,
-        quantity: line.quantity,
-        unit_price_cents: line.unitPriceCents,
-        subtotal_cents: line.subtotalCents,
-      };
-      if (line.note) {
-        item.note = line.note;
-      }
-      return item;
-    });
+    const items: KitchenOrderItem[] = lines.map(kitchenLineEntry);
 
     return {
       status: "ok" as const,

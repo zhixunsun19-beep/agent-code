@@ -36,11 +36,41 @@ export type DraftOrderCard = {
     unit_price_cents: number;
     subtotal_cents: number;
     note?: string;
+    /** C23a：同一道菜可以有多行，用 line_key 当 React key（没有就退回 item_id） */
+    line_key?: string;
+    variant_id?: string;
+    variant_name?: string;
+    spice_level?: number;
+    spice_label?: string;
+    addons?: Array<{ id: string; name: string; price_cents: number }>;
   }>;
   total_cents: number;
   bill_text: string;
   submitted_at?: string;
 };
+
+/** C23a：把一行的规格 / 辣度 / 加料拼成「标准份 · 微辣 · 加豆腐」；没有选项就返回 null */
+function itemOptionLabel(item: {
+  variant_name?: string;
+  spice_label?: string;
+  addons?: Array<{ name: string }>;
+}): string | null {
+  const parts: string[] = [];
+
+  if (item.variant_name) {
+    parts.push(item.variant_name);
+  }
+
+  if (item.spice_label) {
+    parts.push(item.spice_label);
+  }
+
+  for (const addon of item.addons ?? []) {
+    parts.push(addon.name);
+  }
+
+  return parts.length > 0 ? parts.join(" · ") : null;
+}
 
 /** 和后端 recommend.ts 的 formatYuan 一致：整元不带小数，有角分保留两位 */
 function formatYuan(cents: number): string {
@@ -98,14 +128,21 @@ function SubmittedOrdersList({ orders }: { orders: DraftOrderCard[] }) {
               {progress}（订单号末 6 位：{order.id.slice(-6)}）
             </p>
             <ul className="mt-2 space-y-1">
-              {order.items.map((item) => (
-                <li key={`${order.id}-${item.item_id}`}>
-                  {item.name} × {item.quantity}
-                  {item.note ? (
-                    <span className="block text-xs text-neutral-500">备注：{item.note}</span>
-                  ) : null}
-                </li>
-              ))}
+              {order.items.map((item) => {
+                const optionLabel = itemOptionLabel(item);
+
+                return (
+                  <li key={`${order.id}-${item.line_key ?? item.item_id}`}>
+                    {item.name} × {item.quantity}
+                    {optionLabel ? (
+                      <span className="block text-xs text-neutral-500">{optionLabel}</span>
+                    ) : null}
+                    {item.note ? (
+                      <span className="block text-xs text-neutral-500">备注：{item.note}</span>
+                    ) : null}
+                  </li>
+                );
+              })}
             </ul>
             <p className="mt-2">合计：{formatYuan(order.total_cents)} 元</p>
           </div>
@@ -148,19 +185,26 @@ function DraftOrderCardView({
           </tr>
         </thead>
         <tbody>
-          {draftOrder.items.map((item) => (
-            <tr key={item.item_id}>
-              <td>
-                {item.name}
-                {item.note ? (
-                  <span className="block text-xs text-neutral-500">备注：{item.note}</span>
-                ) : null}
-              </td>
-              <td>{item.quantity} 份</td>
-              <td>{formatYuan(item.unit_price_cents)} 元</td>
-              <td>{formatYuan(item.subtotal_cents)} 元</td>
-            </tr>
-          ))}
+          {draftOrder.items.map((item) => {
+            const optionLabel = itemOptionLabel(item);
+
+            return (
+              <tr key={item.line_key ?? item.item_id}>
+                <td>
+                  {item.name}
+                  {optionLabel ? (
+                    <span className="block text-xs text-neutral-500">{optionLabel}</span>
+                  ) : null}
+                  {item.note ? (
+                    <span className="block text-xs text-neutral-500">备注：{item.note}</span>
+                  ) : null}
+                </td>
+                <td>{item.quantity} 份</td>
+                <td>{formatYuan(item.unit_price_cents)} 元</td>
+                <td>{formatYuan(item.subtotal_cents)} 元</td>
+              </tr>
+            );
+          })}
         </tbody>
       </table>
       <p>合计：{formatYuan(draftOrder.total_cents)} 元</p>

@@ -481,6 +481,7 @@ describe("C16d stats", () => {
       {
         orderId: submitted!.id,
         menuItemId: CUCUMBER_ITEM_ID,
+        lineKey: CUCUMBER_ITEM_ID,
         name: "拍黄瓜",
         quantity: 2,
         unitPriceCents: 1600,
@@ -490,6 +491,7 @@ describe("C16d stats", () => {
       {
         orderId: submitted!.id,
         menuItemId: RICE_ITEM_ID,
+        lineKey: RICE_ITEM_ID,
         name: "米饭",
         quantity: 1,
         unitPriceCents: 300,
@@ -499,6 +501,7 @@ describe("C16d stats", () => {
       {
         orderId: served!.id,
         menuItemId: RICE_ITEM_ID,
+        lineKey: RICE_ITEM_ID,
         name: "米饭",
         quantity: 1,
         unitPriceCents: 300,
@@ -606,6 +609,7 @@ describe("C16e history", () => {
       await db.insert(orderItems).values({
         orderId: row!.id,
         menuItemId: RICE_ITEM_ID,
+        lineKey: RICE_ITEM_ID,
         name: "米饭",
         quantity: 1,
         unitPriceCents: 300,

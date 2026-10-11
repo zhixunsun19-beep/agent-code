@@ -1,6 +1,12 @@
 import type { ToolOutcome } from "@agent-code/agent-tools";
-import { menuItems, type Db, type MenuTag } from "@agent-code/db";
-import { and, eq, inArray } from "drizzle-orm";
+import {
+  menuItemAddons,
+  menuItems,
+  menuItemVariants,
+  type Db,
+  type MenuTag,
+} from "@agent-code/db";
+import { and, asc, eq, inArray } from "drizzle-orm";
 
 /**
  * uuid 形状。id 格式不对就直接返回，不把非法值丢给 Postgres
@@ -150,6 +156,148 @@ export async function loadPricedItems(
 
 /** 账单里的一项 */
 export type BillEntry = { name: string; quantity: number; subtotalCents: number };
+
+/** C23a：一个规格（绝对价；同一道菜最多一个是默认） */
+export type MenuOptionVariant = {
+  id: string;
+  name: string;
+  priceCents: number;
+  isDefault: boolean;
+};
+
+/** C23a：一样加料（每样最多选一次） */
+export type MenuOptionAddon = { id: string; name: string; priceCents: number };
+
+/** C23a：一道菜的选项（只含本店、在售的规格与加料） */
+export type MenuItemOptions = {
+  itemId: string;
+  variants: MenuOptionVariant[];
+  addons: MenuOptionAddon[];
+  /** 这道菜可选的辣度（升序）；空数组 = 不能选辣度 */
+  spiceChoices: number[];
+};
+
+/** 取默认规格：有 is_default 就用它，否则退化成第一个（没有规格时返回 undefined） */
+export function defaultVariant(options: MenuItemOptions | undefined): MenuOptionVariant | undefined {
+  if (!options || options.variants.length === 0) {
+    return undefined;
+  }
+
+  return options.variants.find((variant) => variant.isDefault) ?? options.variants[0];
+}
+
+/**
+ * C23a：按菜 id 一次查出「规格 / 加料 / 可选辣度」。
+ *
+ * 和 `loadPricedItems` 一样：餐厅只从参数来、只查本店、只查在售。
+ * 不是 uuid 的 id 不查库。返回 Map，key 是小写的菜品 id；查不到这道菜的（下架 / 别家店）就没有 key。
+ * 纯查询、不抛错。
+ */
+export async function loadItemOptions(
+  db: Db,
+  restaurantId: string,
+  itemIds: string[],
+): Promise<Map<string, MenuItemOptions>> {
+  const candidates = new Set<string>();
+
+  for (const id of itemIds) {
+    const normalized = id.toLowerCase();
+
+    if (UUID_PATTERN.test(normalized)) {
+      candidates.add(normalized);
+    }
+  }
+
+  const result = new Map<string, MenuItemOptions>();
+
+  if (candidates.size === 0) {
+    return result;
+  }
+
+  const itemRows = await db
+    .select({ id: menuItems.id, spiceChoices: menuItems.spiceChoices })
+    .from(menuItems)
+    .where(
+      and(
+        eq(menuItems.restaurantId, restaurantId),
+        eq(menuItems.isAvailable, true),
+        inArray(menuItems.id, [...candidates]),
+      ),
+    );
+
+  for (const row of itemRows) {
+    const key = row.id.toLowerCase();
+    result.set(key, {
+      itemId: key,
+      variants: [],
+      addons: [],
+      spiceChoices: [...row.spiceChoices].sort((a, b) => a - b),
+    });
+  }
+
+  if (result.size === 0) {
+    return result;
+  }
+
+  const ids = [...result.keys()];
+
+  const variantRows = await db
+    .select({
+      id: menuItemVariants.id,
+      menuItemId: menuItemVariants.menuItemId,
+      name: menuItemVariants.name,
+      priceCents: menuItemVariants.priceCents,
+      isDefault: menuItemVariants.isDefault,
+    })
+    .from(menuItemVariants)
+    .where(
+      and(
+        inArray(menuItemVariants.menuItemId, ids),
+        eq(menuItemVariants.isAvailable, true),
+      ),
+    )
+    .orderBy(asc(menuItemVariants.sortOrder), asc(menuItemVariants.name));
+
+  for (const row of variantRows) {
+    const entry = result.get(row.menuItemId.toLowerCase());
+
+    if (entry) {
+      entry.variants.push({
+        id: row.id.toLowerCase(),
+        name: row.name,
+        priceCents: row.priceCents,
+        isDefault: row.isDefault,
+      });
+    }
+  }
+
+  const addonRows = await db
+    .select({
+      id: menuItemAddons.id,
+      menuItemId: menuItemAddons.menuItemId,
+      name: menuItemAddons.name,
+      priceCents: menuItemAddons.priceCents,
+    })
+    .from(menuItemAddons)
+    .where(
+      and(inArray(menuItemAddons.menuItemId, ids), eq(menuItemAddons.isAvailable, true)),
+    )
+    .orderBy(asc(menuItemAddons.sortOrder), asc(menuItemAddons.name));
+
+  for (const row of addonRows) {
+    const entry = result.get(row.menuItemId.toLowerCase());
+
+    if (entry) {
+      entry.addons.push({
+        id: row.id.toLowerCase(),
+        name: row.name,
+        priceCents: row.priceCents,
+      });
+    }
+  }
+
+  return result;
+}
 
 /**
  * 分 → 元的展示文本。能整除就是整数（种子里所有价格都是整百），否则保留两位。

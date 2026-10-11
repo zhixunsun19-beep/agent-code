@@ -528,6 +528,69 @@ describe("ChatPanel", () => {
     expect(screen.queryByText("BILL-TEXT-MARKER")).toBeNull();
   });
 
+  it("C23a：草稿卡显示「标准份 · 微辣 · 加豆腐」；同一道菜两行不报 key 警告", async () => {
+    window.localStorage.setItem(SESSION_KEY, "sess-1");
+
+    const optionDraft = {
+      id: "order-c23a",
+      status: "draft" as const,
+      party_size: 2,
+      items: [
+        {
+          item_id: "item-fish",
+          line_key: "item-fish|v:v-std|s:1|a:a-tofu",
+          name: "水煮鱼",
+          quantity: 1,
+          unit_price_cents: 9300,
+          subtotal_cents: 9300,
+          variant_id: "v-std",
+          variant_name: "标准份",
+          spice_level: 1,
+          spice_label: "微辣",
+          addons: [{ id: "a-tofu", name: "加豆腐", price_cents: 500 }],
+        },
+        {
+          item_id: "item-fish",
+          line_key: "item-fish|v:v-std|s:2|a:",
+          name: "水煮鱼",
+          quantity: 1,
+          unit_price_cents: 8800,
+          subtotal_cents: 8800,
+          variant_id: "v-std",
+          variant_name: "标准份",
+          spice_level: 2,
+          spice_label: "中辣",
+        },
+      ],
+      total_cents: 18100,
+      bill_text: "BILL-TEXT-MARKER",
+    };
+
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    stubFetch(() => jsonResponse(200, { reply: "请点确认下单", draft_order: optionDraft }));
+
+    render(<LandingView code={baseCode} />);
+    typeAndSend("两个人，水煮鱼微辣加豆腐，再要一份中辣的");
+
+    expect(await screen.findByText("确认下单")).toBeDefined();
+    expect(screen.getByText("标准份 · 微辣 · 加豆腐")).toBeDefined();
+    expect(screen.getByText("标准份 · 中辣")).toBeDefined();
+
+    // 同一道菜两行都在（key 用 line_key，不是 item_id）
+    const fishRows = screen
+      .getAllByRole("row")
+      .filter((row) => row.textContent?.includes("水煮鱼"));
+    expect(fishRows).toHaveLength(2);
+
+    const keyWarnings = errorSpy.mock.calls.filter((call) =>
+      call.some((arg) => typeof arg === "string" && arg.includes("same key")),
+    );
+    expect(keyWarnings).toHaveLength(0);
+
+    errorSpy.mockRestore();
+  });
+
   it("确认 409 后按钮变灰不能再点", async () => {
     window.localStorage.setItem(SESSION_KEY, "sess-1");
 

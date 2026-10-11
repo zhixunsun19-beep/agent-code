@@ -1286,6 +1286,7 @@ describe("C11c：一张草稿、一张正式单", () => {
     await db.insert(orderItems).values({
       orderId: orderB.id,
       menuItemId: SEED.paiHuangGua,
+      lineKey: SEED.paiHuangGua,
       name: "拍黄瓜",
       quantity: 1,
       unitPriceCents: 1600,
@@ -4273,6 +4274,7 @@ describe("C12f：一会话多单", () => {
     await db.insert(orderItems).values({
       orderId: extra!.id,
       menuItemId: SEED.miFan,
+      lineKey: SEED.miFan,
       name: "米饭",
       quantity: 1,
       unitPriceCents: 300,
