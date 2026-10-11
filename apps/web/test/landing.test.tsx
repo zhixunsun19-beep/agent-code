@@ -1,6 +1,7 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { KITCHEN_PROGRESS_POLL_MS } from "../src/components/ChatPanel";
 import { CodeErrorView } from "../src/components/CodeErrorView";
 import { LandingView, type ResolvedCode } from "../src/components/LandingView";
 
@@ -526,6 +527,145 @@ describe("ChatPanel", () => {
     expect(rice?.textContent).toContain("6 元");
     expect(screen.getByText("合计：22 元")).toBeDefined();
     expect(screen.queryByText("BILL-TEXT-MARKER")).toBeNull();
+  });
+
+  it("C23a：草稿卡显示「标准份 · 微辣 · 加豆腐」；同一道菜两行不报 key 警告", async () => {
+    window.localStorage.setItem(SESSION_KEY, "sess-1");
+
+    const optionDraft = {
+      id: "order-c23a",
+      status: "draft" as const,
+      party_size: 2,
+      items: [
+        {
+          item_id: "item-fish",
+          line_key: "item-fish|v:v-std|s:1|a:a-tofu",
+          name: "水煮鱼",
+          quantity: 1,
+          unit_price_cents: 9300,
+          subtotal_cents: 9300,
+          variant_id: "v-std",
+          variant_name: "标准份",
+          spice_level: 1,
+          spice_label: "微辣",
+          addons: [{ id: "a-tofu", name: "加豆腐", price_cents: 500 }],
+        },
+        {
+          item_id: "item-fish",
+          line_key: "item-fish|v:v-std|s:2|a:",
+          name: "水煮鱼",
+          quantity: 1,
+          unit_price_cents: 8800,
+          subtotal_cents: 8800,
+          variant_id: "v-std",
+          variant_name: "标准份",
+          spice_level: 2,
+          spice_label: "中辣",
+        },
+      ],
+      total_cents: 18100,
+      bill_text: "BILL-TEXT-MARKER",
+    };
+
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    stubFetch(() => jsonResponse(200, { reply: "请点确认下单", draft_order: optionDraft }));
+
+    render(<LandingView code={baseCode} />);
+    typeAndSend("两个人，水煮鱼微辣加豆腐，再要一份中辣的");
+
+    expect(await screen.findByText("确认下单")).toBeDefined();
+    expect(screen.getByText("标准份 · 微辣 · 加豆腐")).toBeDefined();
+    expect(screen.getByText("标准份 · 中辣")).toBeDefined();
+
+    // 同一道菜两行都在（key 用 line_key，不是 item_id）
+    const fishRows = screen
+      .getAllByRole("row")
+      .filter((row) => row.textContent?.includes("水煮鱼"));
+    expect(fishRows).toHaveLength(2);
+
+    const keyWarnings = errorSpy.mock.calls.filter((call) =>
+      call.some((arg) => typeof arg === "string" && arg.includes("same key")),
+    );
+    expect(keyWarnings).toHaveLength(0);
+
+    errorSpy.mockRestore();
+  });
+
+  it("C23b：菜单里售罄菜变灰标「今日售罄」，份数不多时提示「今日仅剩 N 份」", async () => {
+    stubFetch((url) => {
+      if (typeof url === "string" && url.includes("/menu")) {
+        return jsonResponse(200, {
+          restaurant: { id: "restaurant-1", name: "川味小馆" },
+          currency: "CNY",
+          categories: [
+            {
+              id: "cat-1",
+              name: "热菜",
+              items: [
+                {
+                  id: "item-fish",
+                  name: "水煮鱼",
+                  description: "辣",
+                  priceCents: 8800,
+                  spicyLevel: 3,
+                  tags: [],
+                  variants: [],
+                  addons: [],
+                  spiceChoices: [],
+                  soldOut: true,
+                  remainingToday: null,
+                },
+                {
+                  id: "item-tofu",
+                  name: "麻婆豆腐",
+                  description: "嫩",
+                  priceCents: 2800,
+                  spicyLevel: 2,
+                  tags: [],
+                  variants: [],
+                  addons: [],
+                  spiceChoices: [],
+                  soldOut: false,
+                  remainingToday: 2,
+                },
+              ],
+            },
+          ],
+        });
+      }
+      return jsonResponse(200, { reply: "ok" });
+    });
+
+    render(<LandingView code={baseCode} />);
+    fireEvent.click(screen.getByText("看菜单"));
+
+    expect(await screen.findByText("今日售罄")).toBeDefined();
+    expect(screen.getByText("今日仅剩 2 份")).toBeDefined();
+  });
+
+  it("C23b：确认 409 sold_out 时，气泡说清哪道菜卖完了、能换成什么", async () => {
+    window.localStorage.setItem(SESSION_KEY, "sess-1");
+
+    stubFetch((url) => {
+      if (typeof url === "string" && url.endsWith("/confirm")) {
+        return jsonResponse(409, {
+          error: "sold_out",
+          items: [{ item_id: "item-fish", name: "水煮鱼", remaining: 0 }],
+          alternatives: [{ item_id: "item-chicken", name: "辣子鸡", price_cents: 5800 }],
+        });
+      }
+      return jsonResponse(200, { reply: "请点确认下单", draft_order: SAMPLE_DRAFT });
+    });
+
+    render(<LandingView code={baseCode} />);
+    typeAndSend("下单");
+
+    expect(await screen.findByText("确认下单")).toBeDefined();
+    fireEvent.click(screen.getByText("确认下单"));
+
+    expect(await screen.findByText(/有菜刚卖完了：水煮鱼/)).toBeDefined();
+    expect(screen.getByText(/可以跟助手说换成 辣子鸡/)).toBeDefined();
   });
 
   it("确认 409 后按钮变灰不能再点", async () => {
@@ -1090,6 +1230,107 @@ describe("C12f：已提交列表与多单", () => {
     expect(screen.queryByText("确认下单")).toBeNull();
     // 菜名明细在列表里
     expect(screen.getByText((content) => content.includes("米饭") && content.includes("×"))).toBeDefined();
+  });
+});
+
+describe("C23c：已提交订单按道显示后厨进度", () => {
+  it("显示总体进度文案 + 每道菜的待做/在做/已出餐", async () => {
+    window.localStorage.setItem(SESSION_KEY, "sess-c23c-progress");
+    const submitted = {
+      ...SAMPLE_DRAFT,
+      id: "order-c23c-aaaaaa",
+      status: "submitted" as const,
+      item_count: 2,
+      served_count: 1,
+      progress_text: "2 道菜已上 1 道",
+      items: [
+        { ...SAMPLE_DRAFT.items[0], name: "拍黄瓜", quantity: 1, kitchen_label: "已出餐" },
+        {
+          ...SAMPLE_DRAFT.items[0],
+          name: "米饭",
+          quantity: 2,
+          line_key: "rice",
+          kitchen_label: "在做",
+        },
+      ],
+    };
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((url: string) => {
+        if (typeof url === "string" && url.includes("/draft-order")) {
+          return Promise.resolve(
+            jsonResponse(200, { draft_order: null, submitted_orders: [submitted] }),
+          );
+        }
+        return Promise.resolve(jsonResponse(200, { reply: "你好" }));
+      }),
+    );
+
+    render(<LandingView code={baseCode} />);
+
+    expect(await screen.findByText("已提交订单")).toBeDefined();
+    // 整单进度文案
+    expect(screen.getByText((content) => content.includes("2 道菜已上 1 道"))).toBeDefined();
+    // 每道菜各自的后厨状态
+    expect(screen.getByText("已出餐")).toBeDefined();
+    expect(screen.getByText("在做")).toBeDefined();
+    // 同一道菜两行也不会撞 key（line_key 生效）
+    expect(screen.getByText((content) => content.includes("拍黄瓜") && content.includes("×"))).toBeDefined();
+    expect(screen.getByText((content) => content.includes("米饭") && content.includes("×"))).toBeDefined();
+  });
+
+  it("每 3 秒轮询一次：菜从「待做」刷成「已出餐」", async () => {
+    vi.useFakeTimers();
+    window.localStorage.setItem(SESSION_KEY, "sess-c23c-poll");
+
+    const baseOrder = {
+      ...SAMPLE_DRAFT,
+      id: "order-c23c-poll",
+      status: "submitted" as const,
+      items: [{ ...SAMPLE_DRAFT.items[0], name: "米饭", quantity: 1, kitchen_label: "待做" }],
+    };
+    const updatedOrder = {
+      ...baseOrder,
+      served_count: 1,
+      progress_text: "菜已上齐",
+      items: [{ ...baseOrder.items[0], kitchen_label: "已出餐" }],
+    };
+
+    let draftOrderCalls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((url: string) => {
+        if (typeof url === "string" && url.includes("/draft-order")) {
+          draftOrderCalls += 1;
+          const payload = draftOrderCalls === 1 ? baseOrder : updatedOrder;
+          return Promise.resolve(
+            jsonResponse(200, { draft_order: null, submitted_orders: [payload] }),
+          );
+        }
+        return Promise.resolve(jsonResponse(200, { reply: "你好" }));
+      }),
+    );
+
+    try {
+      render(<LandingView code={baseCode} />);
+
+      // 不推进 3 秒，只冲掉微任务：首次拉取是挂载时那一次
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1);
+      });
+
+      expect(screen.getByText((content) => content.includes("待做"))).toBeDefined();
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(KITCHEN_PROGRESS_POLL_MS);
+      });
+
+      expect(screen.getByText("已出餐")).toBeDefined();
+      expect(screen.getByText((content) => content.includes("菜已上齐"))).toBeDefined();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

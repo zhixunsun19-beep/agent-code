@@ -2,11 +2,13 @@ import { sql } from 'drizzle-orm';
 import {
   boolean,
   check,
+  date,
   index,
   integer,
   jsonb,
   pgEnum,
   pgTable,
+  primaryKey,
   text,
   timestamp,
   unique,
@@ -469,6 +471,14 @@ export const menuItems = pgTable(
     priceCents: integer('price_cents').notNull(),
     /** 能比大小的辣度：0 不辣、1 微辣、2 中辣、3 特辣 */
     spicyLevel: integer('spicy_level').notNull().default(0),
+    /**
+     * C23a：本菜**可选**辣度，取值为 0–3 的子集（空数组 = 这道菜不能选辣度）。
+     * 商家在后台勾哪些可选；顾客点单时只能在这几个值里挑。
+     */
+    spiceChoices: integer('spice_choices')
+      .array()
+      .notNull()
+      .default(sql`'{}'::integer[]`),
     /** 只放 MENU_TAGS 里的英文 key，不在库里用枚举（以后加标签不用改表） */
     tags: text('tags')
       .array()
@@ -484,6 +494,95 @@ export const menuItems = pgTable(
     unique('menu_items_restaurant_id_name_key').on(table.restaurantId, table.name),
     check('menu_items_price_cents_check', sql`${table.priceCents} >= 0`),
     check('menu_items_spicy_level_check', sql`${table.spicyLevel} between 0 and 3`),
+    check('menu_items_spice_choices_check', sql`${table.spiceChoices} <@ ARRAY[0,1,2,3]`),
+  ],
+);
+
+/**
+ * C23a：菜品规格（如 标准份 / 大份），每个规格一个**绝对价格**。
+ *
+ * 其中最多一个是默认规格（部分唯一索引保证）；`menu_items.price_cents` 永远等于默认规格价，
+ * 所以推荐、外部配一桌继续按 `price_cents` 算不受影响。
+ * 规格**永不物理删除**（订单行外键引用），商家「删掉」= `is_available = false`。
+ */
+export const menuItemVariants = pgTable(
+  'menu_item_variants',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    menuItemId: uuid('menu_item_id')
+      .notNull()
+      .references(() => menuItems.id, { onDelete: 'restrict' }),
+    name: text('name').notNull(),
+    priceCents: integer('price_cents').notNull(),
+    isDefault: boolean('is_default').notNull().default(false),
+    isAvailable: boolean('is_available').notNull().default(true),
+    sortOrder: integer('sort_order').notNull().default(0),
+    ...timestamps,
+  },
+  (table) => [
+    unique('menu_item_variants_menu_item_id_name_key').on(table.menuItemId, table.name),
+    uniqueIndex('menu_item_variants_default_uidx')
+      .on(table.menuItemId)
+      .where(sql`${table.isDefault} = true`),
+    check('menu_item_variants_price_cents_check', sql`${table.priceCents} >= 0`),
+  ],
+);
+
+/**
+ * C23a：菜品加料（如 加豆腐 +5 元）。每样加料一行最多选一次，没有 is_default。
+ * 同样是「永不物理删除」，商家「删掉」= `is_available = false`。
+ */
+export const menuItemAddons = pgTable(
+  'menu_item_addons',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    menuItemId: uuid('menu_item_id')
+      .notNull()
+      .references(() => menuItems.id, { onDelete: 'restrict' }),
+    name: text('name').notNull(),
+    priceCents: integer('price_cents').notNull(),
+    isAvailable: boolean('is_available').notNull().default(true),
+    sortOrder: integer('sort_order').notNull().default(0),
+    ...timestamps,
+  },
+  (table) => [
+    unique('menu_item_addons_menu_item_id_name_key').on(table.menuItemId, table.name),
+    check('menu_item_addons_price_cents_check', sql`${table.priceCents} >= 0`),
+  ],
+);
+
+/**
+ * C23b：某道菜**某一天**的售卖情况（估清 / 沽清）。
+ *
+ * - 主键 `(menu_item_id, business_date)`，`business_date` 是**北京日期** —— 第二天自然换行，不用定时任务。
+ * - `quota` 为 null 表示不限份数；`sold` 是当天已卖出的份数。
+ * - `sold_out` 是商家手动标「今日售罄」。
+ * - CHECK 兜底防超卖：`sold <= quota`（quota 不为空时）。扣份数走条件更新，不靠这条 CHECK 判错。
+ */
+export const menuItemDailyStock = pgTable(
+  'menu_item_daily_stock',
+  {
+    menuItemId: uuid('menu_item_id')
+      .notNull()
+      .references(() => menuItems.id, { onDelete: 'restrict' }),
+    businessDate: date('business_date').notNull(),
+    /** null = 不限份数 */
+    quota: integer('quota'),
+    sold: integer('sold').notNull().default(0),
+    soldOut: boolean('sold_out').notNull().default(false),
+    ...timestamps,
+  },
+  (table) => [
+    primaryKey({
+      name: 'menu_item_daily_stock_pkey',
+      columns: [table.menuItemId, table.businessDate],
+    }),
+    check('menu_item_daily_stock_sold_check', sql`${table.sold} >= 0`),
+    check('menu_item_daily_stock_quota_check', sql`${table.quota} is null or ${table.quota} >= 0`),
+    check(
+      'menu_item_daily_stock_sold_le_quota_check',
+      sql`${table.quota} is null or ${table.sold} <= ${table.quota}`,
+    ),
   ],
 );
 
@@ -514,6 +613,11 @@ export const orders = pgTable(
     confirmedAt: timestamp('confirmed_at', { withTimezone: true }),
     cancelledAt: timestamp('cancelled_at', { withTimezone: true }),
     submittedAt: timestamp('submitted_at', { withTimezone: true }),
+    /**
+     * C23b：确认下单时写入当天**北京日期**，这一单占的份数记在那一天。
+     * 取消 / 改单退份数时按它退回同一天。没占份数（不限量的菜）时为 null。
+     */
+    stockDate: date('stock_date'),
     ...timestamps,
   },
   (table) => [
@@ -525,6 +629,13 @@ export const orders = pgTable(
     check('orders_total_cents_check', sql`${table.totalCents} >= 0`),
   ],
 );
+
+/** C23a：订单行里的加料快照（下单那一刻的名字和价格，之后商家改价不影响已下的单） */
+export type OrderAddonSnapshot = { id: string; name: string; price_cents: number };
+
+/** C23c：后厨行级进度（一道菜 = 订单里的一行） */
+export const ORDER_ITEM_KITCHEN_STATUSES = ['queued', 'cooking', 'done'] as const;
+export type OrderItemKitchenStatus = (typeof ORDER_ITEM_KITCHEN_STATUSES)[number];
 
 /** 订单里的一行。单价、小计都是下单/确认时服务端按菜单写进去的快照 */
 export const orderItems = pgTable(
@@ -539,17 +650,44 @@ export const orderItems = pgTable(
       .references(() => menuItems.id, { onDelete: 'restrict' }),
     name: text('name').notNull(),
     quantity: integer('quantity').notNull(),
+    /** C23a：= 规格价（这道菜没有规格就是菜品价）+ 所选加料价之和 */
     unitPriceCents: integer('unit_price_cents').notNull(),
     subtotalCents: integer('subtotal_cents').notNull(),
     note: text('note'),
+    /** C23a：这一行选的规格（快照 + 外键；规格永不物理删除） */
+    variantId: uuid('variant_id').references(() => menuItemVariants.id, { onDelete: 'restrict' }),
+    variantName: text('variant_name'),
+    /** C23a：这一行选的辣度 0–3；没选就是 null */
+    spiceLevel: integer('spice_level'),
+    /** C23a：加料快照 [{id,name,price_cents}] */
+    addons: jsonb('addons')
+      .notNull()
+      .default(sql`'[]'::jsonb`)
+      .$type<OrderAddonSnapshot[]>(),
+    /**
+     * C23a：行唯一键。
+     * 没有任何选项 = 小写 `menu_item_id`（与老数据一致）；
+     * 有选项 = `menu_item_id|v:<variant_id或->|s:<辣度或->|a:<排序后的加料 id 用逗号连>`。
+     * 备注不算进 line_key。
+     */
+    lineKey: text('line_key').notNull(),
+    /** C23c：这道菜的后厨进度 queued → cooking → done（只有已交厨房的订单才有意义） */
+    kitchenStatus: text('kitchen_status').notNull().default('queued'),
+    kitchenUpdatedAt: timestamp('kitchen_updated_at', { withTimezone: true }),
     sortOrder: integer('sort_order').notNull().default(0),
   },
   (table) => [
-    unique('order_items_order_id_menu_item_id_key').on(table.orderId, table.menuItemId),
+    unique('order_items_order_id_line_key_key').on(table.orderId, table.lineKey),
     index('order_items_order_id_sort_order_idx').on(table.orderId, table.sortOrder),
+    index('order_items_order_id_kitchen_status_idx').on(table.orderId, table.kitchenStatus),
     check('order_items_quantity_check', sql`${table.quantity} between 1 and 10`),
     check('order_items_unit_price_cents_check', sql`${table.unitPriceCents} >= 0`),
     check('order_items_subtotal_cents_check', sql`${table.subtotalCents} >= 0`),
+    check('order_items_spice_level_check', sql`${table.spiceLevel} between 0 and 3`),
+    check(
+      'order_items_kitchen_status_check',
+      sql`${table.kitchenStatus} in ('queued', 'cooking', 'done')`,
+    ),
   ],
 );
 
@@ -577,6 +715,12 @@ export type MenuCategory = typeof menuCategories.$inferSelect;
 export type NewMenuCategory = typeof menuCategories.$inferInsert;
 export type MenuItem = typeof menuItems.$inferSelect;
 export type NewMenuItem = typeof menuItems.$inferInsert;
+export type MenuItemVariant = typeof menuItemVariants.$inferSelect;
+export type NewMenuItemVariant = typeof menuItemVariants.$inferInsert;
+export type MenuItemAddon = typeof menuItemAddons.$inferSelect;
+export type NewMenuItemAddon = typeof menuItemAddons.$inferInsert;
+export type MenuItemDailyStock = typeof menuItemDailyStock.$inferSelect;
+export type NewMenuItemDailyStock = typeof menuItemDailyStock.$inferInsert;
 export type Message = typeof messages.$inferSelect;
 export type NewMessage = typeof messages.$inferInsert;
 // 叫 Row 后缀，避免和 agent-core 的 ToolCall 重名

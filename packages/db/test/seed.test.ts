@@ -15,7 +15,9 @@ import {
   halls,
   malls,
   menuCategories,
+  menuItemAddons,
   menuItems,
+  menuItemVariants,
   restaurants,
   showtimes,
   tables,
@@ -54,6 +56,9 @@ const expectedCounts = {
   menuItems: 25,
   availableMenuItems: 23,
   unavailableMenuItems: 2,
+  // C23a：水煮鱼/米饭/酸梅汤 各 2 个规格 = 6；水煮鱼 3 + 麻婆豆腐 1 + 担担面 1 = 5
+  menuItemVariants: 6,
+  menuItemAddons: 5,
 };
 
 async function countRows(table: PgTable): Promise<number> {
@@ -111,6 +116,8 @@ async function readCounts() {
     menuItems: await countRows(menuItems),
     availableMenuItems: await countAvailableMenuItems(),
     unavailableMenuItems: await countUnavailableMenuItems(),
+    menuItemVariants: await countRows(menuItemVariants),
+    menuItemAddons: await countRows(menuItemAddons),
   };
 }
 

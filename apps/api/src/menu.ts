@@ -9,7 +9,18 @@ import {
 import { and, asc, eq } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 
-/** 菜单里的一道菜：只给顾客能看的字段，不带上下架、排序、时间戳这些内部列 */
+import { loadItemOptions, type MenuOptionAddon, type MenuOptionVariant } from "./recommend";
+import {
+  isSoldOutToday,
+  loadDailyStock,
+  remainingOf,
+  stockBusinessDate,
+} from "./menu-stock";
+
+/**
+ * 菜单里的一道菜：只给顾客能看的字段，不带上下架、排序、时间戳这些内部列。
+ * （`getMenuItem` 的输出仍然是这 6 个字段，C23a 的选项只挂在 `getRestaurantMenu` 上。）
+ */
 export type MenuEntry = {
   id: string;
   name: string;
@@ -19,11 +30,23 @@ export type MenuEntry = {
   tags: MenuTag[];
 };
 
+/** C23a：菜单里的一道菜 = 基础字段 + 规格 / 加料 / 可选辣度 */
+export type MenuItemEntry = MenuEntry & {
+  variants: MenuOptionVariant[];
+  addons: MenuOptionAddon[];
+  /** 可选的辣度（升序）；空数组 = 这道菜不能选辣度 */
+  spiceChoices: number[];
+  /** C23b：今天卖完了吗（商家手动标售罄 或 份数卖到 0） */
+  soldOut: boolean;
+  /** C23b：今天还剩几份；不限量（没设份数）为 null */
+  remainingToday: number | null;
+};
+
 /** 一个分类，和它下面所有在售的菜 */
 export type MenuSection = {
   id: string;
   name: string;
-  items: MenuEntry[];
+  items: MenuItemEntry[];
 };
 
 export type RestaurantMenu = {
@@ -44,6 +67,17 @@ export type MenuItemDetail = MenuEntry & {
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
+ * C23b：`getRestaurantMenu` 的选项。
+ * - `soldOut: "include"`（默认）：包含售罄的菜（顾客菜单、外部接口要看到它 + `soldOut: true`）；
+ *   `"exclude"`：把售罄的菜整个删掉（聊天工具 `get_menu`：模型不该拿到它）。
+ * - `now`：注入「现在」方便测试。
+ */
+export type GetRestaurantMenuOptions = {
+  soldOut?: "include" | "exclude";
+  now?: Date;
+};
+
+/**
  * 按分类分好组的在售菜单。
  *
  * 餐厅不存在（或 restaurantId 不是 uuid）返回 null；
@@ -53,6 +87,7 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 export async function getRestaurantMenu(
   db: Db,
   restaurantId: string,
+  options: GetRestaurantMenuOptions = {},
 ): Promise<RestaurantMenu | null> {
   if (!UUID_PATTERN.test(restaurantId)) {
     return null;
@@ -78,6 +113,7 @@ export async function getRestaurantMenu(
       description: menuItems.description,
       priceCents: menuItems.priceCents,
       spicyLevel: menuItems.spicyLevel,
+      spiceChoices: menuItems.spiceChoices,
       tags: menuItems.tags,
     })
     .from(menuCategories)
@@ -100,16 +136,44 @@ export async function getRestaurantMenu(
       asc(menuItems.name),
     );
 
+  // C23a：一次查出这些菜的规格 / 加料（只查本店、在售）
+  const itemOptions = await loadItemOptions(
+    db,
+    restaurantId,
+    rows.map((row) => row.itemId),
+  );
+
+  // C23b：今天（北京日期）的售卖情况
+  const businessDate = stockBusinessDate(options.now);
+  const dailyStock = await loadDailyStock(
+    db,
+    restaurantId,
+    rows.map((row) => row.itemId),
+    businessDate,
+  );
+  const excludeSoldOut = options.soldOut === "exclude";
+
   // rows 已按分类排好，Map 的插入顺序就是分类顺序
   const sections = new Map<string, MenuSection>();
 
   for (const row of rows) {
+    const itemId = row.itemId.toLowerCase();
+    const stock = dailyStock.get(itemId);
+    const soldOut = isSoldOutToday(stock);
+
+    // 排除模式下直接跳过售罄的菜（顺手也去掉「整类都卖完了」的空分类）
+    if (excludeSoldOut && soldOut) {
+      continue;
+    }
+
     let section = sections.get(row.categoryId);
 
     if (!section) {
       section = { id: row.categoryId, name: row.categoryName, items: [] };
       sections.set(row.categoryId, section);
     }
+
+    const entryOptions = itemOptions.get(itemId);
 
     section.items.push({
       id: row.itemId,
@@ -118,6 +182,20 @@ export async function getRestaurantMenu(
       priceCents: row.priceCents,
       spicyLevel: row.spicyLevel,
       tags: row.tags,
+      variants: (entryOptions?.variants ?? []).map((variant) => ({
+        id: variant.id,
+        name: variant.name,
+        priceCents: variant.priceCents,
+        isDefault: variant.isDefault,
+      })),
+      addons: (entryOptions?.addons ?? []).map((addon) => ({
+        id: addon.id,
+        name: addon.name,
+        priceCents: addon.priceCents,
+      })),
+      spiceChoices: [...row.spiceChoices].sort((a, b) => a - b),
+      soldOut,
+      remainingToday: remainingOf(stock),
     });
   }
 

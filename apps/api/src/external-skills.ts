@@ -60,13 +60,15 @@ export const RESTAURANT_SKILL_DEFINITIONS: ExternalSkillDefinition[] = [
   },
   {
     name: "get_menu",
-    description: "按分类列出当前在售菜品（含价格、辣度、标签）。下架菜不出现。",
+    description:
+      "按分类列出当前在售菜品（含价格、辣度、标签，以及可选规格 variants、加料 addons、可选辣度 spice_choices）。下架菜不出现。",
     inputSchema: {
       type: "object",
       properties: {},
       additionalProperties: false,
     },
-    returns: "{ currency, categories: [{ id, name, items: [...] }] }",
+    returns:
+      "{ currency, categories: [{ id, name, items: [{ id, name, price_cents, spicy_level, description, tags, variants: [{ id, name, price_cents, is_default }], addons: [{ id, name, price_cents }], spice_choices: number[] }] }] }",
   },
   {
     name: "recommend_items",

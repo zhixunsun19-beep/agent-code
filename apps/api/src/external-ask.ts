@@ -18,6 +18,7 @@ import {
 import type { Db } from "@agent-code/db";
 
 import { getMenuItem, getRestaurantMenu } from "./menu";
+import { listSoldOutTodayNames, stockBusinessDate } from "./menu-stock";
 import {
   RECOMMEND_ITEMS_DESCRIPTION,
   RECOMMEND_ITEMS_SCHEMA,
@@ -39,11 +40,17 @@ export function createReadonlyToolRegistry(db: Db): ToolRegistry {
       description: "查询本店当前在售完整菜单。",
       inputSchema: { type: "object", properties: {}, additionalProperties: false },
       execute: async (_args, context) => {
-        const menu = await getRestaurantMenu(db, context.restaurantId);
+        const menu = await getRestaurantMenu(db, context.restaurantId, { soldOut: "exclude" });
         if (!menu) {
           throw new Error("menu missing");
         }
-        return { kind: "ok", data: menu };
+        // C23b：今天卖完的菜名单独附一份（只给名字）
+        const soldOutToday = await listSoldOutTodayNames(
+          db,
+          context.restaurantId,
+          stockBusinessDate(),
+        );
+        return { kind: "ok", data: { ...menu, sold_out_today: soldOutToday } };
       },
     },
     {

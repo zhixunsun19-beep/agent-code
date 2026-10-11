@@ -11,6 +11,7 @@ import {
   renderBillText,
   type RecommendConstraints,
 } from "./recommend";
+import { isSoldOutToday, loadDailyStock, stockBusinessDate } from "./menu-stock";
 
 export type ExternalRecommendInput = {
   party_size?: number;
@@ -428,19 +429,29 @@ export async function loadRecommendCandidates(db: Db, restaurantId: string): Pro
     .where(and(eq(menuItems.restaurantId, restaurantId), eq(menuItems.isAvailable, true)))
     .orderBy(asc(menuItems.sortOrder), asc(menuItems.name));
 
-  return rows.map((row) => {
-    const categoryName = row.categoryName;
-    return {
-      id: row.id,
-      name: row.name,
-      priceCents: row.priceCents,
-      spicyLevel: row.spicyLevel,
-      tags: row.tags as MenuTag[],
-      categoryId: row.categoryId,
-      categoryName,
-      kind: classifyCategoryName(categoryName),
-    };
-  });
+  // C23b：只加一个「排除今日售罄」的过滤，配菜算法本身不动（C21h 挂起）
+  const dailyStock = await loadDailyStock(
+    db,
+    restaurantId,
+    rows.map((row) => row.id),
+    stockBusinessDate(),
+  );
+
+  return rows
+    .filter((row) => !isSoldOutToday(dailyStock.get(row.id.toLowerCase())))
+    .map((row) => {
+      const categoryName = row.categoryName;
+      return {
+        id: row.id,
+        name: row.name,
+        priceCents: row.priceCents,
+        spicyLevel: row.spicyLevel,
+        tags: row.tags as MenuTag[],
+        categoryId: row.categoryId,
+        categoryName,
+        kind: classifyCategoryName(categoryName),
+      };
+    });
 }
 
 export async function runExternalRecommend(

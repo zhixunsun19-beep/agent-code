@@ -22,6 +22,7 @@
     "assistant:init": "tsx scripts/assistant-init.ts",
     "personal:init": "tsx scripts/personal-init.ts",
     "personal:wallet-reset": "tsx scripts/personal-wallet-reset.ts",
+    "eval:restaurant": "tsx scripts/eval-restaurant.ts",
     "check:assistant-secrets": "tsx scripts/check-no-assistant-secrets.ts"
   },
   "devDependencies": {

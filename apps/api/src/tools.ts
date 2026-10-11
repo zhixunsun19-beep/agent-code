@@ -8,6 +8,11 @@ import { toolCalls, type Db } from "@agent-code/db";
 
 import { getMenuItem, getRestaurantMenu } from "./menu";
 import {
+  listSoldOutTodayNames,
+  precheckStock,
+  stockBusinessDate,
+} from "./menu-stock";
+import {
   CANCEL_DRAFT_ORDER_DESCRIPTION,
   CANCEL_DRAFT_ORDER_SCHEMA,
   CREATE_DRAFT_ORDER_DESCRIPTION,
@@ -47,17 +52,24 @@ export function createMenuToolRegistry(db: Db): ToolRegistry {
     {
       name: "get_menu",
       description:
-        "查询本店当前在售的完整菜单，按分类分组。返回每道菜的 id、name、description、priceCents（价格，单位：分）、spicyLevel（0 不辣、1 微辣、2 中辣、3 特辣）、tags。不需要任何参数。",
+        "查询本店当前在售的完整菜单，按分类分组。返回每道菜的 id、name、description、priceCents（价格，单位：分）、spicyLevel（0 不辣、1 微辣、2 中辣、3 特辣）、tags，以及可选项：variants（规格 [{id,name,priceCents,isDefault}]）、addons（加料 [{id,name,priceCents}]）、spiceChoices（这道菜可选的辣度，空数组=不能选辣度）。顾客要选规格/辣度/加料时，就用这里的 id 填给 create_draft_order / update_draft_order。今天卖完的菜不会出现在这里，另外在 sold_out_today 里给出它们的名字（只有名字）。不需要任何参数。",
       inputSchema: { type: "object", properties: {}, additionalProperties: false },
       execute: async (_args, context) => {
-        const menu = await getRestaurantMenu(db, context.restaurantId);
+        const menu = await getRestaurantMenu(db, context.restaurantId, { soldOut: "exclude" });
 
         // 会话里的餐厅一定存在，理论上不会走到这里；真发生了让框架记成 error
         if (!menu) {
           throw new Error("menu missing");
         }
 
-        return { kind: "ok", data: menu };
+        // C23b：今天卖完的菜名单独附一份，让模型能回答「水煮鱼今天卖完了」
+        const soldOutToday = await listSoldOutTodayNames(
+          db,
+          context.restaurantId,
+          stockBusinessDate(),
+        );
+
+        return { kind: "ok", data: { ...menu, sold_out_today: soldOutToday } };
       },
     },
     {
@@ -103,6 +115,39 @@ export function createMenuToolRegistry(db: Db): ToolRegistry {
           context.restaurantId,
           recommendArgs.items.map((item) => item.item_id),
         );
+
+        // C23b：今天卖完的菜不推荐、份数不够也不推荐（先于价格/忌口检查）
+        const nameById = new Map(rows.map((row) => [row.id, row.name] as const));
+        const stockCheck = await precheckStock(
+          db,
+          context.restaurantId,
+          recommendArgs.items.map((item) => ({
+            itemId: item.item_id,
+            name: nameById.get(item.item_id.toLowerCase()) ?? "",
+            quantity: item.quantity,
+          })),
+          stockBusinessDate(),
+        );
+
+        if (stockCheck.status === "sold_out") {
+          return {
+            kind: "rejected_rule",
+            errorCode: "sold_out",
+            details: { items: stockCheck.items, alternatives: stockCheck.alternatives },
+          };
+        }
+
+        if (stockCheck.status === "not_enough_left") {
+          return {
+            kind: "rejected_rule",
+            errorCode: "not_enough_left",
+            details: {
+              item_id: stockCheck.item_id,
+              name: stockCheck.name,
+              remaining: stockCheck.remaining,
+            },
+          };
+        }
 
         // 查价在本店范围内完成，核算全是整数分，模型碰不到价格
         return evaluateRecommendation(recommendArgs, rows);
@@ -175,7 +220,7 @@ export function createMenuToolRegistry(db: Db): ToolRegistry {
     {
       name: "get_order_status",
       description:
-        "查询本会话已提交给厨房的订单进度（只读）。返回每张单的订单号末 6 位、status、progress_label（已提交/制作中/可取餐/已完成）。不需要任何参数。不要传 sessionId / tableId。没有已交厨房的单时 orders 为空数组。",
+        "查询本会话已提交给厨房的订单进度（只读）。返回每张单的订单号末 6 位、status、progress_label（已提交/制作中/可取餐/已完成）、progress_text（按道显示的进度，如「5 道菜已上 3 道」/「菜已上齐」），以及每道菜的 name、quantity、kitchen_label（待做/在做/已出餐）。不需要任何参数。不要传 sessionId / tableId。没有已交厨房的单时 orders 为空数组。",
       inputSchema: { type: "object", properties: {}, additionalProperties: false },
       execute: async (_args, context) => {
         const submitted = await loadSubmittedOrders(db, context.sessionId);
@@ -187,6 +232,12 @@ export function createMenuToolRegistry(db: Db): ToolRegistry {
               status: order.status,
               progress_label:
                 order.progress_label ?? KITCHEN_STATUS_LABEL_ZH[order.status] ?? order.status,
+              progress_text: order.progress_text,
+              items: order.items.map((item) => ({
+                name: item.name,
+                quantity: item.quantity,
+                kitchen_label: item.kitchen_label ?? "待做",
+              })),
             })),
           },
         };

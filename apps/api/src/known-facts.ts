@@ -2,6 +2,7 @@ import { messages, toolCalls, type Db } from "@agent-code/db";
 import { and, desc, eq, inArray } from "drizzle-orm";
 
 import { loadPricedItems } from "./recommend";
+import { isSoldOutToday, loadDailyStock, stockBusinessDate } from "./menu-stock";
 
 /** loadKnownFacts 只用到这两个字段，避免和 conversation.ts 循环引用 */
 type KnownFactsContext = {
@@ -499,7 +500,7 @@ export function renderKnownFacts(known: KnownFacts): {
       known.confirmedOrder.status === "submitted"
         ? `- 已提交给厨房：订单号末 6 位 ${tail}。旧单不可 update/cancel；要加菜请另开新单（create_draft_order）。`
         : known.confirmedOrder.withinEditWindow
-          ? `- 已确认（还可改）：订单号末 6 位 ${tail}，仍在 3 分钟可修改窗内（大约还剩 ${known.confirmedOrder.remainingSeconds} 秒）。顾客要改单：先 get_draft_order，再 update_draft_order（整单替换）；要取消：cancel_draft_order。确认无误后请顾客点『提交给厨房』。不要另推荐一套菜来替代这张已确认单，除非顾客明确要求改这张单。不要 create_draft_order；先提交给厨房或取消当前确认单后再另开新单。`
+          ? `- 已确认（还可改）：订单号末 6 位 ${tail}，仍在 3 分钟可修改窗内（大约还剩 ${known.confirmedOrder.remainingSeconds} 秒）。顾客要改单：先 get_draft_order，再 update_draft_order（整单替换）——**改完这单会退回草稿，要请顾客重新核对并再点一次『确认下单』**；要取消：先 cancel_draft_order 发起请求，再请顾客点『确认取消』按钮（工具成功也不代表已取消）。没改单之前，确认无误请顾客点『提交给厨房』。不要另推荐一套菜来替代这张已确认单，除非顾客明确要求改这张单。不要 create_draft_order；先提交给厨房或取消当前确认单后再另开新单。`
           : `- 已确认：订单号末 6 位 ${tail}。请顾客先点『提交给厨房』或取消，再另开新单。不要 create_draft_order。`;
 
     if (partyLines.length === 0) {
@@ -602,7 +603,19 @@ export async function loadKnownFacts(
     candidates.map((item) => item.itemId),
   );
   const available = new Set(priced.map((row) => row.id));
-  const verifiedItems = candidates.filter((item) => available.has(item.itemId));
+
+  // C23b：今天卖完的菜不算「已核实的菜」（不给模型它的 id，免得拿它去下单）
+  const dailyStock = await loadDailyStock(
+    db,
+    context.restaurantId,
+    [...available],
+    stockBusinessDate(),
+  );
+  const verifiedItems = candidates.filter(
+    (item) =>
+      available.has(item.itemId) &&
+      !isSoldOutToday(dailyStock.get(item.itemId.toLowerCase())),
+  );
 
   return { partySize, verifiedItems, confirmedOrder: null, submittedOrders: [] };
 }

@@ -10,6 +10,23 @@ import {
   writeStoredToken,
 } from "../lib/orders";
 
+type AdminMenuVariant = {
+  id: string;
+  name: string;
+  price_cents: number;
+  is_default: boolean;
+  is_available: boolean;
+  sort_order: number;
+};
+
+type AdminMenuAddon = {
+  id: string;
+  name: string;
+  price_cents: number;
+  is_available: boolean;
+  sort_order: number;
+};
+
 type AdminMenuItem = {
   id: string;
   category_id: string;
@@ -21,6 +38,14 @@ type AdminMenuItem = {
   tags: string[];
   is_available: boolean;
   sort_order: number;
+  /** C23a */
+  spice_choices: number[];
+  variants: AdminMenuVariant[];
+  addons: AdminMenuAddon[];
+  /** C23b：今天的售卖情况 */
+  sold_out_today: boolean;
+  remaining_today: number | null;
+  sold_today: number;
 };
 
 type AdminMenuCategory = {
@@ -39,6 +64,54 @@ type EditState = {
   sortOrder: string;
 };
 
+/** C23a：编辑中的规格 / 加料行（价格用「元」输入，保存时转整数分） */
+type OptionVariantDraft = {
+  id?: string;
+  name: string;
+  priceYuan: string;
+  isDefault: boolean;
+  isAvailable: boolean;
+};
+
+type OptionAddonDraft = {
+  id?: string;
+  name: string;
+  priceYuan: string;
+  isAvailable: boolean;
+};
+
+type OptionsEdit = {
+  itemId: string;
+  itemName: string;
+  spiceChoices: number[];
+  variants: OptionVariantDraft[];
+  addons: OptionAddonDraft[];
+};
+
+const SPICE_LABELS = ["不辣", "微辣", "中辣", "特辣"] as const;
+
+/** C23a：把一道菜的现有选项摊成可编辑草稿 */
+function toOptionsEdit(item: AdminMenuItem): OptionsEdit {
+  return {
+    itemId: item.id,
+    itemName: item.name,
+    spiceChoices: [...(item.spice_choices ?? [])],
+    variants: (item.variants ?? []).map((variant) => ({
+      id: variant.id,
+      name: variant.name,
+      priceYuan: formatYuan(variant.price_cents),
+      isDefault: variant.is_default,
+      isAvailable: variant.is_available,
+    })),
+    addons: (item.addons ?? []).map((addon) => ({
+      id: addon.id,
+      name: addon.name,
+      priceYuan: formatYuan(addon.price_cents),
+      isAvailable: addon.is_available,
+    })),
+  };
+}
+
 export function MenuBoard() {
   const [tokenInput, setTokenInput] = useState("");
   const [token, setToken] = useState<string | null>(null);
@@ -47,6 +120,11 @@ export function MenuBoard() {
   const [categories, setCategories] = useState<AdminMenuCategory[]>([]);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [edit, setEdit] = useState<EditState | null>(null);
+  const [optionsEdit, setOptionsEdit] = useState<OptionsEdit | null>(null);
+  /** C23b：「今天还剩几份」编辑中 */
+  const [stockEdit, setStockEdit] = useState<{ itemId: string; itemName: string; remaining: string } | null>(
+    null,
+  );
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState("");
   const [newPriceYuan, setNewPriceYuan] = useState("");
@@ -219,6 +297,161 @@ export function MenuBoard() {
     }
   }
 
+  /** C23a：整组保存一道菜的规格 / 辣度 / 加料 */
+  async function saveOptions() {
+    if (!optionsEdit) {
+      return;
+    }
+
+    const currentToken = tokenRef.current;
+    if (!currentToken) {
+      return;
+    }
+
+    const variants = [];
+
+    for (const draft of optionsEdit.variants) {
+      const yuan = Number(draft.priceYuan);
+      if (!Number.isFinite(yuan) || yuan < 0) {
+        setErrorMessage("规格价格无效");
+        return;
+      }
+      variants.push({
+        id: draft.id,
+        name: draft.name.trim(),
+        price_cents: Math.round(yuan * 100),
+        is_default: draft.isDefault,
+        is_available: draft.isAvailable,
+      });
+    }
+
+    const addons = [];
+
+    for (const draft of optionsEdit.addons) {
+      const yuan = Number(draft.priceYuan);
+      if (!Number.isFinite(yuan) || yuan < 0) {
+        setErrorMessage("加料价格无效");
+        return;
+      }
+      addons.push({
+        id: draft.id,
+        name: draft.name.trim(),
+        price_cents: Math.round(yuan * 100),
+        is_available: draft.isAvailable,
+      });
+    }
+
+    try {
+      const response = await fetch(`/api/admin/menu/items/${optionsEdit.itemId}/options`, {
+        method: "PUT",
+        headers: {
+          Authorization: `Bearer ${currentToken}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          spice_choices: optionsEdit.spiceChoices,
+          variants,
+          addons,
+        }),
+      });
+
+      if (response.status === 401) {
+        handleClear();
+        setErrorMessage("口令错误或已失效，请重新输入");
+        return;
+      }
+
+      if (response.status === 400) {
+        setErrorMessage("选项不合法：非空时恰好一个默认规格、价格非负整数、名字 1–20 字");
+        return;
+      }
+
+      if (response.status === 409) {
+        setErrorMessage("规格或加料名字重复");
+        return;
+      }
+
+      if (!response.ok) {
+        setErrorMessage("保存选项失败");
+        return;
+      }
+
+      const payload = (await response.json()) as { item: AdminMenuItem };
+      setItems((prev) => prev.map((row) => (row.id === payload.item.id ? payload.item : row)));
+      setOptionsEdit(toOptionsEdit(payload.item));
+      setErrorMessage(null);
+    } catch {
+      setErrorMessage("网络异常");
+    }
+  }
+
+  /** C23b：设置某道菜今天的售罄状态 / 剩余份数（remaining_today: null = 不限量） */
+  async function putStock(itemId: string, body: Record<string, unknown>) {
+    const currentToken = tokenRef.current;
+    if (!currentToken) {
+      return null;
+    }
+
+    try {
+      const response = await fetch(`/api/admin/menu/items/${itemId}/stock`, {
+        method: "PUT",
+        headers: {
+          Authorization: `Bearer ${currentToken}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify(body),
+      });
+
+      if (response.status === 401) {
+        handleClear();
+        setErrorMessage("口令错误或已失效，请重新输入");
+        return null;
+      }
+
+      if (response.status === 400) {
+        setErrorMessage("份数必须是 0–9999 的整数");
+        return null;
+      }
+
+      if (!response.ok) {
+        setErrorMessage("保存失败");
+        return null;
+      }
+
+      const payload = (await response.json()) as { item: AdminMenuItem };
+      setItems((prev) => prev.map((row) => (row.id === itemId ? payload.item : row)));
+      setErrorMessage(null);
+      return payload.item;
+    } catch {
+      setErrorMessage("网络异常");
+      return null;
+    }
+  }
+
+  async function toggleSoldOut(item: AdminMenuItem) {
+    await putStock(item.id, { sold_out: !item.sold_out_today });
+  }
+
+  /** 保存「今天还剩几份」；传 null = 不限量 */
+  async function saveRemaining(value: number | null) {
+    if (!stockEdit) {
+      return;
+    }
+
+    if (value !== null) {
+      if (!Number.isInteger(value) || value < 0 || value > 9999) {
+        setErrorMessage("份数必须是 0–9999 的整数");
+        return;
+      }
+    }
+
+    const saved = await putStock(stockEdit.itemId, { remaining_today: value });
+
+    if (saved) {
+      setStockEdit(null);
+    }
+  }
+
   async function createItem(event: FormEvent) {
     event.preventDefault();
     const currentToken = tokenRef.current;
@@ -306,6 +539,8 @@ export function MenuBoard() {
       </main>
     );
   }
+
+  const stockRow = stockEdit ? items.find((row) => row.id === stockEdit.itemId) : undefined;
 
   return (
     <main className="mx-auto min-h-screen max-w-4xl px-6 py-8">
@@ -398,8 +633,19 @@ export function MenuBoard() {
                     </div>
                   ) : (
                     <div>
-                      <p className="font-medium text-zinc-50">{item.name}</p>
+                      <p className="font-medium text-zinc-50">
+                        {item.name}
+                        {item.sold_out_today ? (
+                          <span className="ml-2 rounded bg-amber-900/60 px-1.5 py-0.5 text-xs text-amber-300">
+                            今日售罄
+                          </span>
+                        ) : null}
+                      </p>
                       <p className="mt-1 text-xs text-zinc-500">{item.description || "—"}</p>
+                      <p className="mt-1 text-xs text-zinc-400">
+                        今天已卖 {item.sold_today} 份 ·{" "}
+                        {item.remaining_today === null ? "不限" : `剩 ${item.remaining_today} 份`}
+                      </p>
                     </div>
                   )}
                 </td>
@@ -458,6 +704,35 @@ export function MenuBoard() {
                     )}
                     <button
                       type="button"
+                      onClick={() => setOptionsEdit(toOptionsEdit(item))}
+                      className="rounded border border-zinc-600 px-2 py-1 text-xs"
+                    >
+                      规格/加料
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void toggleSoldOut(item);
+                      }}
+                      className="rounded border border-zinc-600 px-2 py-1 text-xs"
+                    >
+                      {item.sold_out_today ? "恢复供应" : "今日售罄"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setStockEdit({
+                          itemId: item.id,
+                          itemName: item.name,
+                          remaining: item.remaining_today === null ? "" : String(item.remaining_today),
+                        })
+                      }
+                      className="rounded border border-zinc-600 px-2 py-1 text-xs"
+                    >
+                      今日份数
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => {
                         void toggleAvailable(item);
                       }}
@@ -472,6 +747,294 @@ export function MenuBoard() {
           </tbody>
         </table>
       </div>
+
+      {optionsEdit ? (
+        <section className="mt-6 rounded border border-zinc-700 p-4">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-sm font-medium text-zinc-100">
+              选项：{optionsEdit.itemName}（规格 / 辣度 / 加料）
+            </h2>
+            <button
+              type="button"
+              onClick={() => setOptionsEdit(null)}
+              className="rounded border border-zinc-700 px-2 py-1 text-xs text-zinc-300"
+            >
+              关闭
+            </button>
+          </div>
+
+          <fieldset className="mb-5">
+            <legend className="text-xs text-zinc-400">可选辣度（勾上的顾客才能选）</legend>
+            <div className="mt-2 flex flex-wrap gap-4">
+              {SPICE_LABELS.map((label, level) => (
+                <label key={label} className="flex items-center gap-1 text-xs text-zinc-300">
+                  <input
+                    type="checkbox"
+                    checked={optionsEdit.spiceChoices.includes(level)}
+                    onChange={(event) =>
+                      setOptionsEdit({
+                        ...optionsEdit,
+                        spiceChoices: event.target.checked
+                          ? [...optionsEdit.spiceChoices, level].sort((a, b) => a - b)
+                          : optionsEdit.spiceChoices.filter((value) => value !== level),
+                      })
+                    }
+                  />
+                  {label}
+                </label>
+              ))}
+            </div>
+          </fieldset>
+
+          <div className="mb-5">
+            <div className="mb-2 flex items-center justify-between">
+              <p className="text-xs text-zinc-400">规格（有规格时必须恰好一个默认）</p>
+              <button
+                type="button"
+                onClick={() =>
+                  setOptionsEdit({
+                    ...optionsEdit,
+                    variants: [
+                      ...optionsEdit.variants,
+                      {
+                        name: "",
+                        priceYuan: "",
+                        isDefault: optionsEdit.variants.length === 0,
+                        isAvailable: true,
+                      },
+                    ],
+                  })
+                }
+                className="rounded border border-zinc-600 px-2 py-1 text-xs text-zinc-300"
+              >
+                加规格
+              </button>
+            </div>
+            <div className="space-y-2">
+              {optionsEdit.variants.map((variant, index) => (
+                <div
+                  key={variant.id ?? `new-variant-${index}`}
+                  className="flex flex-wrap items-center gap-3 text-xs text-zinc-300"
+                >
+                  <input
+                    value={variant.name}
+                    onChange={(event) =>
+                      setOptionsEdit({
+                        ...optionsEdit,
+                        variants: optionsEdit.variants.map((row, i) =>
+                          i === index ? { ...row, name: event.target.value } : row,
+                        ),
+                      })
+                    }
+                    placeholder="规格名"
+                    className="w-28 rounded border border-zinc-700 bg-zinc-900 px-2 py-1"
+                  />
+                  <input
+                    value={variant.priceYuan}
+                    onChange={(event) =>
+                      setOptionsEdit({
+                        ...optionsEdit,
+                        variants: optionsEdit.variants.map((row, i) =>
+                          i === index ? { ...row, priceYuan: event.target.value } : row,
+                        ),
+                      })
+                    }
+                    placeholder="价格(元)"
+                    className="w-24 rounded border border-zinc-700 bg-zinc-900 px-2 py-1"
+                  />
+                  <label className="flex items-center gap-1">
+                    <input
+                      type="radio"
+                      name="option-default-variant"
+                      checked={variant.isDefault}
+                      onChange={() =>
+                        setOptionsEdit({
+                          ...optionsEdit,
+                          variants: optionsEdit.variants.map((row, i) => ({
+                            ...row,
+                            isDefault: i === index,
+                          })),
+                        })
+                      }
+                    />
+                    默认
+                  </label>
+                  <label className="flex items-center gap-1">
+                    <input
+                      type="checkbox"
+                      checked={!variant.isAvailable}
+                      onChange={(event) =>
+                        setOptionsEdit({
+                          ...optionsEdit,
+                          variants: optionsEdit.variants.map((row, i) =>
+                            i === index ? { ...row, isAvailable: !event.target.checked } : row,
+                          ),
+                        })
+                      }
+                    />
+                    停用
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setOptionsEdit({
+                        ...optionsEdit,
+                        variants: optionsEdit.variants.filter((_, i) => i !== index),
+                      })
+                    }
+                    className="rounded border border-zinc-700 px-2 py-1"
+                  >
+                    移除
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="mb-5">
+            <div className="mb-2 flex items-center justify-between">
+              <p className="text-xs text-zinc-400">加料（每样顾客最多选一次）</p>
+              <button
+                type="button"
+                onClick={() =>
+                  setOptionsEdit({
+                    ...optionsEdit,
+                    addons: [...optionsEdit.addons, { name: "", priceYuan: "", isAvailable: true }],
+                  })
+                }
+                className="rounded border border-zinc-600 px-2 py-1 text-xs text-zinc-300"
+              >
+                加加料
+              </button>
+            </div>
+            <div className="space-y-2">
+              {optionsEdit.addons.map((addon, index) => (
+                <div
+                  key={addon.id ?? `new-addon-${index}`}
+                  className="flex flex-wrap items-center gap-3 text-xs text-zinc-300"
+                >
+                  <input
+                    value={addon.name}
+                    onChange={(event) =>
+                      setOptionsEdit({
+                        ...optionsEdit,
+                        addons: optionsEdit.addons.map((row, i) =>
+                          i === index ? { ...row, name: event.target.value } : row,
+                        ),
+                      })
+                    }
+                    placeholder="加料名"
+                    className="w-28 rounded border border-zinc-700 bg-zinc-900 px-2 py-1"
+                  />
+                  <input
+                    value={addon.priceYuan}
+                    onChange={(event) =>
+                      setOptionsEdit({
+                        ...optionsEdit,
+                        addons: optionsEdit.addons.map((row, i) =>
+                          i === index ? { ...row, priceYuan: event.target.value } : row,
+                        ),
+                      })
+                    }
+                    placeholder="价格(元)"
+                    className="w-24 rounded border border-zinc-700 bg-zinc-900 px-2 py-1"
+                  />
+                  <label className="flex items-center gap-1">
+                    <input
+                      type="checkbox"
+                      checked={!addon.isAvailable}
+                      onChange={(event) =>
+                        setOptionsEdit({
+                          ...optionsEdit,
+                          addons: optionsEdit.addons.map((row, i) =>
+                            i === index ? { ...row, isAvailable: !event.target.checked } : row,
+                          ),
+                        })
+                      }
+                    />
+                    停用
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setOptionsEdit({
+                        ...optionsEdit,
+                        addons: optionsEdit.addons.filter((_, i) => i !== index),
+                      })
+                    }
+                    className="rounded border border-zinc-700 px-2 py-1"
+                  >
+                    移除
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              void saveOptions();
+            }}
+            className="rounded bg-zinc-100 px-3 py-1.5 text-sm font-medium text-zinc-900"
+          >
+            保存选项
+          </button>
+        </section>
+      ) : null}
+
+      {stockEdit ? (
+        <section className="mt-6 rounded border border-zinc-700 p-4">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-sm font-medium text-zinc-100">今日份数：{stockEdit.itemName}</h2>
+            <button
+              type="button"
+              onClick={() => setStockEdit(null)}
+              className="rounded border border-zinc-700 px-2 py-1 text-xs text-zinc-300"
+            >
+              关闭
+            </button>
+          </div>
+
+          <p className="mb-3 text-xs text-zinc-400">
+            今天已卖 {stockRow?.sold_today ?? 0} 份 ·{" "}
+            {stockRow?.remaining_today === null || stockRow?.remaining_today === undefined
+              ? "不限"
+              : `剩 ${stockRow.remaining_today} 份`}
+            {stockRow?.sold_out_today ? "（今日售罄）" : ""}
+          </p>
+
+          <div className="flex flex-wrap items-end gap-3">
+            <label className="flex flex-col gap-1 text-sm text-zinc-300">
+              今天还剩几份
+              <input
+                value={stockEdit.remaining}
+                onChange={(event) => setStockEdit({ ...stockEdit, remaining: event.target.value })}
+                placeholder="份数"
+                className="w-24 rounded border border-zinc-700 bg-zinc-900 px-2 py-1.5 text-zinc-50"
+              />
+            </label>
+            <button
+              type="button"
+              onClick={() => {
+                void saveRemaining(Number(stockEdit.remaining));
+              }}
+              className="rounded bg-zinc-100 px-3 py-1.5 text-sm font-medium text-zinc-900"
+            >
+              保存
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                void saveRemaining(null);
+              }}
+              className="rounded border border-zinc-600 px-3 py-1.5 text-sm text-zinc-300"
+            >
+              不限
+            </button>
+          </div>
+        </section>
+      ) : null}
     </main>
   );
 }

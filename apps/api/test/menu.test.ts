@@ -247,18 +247,23 @@ describe("GET /api/codes/:codeId/menu", () => {
     expect(byName.get("水煮鱼")?.priceCents).toBe(8800);
   });
 
-  it("菜品字段正好 6 个，响应里没有内部字段", async () => {
+  it("菜品字段正好 11 个（C23a 规格/加料/辣度 + C23b 售罄/剩余），响应里没有内部字段", async () => {
     const response = await requestMenuByCode("AC-T00001");
     const body = response.json();
 
     for (const item of collectItems(body)) {
       expect(Object.keys(item).sort()).toEqual([
+        "addons",
         "description",
         "id",
         "name",
         "priceCents",
+        "remainingToday",
+        "soldOut",
+        "spiceChoices",
         "spicyLevel",
         "tags",
+        "variants",
       ]);
     }
 
@@ -266,10 +271,12 @@ describe("GET /api/codes/:codeId/menu", () => {
     for (const forbidden of [
       "isAvailable",
       "sortOrder",
+      "sort_order",
       "createdAt",
       "updatedAt",
       "categoryId",
       "restaurantId",
+      "menuItemId",
     ]) {
       expect(raw).not.toContain(forbidden);
     }

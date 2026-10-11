@@ -8,6 +8,7 @@ import { extractBearerToken, isAdminTokenValid } from "./auth";
 import { registerAdminCinemaOnScope } from "./admin-cinema";
 import { registerAdminExternalOnScope } from "./admin-external";
 import { registerAdminHistoryRoutes } from "./admin-history";
+import { registerAdminKitchenRoutes } from "./kitchen";
 import { registerAdminMallOnScope } from "./admin-mall";
 import { DEFAULT_SEED_RESTAURANT_ID, registerAdminMenuRoutes } from "./admin-menu";
 import { registerAdminReservationOnScope } from "./admin-reservations";
@@ -441,6 +442,8 @@ export function registerAdminRoutes(app: FastifyInstance, options: AdminOptions)
 
       // C15c：菜单管理
       registerAdminMenuRoutes(scope, { db });
+      // C23c：后厨看板（逐道出餐）
+      registerAdminKitchenRoutes(scope, { db });
 
       // C16b：桌位与二维码
       registerAdminTableRoutes(scope, { db, webBaseUrl });

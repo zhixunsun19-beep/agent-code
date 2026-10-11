@@ -1,18 +1,47 @@
 import {
   MENU_TAGS,
   menuCategories,
+  menuItemAddons,
   menuItems,
+  menuItemVariants,
   restaurants,
   type Db,
   type MenuTag,
 } from "@agent-code/db";
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, inArray } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
+
+import {
+  isSoldOutToday,
+  loadDailyStock,
+  remainingOf,
+  setDailyStock,
+  stockBusinessDate,
+} from "./menu-stock";
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** 种子店默认 restaurantId（川味小馆） */
 export const DEFAULT_SEED_RESTAURANT_ID = "a0000000-0000-4000-8000-000000000002";
+
+/** C23a：后台看到的规格（含停用的） */
+export type AdminMenuVariant = {
+  id: string;
+  name: string;
+  price_cents: number;
+  is_default: boolean;
+  is_available: boolean;
+  sort_order: number;
+};
+
+/** C23a：后台看到的加料（含停用的） */
+export type AdminMenuAddon = {
+  id: string;
+  name: string;
+  price_cents: number;
+  is_available: boolean;
+  sort_order: number;
+};
 
 export type AdminMenuItemRow = {
   id: string;
@@ -26,6 +55,16 @@ export type AdminMenuItemRow = {
   tags: MenuTag[];
   is_available: boolean;
   sort_order: number;
+  /** C23a */
+  spice_choices: number[];
+  variants: AdminMenuVariant[];
+  addons: AdminMenuAddon[];
+  /** C23b：今天卖完了吗（手动售罄 或 份数卖到 0） */
+  sold_out_today: boolean;
+  /** C23b：今天还剩几份；不限量为 null */
+  remaining_today: number | null;
+  /** C23b：今天已卖份数 */
+  sold_today: number;
 };
 
 export type AdminMenuCategoryRow = {
@@ -103,6 +142,7 @@ export async function listAdminMenu(
       description: menuItems.description,
       priceCents: menuItems.priceCents,
       spicyLevel: menuItems.spicyLevel,
+      spiceChoices: menuItems.spiceChoices,
       tags: menuItems.tags,
       isAvailable: menuItems.isAvailable,
       sortOrder: menuItems.sortOrder,
@@ -111,6 +151,73 @@ export async function listAdminMenu(
     .innerJoin(menuCategories, eq(menuCategories.id, menuItems.categoryId))
     .where(eq(menuItems.restaurantId, restaurantId))
     .orderBy(asc(menuItems.sortOrder), asc(menuItems.name));
+
+  // C23a：规格 / 加料（**含已停用的**，后台要能编辑和恢复）
+  const itemIds = items.map((row) => row.id);
+
+  // C23b：今天的售卖情况（售罄 / 剩余 / 已卖）
+  const businessDate = stockBusinessDate();
+  const dailyStock = await loadDailyStock(db, restaurantId, itemIds, businessDate);
+
+  const variantRows =
+    itemIds.length > 0
+      ? await db
+          .select({
+            id: menuItemVariants.id,
+            menuItemId: menuItemVariants.menuItemId,
+            name: menuItemVariants.name,
+            priceCents: menuItemVariants.priceCents,
+            isDefault: menuItemVariants.isDefault,
+            isAvailable: menuItemVariants.isAvailable,
+            sortOrder: menuItemVariants.sortOrder,
+          })
+          .from(menuItemVariants)
+          .where(inArray(menuItemVariants.menuItemId, itemIds))
+          .orderBy(asc(menuItemVariants.sortOrder), asc(menuItemVariants.name))
+      : [];
+
+  const addonRows =
+    itemIds.length > 0
+      ? await db
+          .select({
+            id: menuItemAddons.id,
+            menuItemId: menuItemAddons.menuItemId,
+            name: menuItemAddons.name,
+            priceCents: menuItemAddons.priceCents,
+            isAvailable: menuItemAddons.isAvailable,
+            sortOrder: menuItemAddons.sortOrder,
+          })
+          .from(menuItemAddons)
+          .where(inArray(menuItemAddons.menuItemId, itemIds))
+          .orderBy(asc(menuItemAddons.sortOrder), asc(menuItemAddons.name))
+      : [];
+
+  const variantsByItem = new Map<string, AdminMenuVariant[]>();
+  for (const row of variantRows) {
+    const list = variantsByItem.get(row.menuItemId) ?? [];
+    list.push({
+      id: row.id,
+      name: row.name,
+      price_cents: row.priceCents,
+      is_default: row.isDefault,
+      is_available: row.isAvailable,
+      sort_order: row.sortOrder,
+    });
+    variantsByItem.set(row.menuItemId, list);
+  }
+
+  const addonsByItem = new Map<string, AdminMenuAddon[]>();
+  for (const row of addonRows) {
+    const list = addonsByItem.get(row.menuItemId) ?? [];
+    list.push({
+      id: row.id,
+      name: row.name,
+      price_cents: row.priceCents,
+      is_available: row.isAvailable,
+      sort_order: row.sortOrder,
+    });
+    addonsByItem.set(row.menuItemId, list);
+  }
 
   return {
     categories: categories.map((row) => ({
@@ -130,6 +237,12 @@ export async function listAdminMenu(
       tags: row.tags,
       is_available: row.isAvailable,
       sort_order: row.sortOrder,
+      spice_choices: [...row.spiceChoices].sort((a, b) => a - b),
+      variants: variantsByItem.get(row.id) ?? [],
+      addons: addonsByItem.get(row.id) ?? [],
+      sold_out_today: isSoldOutToday(dailyStock.get(row.id.toLowerCase())),
+      remaining_today: remainingOf(dailyStock.get(row.id.toLowerCase())),
+      sold_today: dailyStock.get(row.id.toLowerCase())?.sold ?? 0,
     })),
   };
 }
@@ -301,6 +414,255 @@ export async function patchAdminMenuItem(
     if (code === "23505") {
       return { status: "duplicate_name" };
     }
+    throw error;
+  }
+
+  const menu = await listAdminMenu(db, restaurantId);
+  const item = menu?.items.find((row) => row.id === itemId);
+
+  if (!item) {
+    return { status: "not_found" };
+  }
+
+  return { status: "ok", item };
+}
+
+class OptionNotFoundError extends Error {}
+
+function isDuplicateKey(error: unknown): boolean {
+  const code =
+    typeof error === "object" && error !== null
+      ? ((error as { code?: string }).code ??
+        (error as { cause?: { code?: string } }).cause?.code)
+      : undefined;
+  return code === "23505";
+}
+
+export type MenuOptionVariantInput = {
+  id?: string;
+  name: string;
+  priceCents: number;
+  isDefault: boolean;
+  isAvailable?: boolean;
+};
+
+export type MenuOptionAddonInput = {
+  id?: string;
+  name: string;
+  priceCents: number;
+  isAvailable?: boolean;
+};
+
+export type ReplaceMenuItemOptionsInput = {
+  spiceChoices: number[];
+  variants: MenuOptionVariantInput[];
+  addons: MenuOptionAddonInput[];
+};
+
+export type ReplaceMenuItemOptionsResult =
+  | { status: "ok"; item: AdminMenuItemRow }
+  | { status: "not_found" }
+  | { status: "invalid_request" }
+  | { status: "option_not_found" }
+  | { status: "duplicate_name" };
+
+/**
+ * C23a：整组替换一道菜的规格 / 加料 / 可选辣度（后台）。
+ *
+ * - 带 id 的更新（id 必须属于这道菜，否则 `option_not_found`）、不带 id 的新建；
+ * - **没出现的旧规格 / 加料改成 `is_available = false`**（永不物理删除）；
+ * - 成功后同步 `menu_items.price_cents = 默认规格价`；
+ * - 全部在一个事务里；先把旧默认位清掉再写，避免撞部分唯一索引。
+ */
+export async function replaceMenuItemOptions(
+  db: Db,
+  itemId: string,
+  restaurantId: string,
+  input: ReplaceMenuItemOptionsInput,
+): Promise<ReplaceMenuItemOptionsResult> {
+  if (!UUID_PATTERN.test(itemId)) {
+    return { status: "not_found" };
+  }
+
+  const spice = input.spiceChoices;
+  if (
+    spice.length > 4 ||
+    new Set(spice).size !== spice.length ||
+    spice.some((value) => !Number.isInteger(value) || value < 0 || value > 3)
+  ) {
+    return { status: "invalid_request" };
+  }
+
+  if (input.variants.length > 6 || input.addons.length > 10) {
+    return { status: "invalid_request" };
+  }
+
+  const defaultCount = input.variants.filter((variant) => variant.isDefault).length;
+  if (defaultCount !== (input.variants.length > 0 ? 1 : 0)) {
+    return { status: "invalid_request" };
+  }
+
+  const validOption = (option: { name: string; priceCents: number }): boolean => {
+    const name = option.name.trim();
+    return (
+      name.length >= 1 &&
+      name.length <= 20 &&
+      Number.isInteger(option.priceCents) &&
+      option.priceCents >= 0 &&
+      option.priceCents <= 1_000_000
+    );
+  };
+
+  for (const variant of input.variants) {
+    if (!validOption(variant)) {
+      return { status: "invalid_request" };
+    }
+  }
+
+  for (const addon of input.addons) {
+    if (!validOption(addon)) {
+      return { status: "invalid_request" };
+    }
+  }
+
+  const [existing] = await db
+    .select({ id: menuItems.id, restaurantId: menuItems.restaurantId })
+    .from(menuItems)
+    .where(eq(menuItems.id, itemId))
+    .limit(1);
+
+  if (!existing || existing.restaurantId !== restaurantId) {
+    return { status: "not_found" };
+  }
+
+  try {
+    await db.transaction(async (tx) => {
+      const currentVariants = await tx
+        .select({ id: menuItemVariants.id })
+        .from(menuItemVariants)
+        .where(eq(menuItemVariants.menuItemId, itemId));
+      const currentAddons = await tx
+        .select({ id: menuItemAddons.id })
+        .from(menuItemAddons)
+        .where(eq(menuItemAddons.menuItemId, itemId));
+
+      const knownVariantIds = new Set(currentVariants.map((row) => row.id.toLowerCase()));
+      const knownAddonIds = new Set(currentAddons.map((row) => row.id.toLowerCase()));
+
+      // 先把所有旧规格的默认位清掉，避免「改默认」中途撞上部分唯一索引
+      await tx
+        .update(menuItemVariants)
+        .set({ isDefault: false })
+        .where(eq(menuItemVariants.menuItemId, itemId));
+
+      const keptVariantIds = new Set<string>();
+
+      for (const [index, variant] of input.variants.entries()) {
+        const values = {
+          name: variant.name.trim(),
+          priceCents: variant.priceCents,
+          isDefault: variant.isDefault,
+          isAvailable: variant.isAvailable ?? true,
+          sortOrder: (index + 1) * 10,
+        };
+
+        if (variant.id !== undefined) {
+          const id = variant.id.toLowerCase();
+
+          if (!knownVariantIds.has(id)) {
+            throw new OptionNotFoundError();
+          }
+
+          keptVariantIds.add(id);
+          await tx
+            .update(menuItemVariants)
+            .set(values)
+            .where(and(eq(menuItemVariants.id, id), eq(menuItemVariants.menuItemId, itemId)));
+        } else {
+          const [created] = await tx
+            .insert(menuItemVariants)
+            .values({ menuItemId: itemId, ...values })
+            .returning({ id: menuItemVariants.id });
+
+          if (created) {
+            keptVariantIds.add(created.id.toLowerCase());
+          }
+        }
+      }
+
+      for (const id of knownVariantIds) {
+        if (!keptVariantIds.has(id)) {
+          await tx
+            .update(menuItemVariants)
+            .set({ isAvailable: false, isDefault: false })
+            .where(and(eq(menuItemVariants.id, id), eq(menuItemVariants.menuItemId, itemId)));
+        }
+      }
+
+      const keptAddonIds = new Set<string>();
+
+      for (const [index, addon] of input.addons.entries()) {
+        const values = {
+          name: addon.name.trim(),
+          priceCents: addon.priceCents,
+          isAvailable: addon.isAvailable ?? true,
+          sortOrder: (index + 1) * 10,
+        };
+
+        if (addon.id !== undefined) {
+          const id = addon.id.toLowerCase();
+
+          if (!knownAddonIds.has(id)) {
+            throw new OptionNotFoundError();
+          }
+
+          keptAddonIds.add(id);
+          await tx
+            .update(menuItemAddons)
+            .set(values)
+            .where(and(eq(menuItemAddons.id, id), eq(menuItemAddons.menuItemId, itemId)));
+        } else {
+          const [created] = await tx
+            .insert(menuItemAddons)
+            .values({ menuItemId: itemId, ...values })
+            .returning({ id: menuItemAddons.id });
+
+          if (created) {
+            keptAddonIds.add(created.id.toLowerCase());
+          }
+        }
+      }
+
+      for (const id of knownAddonIds) {
+        if (!keptAddonIds.has(id)) {
+          await tx
+            .update(menuItemAddons)
+            .set({ isAvailable: false })
+            .where(and(eq(menuItemAddons.id, id), eq(menuItemAddons.menuItemId, itemId)));
+        }
+      }
+
+      const patch: { spiceChoices: number[]; priceCents?: number } = {
+        spiceChoices: [...spice].sort((a, b) => a - b),
+      };
+      const defaultVariant = input.variants.find((variant) => variant.isDefault);
+
+      if (defaultVariant) {
+        // menu_items.price_cents 永远等于默认规格价
+        patch.priceCents = defaultVariant.priceCents;
+      }
+
+      await tx.update(menuItems).set(patch).where(eq(menuItems.id, itemId));
+    });
+  } catch (error) {
+    if (error instanceof OptionNotFoundError) {
+      return { status: "option_not_found" };
+    }
+
+    if (isDuplicateKey(error)) {
+      return { status: "duplicate_name" };
+    }
+
     throw error;
   }
 
@@ -515,6 +877,195 @@ export function registerAdminMenuRoutes(scope: FastifyInstance, options: { db: D
       }
 
       reply.send({ item: result.item });
+    },
+  );
+
+  // C23a：整组替换一道菜的规格 / 辣度 / 加料
+  scope.put<{
+    Params: { id: string };
+    Body: {
+      restaurantId?: string;
+      spice_choices: number[];
+      variants: Array<{
+        id?: string;
+        name: string;
+        price_cents: number;
+        is_default: boolean;
+        is_available?: boolean;
+      }>;
+      addons: Array<{
+        id?: string;
+        name: string;
+        price_cents: number;
+        is_available?: boolean;
+      }>;
+    };
+  }>(
+    "/menu/items/:id/options",
+    {
+      schema: {
+        params: {
+          type: "object",
+          required: ["id"],
+          additionalProperties: false,
+          properties: { id: { type: "string", format: "uuid" } },
+        },
+        body: {
+          type: "object",
+          required: ["spice_choices", "variants", "addons"],
+          additionalProperties: false,
+          properties: {
+            restaurantId: { type: "string", format: "uuid" },
+            spice_choices: {
+              type: "array",
+              maxItems: 4,
+              uniqueItems: true,
+              items: { type: "integer", minimum: 0, maximum: 3 },
+            },
+            variants: {
+              type: "array",
+              maxItems: 6,
+              items: {
+                type: "object",
+                required: ["name", "price_cents", "is_default"],
+                additionalProperties: false,
+                properties: {
+                  id: { type: "string", format: "uuid" },
+                  name: { type: "string", minLength: 1, maxLength: 20 },
+                  price_cents: { type: "integer", minimum: 0, maximum: 1000000 },
+                  is_default: { type: "boolean" },
+                  is_available: { type: "boolean" },
+                },
+              },
+            },
+            addons: {
+              type: "array",
+              maxItems: 10,
+              items: {
+                type: "object",
+                required: ["name", "price_cents"],
+                additionalProperties: false,
+                properties: {
+                  id: { type: "string", format: "uuid" },
+                  name: { type: "string", minLength: 1, maxLength: 20 },
+                  price_cents: { type: "integer", minimum: 0, maximum: 1000000 },
+                  is_available: { type: "boolean" },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+    async (request, reply) => {
+      const result = await replaceMenuItemOptions(
+        db,
+        request.params.id,
+        request.body.restaurantId ?? DEFAULT_SEED_RESTAURANT_ID,
+        {
+          spiceChoices: request.body.spice_choices,
+          variants: request.body.variants.map((variant) => ({
+            id: variant.id,
+            name: variant.name,
+            priceCents: variant.price_cents,
+            isDefault: variant.is_default,
+            isAvailable: variant.is_available,
+          })),
+          addons: request.body.addons.map((addon) => ({
+            id: addon.id,
+            name: addon.name,
+            priceCents: addon.price_cents,
+            isAvailable: addon.is_available,
+          })),
+        },
+      );
+
+      if (result.status === "invalid_request") {
+        reply.code(400).send({ error: "invalid_request" });
+        return;
+      }
+
+      if (result.status === "not_found") {
+        reply.code(404).send({ error: "menu_item_not_found" });
+        return;
+      }
+
+      if (result.status === "option_not_found") {
+        reply.code(404).send({ error: "option_not_found" });
+        return;
+      }
+
+      if (result.status === "duplicate_name") {
+        reply.code(409).send({ error: "duplicate_name" });
+        return;
+      }
+
+      reply.send({ item: result.item });
+    },
+  );
+
+  // C23b：设置某道菜今天的售罄状态 / 剩余份数
+  scope.put<{
+    Params: { id: string };
+    Body: {
+      restaurantId?: string;
+      sold_out?: boolean;
+      remaining_today?: number | null;
+    };
+  }>(
+    "/menu/items/:id/stock",
+    {
+      schema: {
+        params: {
+          type: "object",
+          required: ["id"],
+          additionalProperties: false,
+          properties: { id: { type: "string", format: "uuid" } },
+        },
+        body: {
+          type: "object",
+          additionalProperties: false,
+          minProperties: 1,
+          properties: {
+            restaurantId: { type: "string", format: "uuid" },
+            sold_out: { type: "boolean" },
+            remaining_today: { type: ["integer", "null"], minimum: 0, maximum: 9999 },
+          },
+        },
+      },
+    },
+    async (request, reply) => {
+      const restaurantId = request.body.restaurantId ?? DEFAULT_SEED_RESTAURANT_ID;
+      const result = await setDailyStock(
+        db,
+        request.params.id,
+        restaurantId,
+        stockBusinessDate(),
+        {
+          soldOut: request.body.sold_out,
+          remainingToday: request.body.remaining_today,
+        },
+      );
+
+      if (result.status === "invalid_request") {
+        reply.code(400).send({ error: "invalid_request" });
+        return;
+      }
+
+      if (result.status === "not_found") {
+        reply.code(404).send({ error: "menu_item_not_found" });
+        return;
+      }
+
+      const menu = await listAdminMenu(db, restaurantId);
+      const item = menu?.items.find((row) => row.id === request.params.id);
+
+      if (!item) {
+        reply.code(404).send({ error: "menu_item_not_found" });
+        return;
+      }
+
+      reply.send({ item });
     },
   );
 }

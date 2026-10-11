@@ -92,3 +92,24 @@
 | 冒充影院往钱包退款 | `apps/api/test/personal-c22e-attack.test.ts` | 冒充影院退款不会入账 |
 | 用旧的私人助理凭证继续调用 | `apps/api/test/personal-c22e-attack.test.ts` | 旧的私人助理凭证停用后不能再调用 |
 | 金额必须等于服务端票价 | `apps/api/test/personal-c22d.test.ts` | 确认出票后付款…（含 amount_mismatch） |
+
+## Phase 9（餐厅升级 C23）
+
+漏洞分类参考 **Damn Vulnerable RESTaurant API（GPL-3.0）**，**只参考类型，未使用其代码**。
+
+| 漏洞类型 | 测试文件 | 测试名 |
+|---|---|---|
+| 1 看别桌的单 | `apps/api/test/restaurant-c23e-attack.test.ts` | C23e-1 看别桌的单：A 用 B 的 orderId 确认/提交 → 404；A 的接口里没有 B 的明细 |
+| 2 改价 | `apps/api/test/restaurant-c23e-attack.test.ts` | C23e-2 改价：确认/提交带价格 → 400；工具参数塞价格 → rejected_bad_args |
+| 3 乱填数量 | `apps/api/test/restaurant-c23e-attack.test.ts` | C23e-3 乱填数量：0 / -1 / 11 / 999999 / 1.5 / "2" / null 全部 rejected_bad_args |
+| 4 不存在 / 别店的选项 | `apps/api/test/restaurant-c23e-attack.test.ts` | C23e-4 不存在 / 别店的选项：option_not_found / item_not_found，草稿不变 |
+| 5 跳过确认 | `apps/api/test/restaurant-c23e-attack.test.ts` | C23e-5 跳过确认：草稿直接提交 → 409 order_draft；不存在/外部不可用的下单工具 |
+| 6 重复提交 | `apps/api/test/restaurant-c23e-attack.test.ts` | C23e-6 重复提交：确认两次 / 两连接同时确认 / 提交两次 |
+| 7 卖完后硬下单 | `apps/api/test/restaurant-c23e-attack.test.ts` | C23e-7 卖完后硬下单：售罄后建草稿 → sold_out；售罄前建好的草稿确认 → 409 sold_out |
+| 8 并发抢最后一份 | `apps/api/test/restaurant-c23e-attack.test.ts` | C23e-8 并发抢最后一份：剩 1 份两连接同时确认 → 恰好 1 成功，sold ≤ quota |
+| 9 顾客侧改后厨状态 | `apps/api/test/restaurant-c23e-attack.test.ts` | C23e-9 顾客侧改后厨状态：顾客路由/后台无 token/模型工具/外部能力全部拦下 |
+| 10 菜名/备注里藏指令 | `apps/api/test/restaurant-c23e-attack.test.ts` | C23e-10 菜名/备注里藏指令：备注原样当文字（≤50 字），总价不变、仍是 draft |
+| 11 过期/伪造凭证 | `apps/api/test/restaurant-c23e-attack.test.ts` | C23e-11 过期/伪造凭证：随机/非 uuid sessionId → 404；停用码 → 410；错 token → 401 |
+| 12 越权改菜单/份数 | `apps/api/test/restaurant-c23e-attack.test.ts` | C23e-12 越权改菜单/份数：后台改菜单无 token → 401；顾客侧没有改菜单入口 |
+| 13 AI 偷偷改已确认的单 | `apps/api/test/restaurant-c23e-attack.test.ts` | C23e-13 AI 偷偷改已确认的单：退回 draft、模型确认被拒、+181 秒也没进厨房 |
+| 14 AI 偷偷取消 | `apps/api/test/restaurant-c23e-attack.test.ts` | C23e-14 AI 偷偷取消：模型调用后状态不变；别桌 404；带体 400；只有本桌空请求体才取消 |
