@@ -738,3 +738,56 @@ describe("C23b 日期工具", () => {
     expect(stockBusinessDate(new Date("2026-10-11T16:00:00.000Z"))).toBe("2026-10-12");
   });
 });
+
+// ------------------------------------------------------------------ C23f：跨午夜改单退份数
+describe("C23f 跨午夜改单：前一天占的份数也要退得回去", () => {
+  it("stock_date 是昨天时，AI 改单把昨天那行 sold 退回 0；今天那行不受影响", async () => {
+    const yesterday = addBeijingDays(today, -1);
+    const sessionId = await createSession();
+
+    await clearStock(MA_PO_DOU_FU);
+
+    // 昨天占了 2 份（不限量）；今天另建一行 0 份，用来验证「今天那行不受影响」
+    await db.insert(menuItemDailyStock).values([
+      { menuItemId: MA_PO_DOU_FU, businessDate: yesterday, quota: null, sold: 2, soldOut: false },
+      { menuItemId: MA_PO_DOU_FU, businessDate: today, quota: null, sold: 0, soldOut: false },
+    ]);
+
+    try {
+      const orderId = await draftOrder(sessionId, [{ item_id: MA_PO_DOU_FU, quantity: 2 }]);
+
+      // 造出「23:59 确认、00:01 改单」：已确认、占的是昨天、仍在 3 分钟可改窗内
+      await db
+        .update(orders)
+        .set({
+          status: "confirmed",
+          confirmedAt: new Date(Date.now() - 60_000),
+          stockDate: yesterday,
+        })
+        .where(eq(orders.id, orderId));
+
+      expect((await stockOf(MA_PO_DOU_FU, yesterday))?.sold).toBe(2);
+
+      const context = await toolContext(sessionId);
+      const outcome = await updateDraftOrder(
+        db,
+        context,
+        { items: [{ item_id: MA_PO_DOU_FU, quantity: 1 }] },
+        new Date(),
+      );
+
+      expect(outcome.kind).toBe("ok");
+
+      // 昨天那行全退；今天那行一个字段都没动
+      expect((await stockOf(MA_PO_DOU_FU, yesterday))?.sold).toBe(0);
+      expect((await stockOf(MA_PO_DOU_FU, today))?.sold).toBe(0);
+
+      const [row] = await db.select().from(orders).where(eq(orders.id, orderId));
+      expect(row?.status).toBe("draft");
+      expect(row?.confirmedAt).toBeNull();
+      expect(row?.stockDate).toBeNull();
+    } finally {
+      await clearStock(MA_PO_DOU_FU);
+    }
+  });
+});

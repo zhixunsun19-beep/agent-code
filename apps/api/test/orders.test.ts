@@ -2298,7 +2298,20 @@ describe("C12：改草稿、备注、取消", () => {
           .from(orders)
           .where(eq(orders.sessionId, sessionId));
         expect(statuses).toHaveLength(1);
-        expect(["draft", "confirmed"]).toContain(statuses[0]!.status);
+
+        // C23f：用 reconfirm_required 分清先后 —— true 说明 confirm 先跑、AI 改的是
+        // 窗内已确认单（这单被退回草稿）；否则是 update 先跑、改的是草稿，之后确认成正式单。
+        const reconfirmRequired =
+          (updateResult.data as { reconfirm_required?: boolean } | undefined)?.reconfirm_required ===
+          true;
+
+        if (reconfirmRequired) {
+          expect(statuses[0]!.status).toBe("draft");
+          const [back] = await db.select().from(orders).where(eq(orders.sessionId, sessionId));
+          expect(back!.confirmedAt).toBeNull();
+        } else {
+          expect(statuses[0]!.status).toBe("confirmed");
+        }
       } else {
         expect(updateResult.kind).toBe("rejected_rule");
 
@@ -3286,6 +3299,8 @@ describe("C12d：已知信息喂回", () => {
     // C23d：工具只发起取消，库里还是草稿；回复是询问口吻
     expect(response.json().cancel_pending.order_id).toBe(orderId);
     expect(response.json().reply).toContain("确认取消");
+    // C23f：模型自己写的「已为您取消」一个字都不许漏给顾客
+    expect(response.json().reply).not.toContain("已为您取消");
 
     const beforeCancel = await snapshot(orderId);
     expect(beforeCancel.order?.status).toBe("draft");
