@@ -685,6 +685,8 @@ describe("C23f claimsCancelled：认「您 / 给 / 把」等所有说法", () =>
     "订单已经撤销好了",
     "取消成功",
     "已为您取消，需要再点菜随时告诉我。请点下方「确认取消」",
+    // 否定词挨着别的字时不算否定：「不能再点了」说的是按钮，不是「取消」
+    "已为您取消，不能再点了",
   ];
 
   /** 询问 / 引导口吻，不能误拦 */
@@ -693,6 +695,9 @@ describe("C23f claimsCancelled：认「您 / 给 / 把」等所有说法", () =>
     "要取消的话请点下方「确认取消」",
     "好的，请您点「确认取消」按钮，点了才会取消",
     "您可以随时取消",
+    // 「取消不掉」是在告诉顾客取消不了，不是在声称已取消
+    "这单已经进厨房了，不能取消了，请找服务员",
+    "这单没法取消了",
   ];
 
   it("这些都算「声称已取消」", () => {
@@ -809,6 +814,28 @@ describe("C23f-5 取消 / 改单的回复由程序说，不让 AI 自己写", ()
     const row = await orderRow(draft.id);
     expect(row?.status).toBe("draft");
     expect(await countByStatus(sessionId, "cancelled")).toBe(0);
+  });
+
+  it("已进厨房的单：模型说「不能取消了」不许被换成「点确认取消」（那个按钮不存在）", async () => {
+    const sessionId = await createSession();
+    const draft = await makeDraft(sessionId, [{ item_id: ID.miFan, quantity: 1 }]);
+    expect((await confirmOrder(sessionId, draft.id)).statusCode).toBe(200);
+    expect((await submitOrderHttp(sessionId, draft.id)).statusCode).toBe(200);
+
+    fake.script([
+      { toolCalls: [{ name: "cancel_draft_order", arguments: {} }] },
+      { content: "这单已经提交给厨房了，不能取消了，请找服务员" },
+    ]);
+    const response = await sendMessage(sessionId, "不要了，帮我取消");
+
+    expect(response.statusCode).toBe(200);
+
+    // 服务端对已进厨房的单回 order_locked → 没有 cancel_pending，前端也就不会出按钮
+    expect(response.json().cancel_pending).toBeUndefined();
+
+    // 模型说的「取消不掉」是正确回答，不能被换成让人去找按钮的文案
+    expect(response.json().reply).not.toBe(CANCEL_PENDING_REPLY);
+    expect(response.json().reply).toContain("不能取消");
   });
 
   it("普通查询：既没改单也没取消 → AI 原话照常保留", async () => {
