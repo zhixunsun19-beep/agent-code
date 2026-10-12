@@ -245,6 +245,17 @@ const CANCEL_DONE_WORDS = ["已", "了", "好", "完成", "成功", "搞定", "�
 const CANCEL_ASKING_WORDS = ["吗", "？", "?", "要不要", "是否", "请点", "确认取消"];
 
 /**
+ * C23f：**否定**说法 —— 「这单已经进厨房了，不能取消了」「取消不了」这类是在
+ * **告诉顾客取消不掉**，不是在声称已取消。误判成「声称已取消」会让顾客去找一个
+ * 根本不存在的「确认取消」按钮（已进厨房的单服务端会回 order_locked，不会有按钮）。
+ *
+ * 只在否定词紧挨着「取消 / 撤销」时才算，所以「已为您取消，不能再点了」
+ * 仍然会被正确判定成「声称已取消」。
+ */
+const CANCEL_NEGATIVE_PATTERN =
+  /(?:不能|无法|没法|不可|还不能|尚不能)(?:再)?(?:帮您|帮你|为您|给你)?(?:取消|撤销)|(?:取消|撤销)(?:不了|不到|不成)/;
+
+/**
  * C23f：这段话是不是在**声称已经取消**（宽口径，人称不限）。
  *
  * 规则：按句切开（`。！!？?\n`），某一句里
@@ -275,6 +286,11 @@ export function claimsCancelled(reply: string): boolean {
     }
 
     if (CANCEL_ASKING_WORDS.some((word) => sentence.includes(word))) {
+      return false;
+    }
+
+    // 「不能取消了 / 取消不了」是在说取消不掉，不是在声称已取消
+    if (CANCEL_NEGATIVE_PATTERN.test(sentence)) {
       return false;
     }
 
