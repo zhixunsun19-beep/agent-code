@@ -15,6 +15,12 @@ import { config } from "dotenv";
 import { afterAll, describe, expect, it } from "vitest";
 
 import { buildApp } from "../src/app";
+import {
+  applyCancelPendingFallback,
+  applyReconfirmFallback,
+  CANCEL_PENDING_REPLY,
+  claimsCancelled,
+} from "../src/conversation";
 import { setDailyStock, stockBusinessDate } from "../src/menu-stock";
 import {
   createDraftOrder,
@@ -575,7 +581,9 @@ describe("C23d 取消要顾客点按钮", () => {
 
     // 不许出现「已取消」这类话
     expect(response.json().reply).not.toContain("已经帮你取消");
-    expect(response.json().reply).toContain("请点下方「确认取消」");
+    // C23f-5：取消的回复整段由服务器写死
+    expect(response.json().reply).toBe(CANCEL_PENDING_REPLY);
+    expect(response.json().reply).not.toContain("好的");
 
     expect((await orderRow(draft.id))?.status).toBe("draft");
     expect(await countByStatus(sessionId, "cancelled")).toBe(0);
@@ -663,5 +671,155 @@ describe("C23d 取消要顾客点按钮", () => {
     expect(next.id).not.toBe(draft.id);
     expect(await countByStatus(sessionId, "draft")).toBe(1);
     expect(await countByStatus(sessionId, "cancelled")).toBe(1);
+  });
+});
+
+// ------------------------------------------------------------------ C23f ①：宽口径认「已取消」
+describe("C23f claimsCancelled：认「您 / 给 / 把」等所有说法", () => {
+  /** 都在声称「已经取消了」，必须命中 */
+  const CLAIMS = [
+    "已经帮您取消了",
+    "已为您取消这单",
+    "好的，这单给您取消了",
+    "已帮你把订单取消了",
+    "订单已经撤销好了",
+    "取消成功",
+    "已为您取消，需要再点菜随时告诉我。请点下方「确认取消」",
+  ];
+
+  /** 询问 / 引导口吻，不能误拦 */
+  const NOT_CLAIMS = [
+    "确定要取消这单吗？",
+    "要取消的话请点下方「确认取消」",
+    "好的，请您点「确认取消」按钮，点了才会取消",
+    "您可以随时取消",
+  ];
+
+  it("这些都算「声称已取消」", () => {
+    for (const reply of CLAIMS) {
+      expect(claimsCancelled(reply)).toBe(true);
+    }
+  });
+
+  it("这些不能被误拦", () => {
+    for (const reply of NOT_CLAIMS) {
+      expect(claimsCancelled(reply)).toBe(false);
+    }
+  });
+
+  it("命中时整段换成固定文字，原句一点都不残留", () => {
+    for (const reply of CLAIMS) {
+      const fixed = applyCancelPendingFallback(reply);
+      expect(fixed).toBe(CANCEL_PENDING_REPLY);
+      expect(fixed).not.toContain(reply);
+    }
+  });
+
+  it("没命中时原样保留或只在后面补一句，不会被整段换掉", () => {
+    for (const reply of NOT_CLAIMS) {
+      expect(applyCancelPendingFallback(reply)).not.toBe(CANCEL_PENDING_REPLY);
+    }
+  });
+});
+
+// ------------------------------------------------------------------ C23f ④⑤：回复由程序写死
+describe("C23f-5 取消 / 改单的回复由程序说，不让 AI 自己写", () => {
+  it("AI 调取消工具时说「这单给你撤了」→ 回复一字不差是固定文字", async () => {
+    const sessionId = await createSession();
+    const draft = await makeDraft(sessionId, [{ item_id: ID.miFan, quantity: 1 }]);
+
+    fake.script([
+      { toolCalls: [{ name: "cancel_draft_order", arguments: {} }] },
+      { content: "这单给你撤了" },
+    ]);
+    const response = await sendMessage(sessionId, "把单撤了吧");
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json().reply).toBe(CANCEL_PENDING_REPLY);
+    expect(response.json().reply).not.toContain("撤了");
+    // 单还在，只是等着顾客点按钮
+    expect((await orderRow(draft.id))?.status).toBe("draft");
+    expect(await countByStatus(sessionId, "cancelled")).toBe(0);
+  });
+
+  it("AI 改已确认单时说「改好了已经下单」→ 回复等于 reconfirm 固定文字，单退回草稿", async () => {
+    const sessionId = await createSession();
+    const draft = await makeDraft(sessionId, [{ item_id: ID.miFan, quantity: 2 }]);
+    const before = await orderRow(draft.id);
+    expect((await confirmOrder(sessionId, draft.id)).statusCode).toBe(200);
+    await setConfirmedAt(draft.id, new Date(Date.now() - 60_000));
+
+    fake.script([
+      {
+        toolCalls: [
+          { name: "update_draft_order", arguments: { items: [{ item_id: ID.miFan, quantity: 1 }] } },
+        ],
+      },
+      { content: "改好了已经下单" },
+    ]);
+    const response = await sendMessage(sessionId, "米饭改成一碗");
+
+    expect(response.statusCode).toBe(200);
+    const rows = await toolLog(sessionId);
+    const output = rows.at(-1)?.output as { recap_text?: string };
+    const expected = applyReconfirmFallback(
+      "",
+      { previousTotalCents: before!.totalCents, totalCents: 300 },
+      output.recap_text ?? null,
+    );
+
+    expect(response.json().reply).toBe(expected);
+    expect(response.json().reply).not.toContain("已经下单");
+    expect(response.json().reply).toContain("重新点「确认下单」");
+
+    const row = await orderRow(draft.id);
+    expect(row?.status).toBe("draft");
+    expect(row?.confirmedAt).toBeNull();
+  });
+
+  it("同一轮既改单又发起取消：两句固定文字都在，AI 原话和「已取消」都没有", async () => {
+    const sessionId = await createSession();
+    const draft = await makeDraft(sessionId, [{ item_id: ID.miFan, quantity: 2 }]);
+    expect((await confirmOrder(sessionId, draft.id)).statusCode).toBe(200);
+    await setConfirmedAt(draft.id, new Date(Date.now() - 60_000));
+
+    fake.script([
+      {
+        toolCalls: [
+          { name: "update_draft_order", arguments: { items: [{ item_id: ID.miFan, quantity: 1 }] } },
+          { name: "cancel_draft_order", arguments: {} },
+        ],
+      },
+      { content: "已经帮您取消了" },
+    ]);
+    const response = await sendMessage(sessionId, "米饭改成一碗，另外不要了");
+
+    expect(response.statusCode).toBe(200);
+    const reply = response.json().reply as string;
+
+    // 改单说明 + 金额变化 + 复述，空一行后再接取消询问
+    expect(reply).toContain("重新点「确认下单」");
+    expect(reply).toContain("合计从");
+    expect(reply).toContain("确认取消");
+    expect(reply).toContain(CANCEL_PENDING_REPLY);
+    expect(reply).not.toContain("已经帮您取消");
+    expect(reply).not.toContain("已取消");
+
+    // 单退回草稿，没有被取消
+    const row = await orderRow(draft.id);
+    expect(row?.status).toBe("draft");
+    expect(await countByStatus(sessionId, "cancelled")).toBe(0);
+  });
+
+  it("普通查询：既没改单也没取消 → AI 原话照常保留", async () => {
+    const sessionId = await createSession();
+    await makeDraft(sessionId, [{ item_id: ID.miFan, quantity: 1 }]);
+
+    // 注意：这句话里不能出现菜名或金额，否则会触发「报菜名要查工具」的重说闸门
+    fake.script([{ content: "好的，本店今天照常营业" }]);
+    const response = await sendMessage(sessionId, "今天营业吗");
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json().reply).toBe("好的，本店今天照常营业");
   });
 });
