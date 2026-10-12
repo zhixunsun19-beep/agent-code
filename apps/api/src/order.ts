@@ -164,7 +164,7 @@ export const CANCEL_DRAFT_ORDER_SCHEMA: Record<string, unknown> = {
 };
 
 export const CANCEL_DRAFT_ORDER_DESCRIPTION =
-  "顾客要取消整单时调用（顾客明确说不要了、取消时才调用）：优先草稿；没有草稿时，若已确认单仍在确认后 3 分钟可修改窗内，也可发起取消。**调用它只等于发起取消请求，不会真的取消**：通过时返回 cancel_pending: true、order_id、status、total_cents、recap_text——拿到结果后必须用询问口吻问顾客「确定要取消这单吗？请点下方「确认取消」」，**绝不要说已经取消、取消好了、订单已取消**。只有顾客点了「确认取消」按钮才真的取消。不需要任何参数。不通过时返回 error：no_draft、order_locked（已提交给厨房或已超过 3 分钟可修改时间，请顾客找服务员）。";
+  "顾客要取消整单时调用（顾客明确说不要了、取消时才调用）：优先草稿；没有草稿时，若已确认单仍在确认后 3 分钟可修改窗内，也可发起取消。**调用它只等于发起取消请求，不会真的取消**：通过时返回 cancel_pending: true、order_id、status、total_cents、recap_text——拿到结果后必须用询问口吻问顾客「要取消这单吗？点「确认取消」才算数。」，**绝不要说已经取消、取消好了、订单已取消**。只有顾客点了「确认取消」按钮才真的取消。不需要任何参数。不通过时返回 error：no_draft、order_locked（已提交给厨房或已超过 3 分钟可修改时间，请顾客找服务员）。";
 
 /** C23a：订单行参数 —— 菜品 id、份数，加可选的规格 / 辣度 / 加料 / 备注（**没有价格**） */
 export type DraftLineArg = {
@@ -1426,6 +1426,7 @@ export async function updateDraftOrder(
     const businessDate = stockBusinessDate(now);
     let heldByOrder: Map<string, number> | null = null;
     let originalStockDate: string | null = null;
+    let originalHeld: Array<{ itemId: string; quantity: number }> | null = null;
 
     if (!draft && confirmed) {
       const [originalOrder] = await tx
@@ -1435,17 +1436,24 @@ export async function updateDraftOrder(
         .limit(1);
       const originalLines = await loadOrderLines(tx as unknown as Db, target.id);
 
-      if (
-        originalOrder?.stockDate &&
-        originalOrder.stockDate === businessDate &&
-        originalLines.length > 0
-      ) {
+      if (originalOrder?.stockDate && originalLines.length > 0) {
+        // C23f：**退份数按原单占的那一天退**，不管是不是今天。
+        // 23:59 确认、00:01 改单时 stock_date 是昨天，之前只认「== 今天」就永远退不回去，
+        // 而 stock_date 不管怎样都会被清空 —— 昨天那份就凭空消失了。
         originalStockDate = originalOrder.stockDate;
-        heldByOrder = new Map<string, number>();
+        originalHeld = originalLines.map((line) => ({
+          itemId: line.menuItemId.toLowerCase(),
+          quantity: line.quantity,
+        }));
 
-        for (const line of originalLines) {
-          const key = line.menuItemId.toLowerCase();
-          heldByOrder.set(key, (heldByOrder.get(key) ?? 0) + line.quantity);
+        // 但「提前检查」看的是**今天**的库存：只有原单占的也是今天，
+        // 才把这单自己占的份数算回可用；否则直接按今天的剩余查。
+        if (originalOrder.stockDate === businessDate) {
+          heldByOrder = new Map<string, number>();
+
+          for (const entry of originalHeld) {
+            heldByOrder.set(entry.itemId, (heldByOrder.get(entry.itemId) ?? 0) + entry.quantity);
+          }
         }
       }
     }
@@ -1485,11 +1493,12 @@ export async function updateDraftOrder(
 
     // C23b：改的是「窗内已确认单」→ 把原单占的份数全部退回、清空 stock_date
     //（C23d 会让这单退回草稿，等顾客再次确认时重新扣）
-    if (!draft && confirmed && originalStockDate && heldByOrder) {
+    // C23f：退回用**原单 stock_date 那一天**，跨午夜也退得回去。
+    if (!draft && confirmed && originalStockDate && originalHeld) {
       await releaseStockForOrder(
         tx as unknown as Db,
         context.restaurantId,
-        [...heldByOrder.entries()].map(([itemId, quantity]) => ({ itemId, quantity })),
+        originalHeld,
         originalStockDate,
         now,
       );
