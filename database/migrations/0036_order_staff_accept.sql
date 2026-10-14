@@ -9,6 +9,6 @@ ALTER TABLE "orders" ADD CONSTRAINT "orders_cancelled_by_check" CHECK ("orders".
 --> statement-breakpoint
 ALTER TABLE "orders" ADD CONSTRAINT "orders_staff_cancel_reason_length_check" CHECK ("orders"."staff_cancel_reason" IS NULL OR char_length("orders"."staff_cancel_reason") <= 100);
 --> statement-breakpoint
-UPDATE "orders" SET "accepted_at" = coalesce("submitted_at", "updated_at") WHERE "status" in ('preparing', 'ready', 'served') AND "accepted_at" IS NULL;
+UPDATE "orders" SET "accepted_at" = coalesce("submitted_at", "updated_at") WHERE "status"::text IN ('preparing', 'ready', 'served') AND "accepted_at" IS NULL;
 --> statement-breakpoint
-UPDATE "orders" SET "cancelled_by" = 'customer' WHERE "status" = 'cancelled' AND "cancelled_by" IS NULL;
+UPDATE "orders" SET "cancelled_by" = 'customer' WHERE "status"::text = 'cancelled' AND "cancelled_by" IS NULL;
