@@ -77,6 +77,22 @@ describe("OrderStatusView（C24c）", () => {
     expect(String(fetchMock.mock.calls[0]?.[0])).toContain(`/orders/${ORDER_ID}`);
   });
 
+  it("已上菜：每道菜显示「已出餐」，并显示「菜已上齐」", async () => {
+    const served = {
+      ...order("served", "已上菜"),
+      items: [
+        { item_id: "i1", name: "口水鸡", quantity: 1, unit_price_cents: 3800, subtotal_cents: 3800, kitchen_label: "已出餐" },
+        { item_id: "i2", name: "番茄炒蛋", quantity: 1, unit_price_cents: 2200, subtotal_cents: 2200, kitchen_label: "已出餐" },
+      ],
+      progress_text: "菜已上齐",
+    };
+    vi.stubGlobal("fetch", vi.fn().mockImplementation(() => respond(200, { order: served })));
+    render(<OrderStatusView codeId={CODE} orderId={ORDER_ID} pollMs={5000} />);
+    await flush();
+    expect(screen.getByTestId("progress-text").textContent).toBe("菜已上齐");
+    expect(screen.getAllByText("已出餐")).toHaveLength(2);
+  });
+
   it("接口 404 → 看不到这单", async () => {
     vi.stubGlobal("fetch", vi.fn().mockImplementation(() => respond(404, { error: "order_not_found" })));
     render(<OrderStatusView codeId={CODE} orderId={ORDER_ID} />);

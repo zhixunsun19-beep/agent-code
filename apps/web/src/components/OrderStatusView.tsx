@@ -34,7 +34,11 @@ export type OrderStatusPayload = {
     variant_name?: string;
     spice_label?: string;
     addons?: Array<{ name: string }>;
+    /** 已交厨房的单才有：这一道的后厨状态（待做 / 在做 / 已出餐） */
+    kitchen_label?: string;
   }>;
+  /** 已交厨房的单才有：「2 道菜已上 1 道」/「菜已上齐」 */
+  progress_text?: string;
   total_cents: number;
   /** C24d 起才有的金额拆分（可能没有） */
   items_subtotal_cents?: number;
@@ -204,11 +208,22 @@ export function OrderStatusView({
         <p className="mt-1 text-sm text-rose-700">原因：{order.staff_cancel_reason}</p>
       ) : null}
 
+      {order.progress_text && !cancelledOrder ? (
+        <p className="mt-1 text-sm text-neutral-600" data-testid="progress-text">
+          {order.progress_text}
+        </p>
+      ) : null}
+
       <ul className="mt-4 divide-y divide-neutral-200 text-sm">
         {order.items.map((item) => (
           <li key={item.line_key ?? item.item_id} className="flex justify-between py-2">
             <span>
               {item.name} × {item.quantity}
+              {item.kitchen_label && !cancelledOrder ? (
+                <span className="ml-2 rounded bg-neutral-100 px-1.5 py-0.5 text-xs text-neutral-600">
+                  {item.kitchen_label}
+                </span>
+              ) : null}
               {item.note ? <span className="block text-xs text-neutral-500">备注：{item.note}</span> : null}
             </span>
             <span>{formatYuan(item.subtotal_cents)} 元</span>

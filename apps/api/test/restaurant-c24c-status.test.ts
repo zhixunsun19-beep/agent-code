@@ -119,6 +119,7 @@ describe("C24c 状态流转", () => {
     expect(submitted.progress_text).toBe("菜已上齐");
     expect(submitted.items.every((i: { kitchen_label: string }) => i.kitchen_label === "已出餐")).toBe(true);
     expect((await statusGet(sessionId, orderId)).json().order.items.every((i: { kitchen_label?: string }) => i.kitchen_label === "已出餐")).toBe(true);
+    expect((await statusGet(sessionId, orderId)).json().order.progress_text).toBe("菜已上齐");
     expect((await admin("POST", `/api/admin/orders/${orderId}/progress`, { status: "served" })).statusCode).toBe(200);
     expect((await statusGet(sessionId, orderId)).json().order).toMatchObject({ stage: "served", stage_label: "已上菜" });
   });

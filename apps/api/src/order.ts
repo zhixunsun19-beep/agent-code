@@ -1150,8 +1150,17 @@ export async function loadSessionOrderStatus(
 
   const lines = await loadOrderLines(db, row.id);
   const view = toOrderView(row, lines, now);
+  // C24 复审：已交厨房的单带上按道进度（和聊天卡片同一套：每道 kitchen_label + 「菜已上齐」）
+  const lineCounts = isKitchenStatus(row.status) ? submittedLineCounts(view.items) : null;
   return {
     ...view,
+    ...(lineCounts
+      ? {
+          item_count: lineCounts.itemCount,
+          served_count: lineCounts.servedCount,
+          progress_text: kitchenProgressText(lineCounts.itemCount, lineCounts.servedCount),
+        }
+      : {}),
     stage,
     stage_label: customerStageLabel(row) ?? CUSTOMER_STAGE_LABEL_ZH[stage],
     accepted_at: row.acceptedAt ? row.acceptedAt.toISOString() : null,
