@@ -153,3 +153,31 @@ describe("StoreBoard C24b", () => {
     expect(await screen.findByText("示例号码")).toBeTruthy();
   });
 });
+
+describe("MenuBoard 加载重试（「网络异常」排查）", () => {
+  it("第一次连接断开、第二次 502 → 悄悄重试，第三次成功后不显示「网络异常」", async () => {
+    let calls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation(async (url: string) => {
+        if (url === "/api/admin/menu") {
+          calls += 1;
+          if (calls === 1) throw new TypeError("Failed to fetch");
+          if (calls === 2) return jsonResponse(502, {});
+          return jsonResponse(200, MENU);
+        }
+        return jsonResponse(200, {});
+      }),
+    );
+    render(<MenuBoard />);
+    expect(await screen.findByText("拍黄瓜", {}, { timeout: 4000 })).toBeTruthy();
+    expect(calls).toBe(3);
+    expect(screen.queryByText(/网络异常/)).toBeNull();
+  });
+
+  it("一直连不上 → 重试用完才提示「网络异常，请稍后刷新重试」", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+    render(<MenuBoard />);
+    expect(await screen.findByText("网络异常，请稍后刷新重试", {}, { timeout: 4000 })).toBeTruthy();
+  });
+});

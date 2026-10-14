@@ -139,6 +139,10 @@ function toOptionsEdit(item: AdminMenuItem): OptionsEdit {
   };
 }
 
+/** 菜单首次加载失败（5xx / 连接断开）时悄悄重试几次再报错 */
+const MENU_LOAD_RETRIES = 2;
+const MENU_LOAD_RETRY_MS = 1000;
+
 export function MenuBoard() {
   const [tokenInput, setTokenInput] = useState("");
   const [token, setToken] = useState<string | null>(null);
@@ -178,7 +182,7 @@ export function MenuBoard() {
 
     let cancelled = false;
 
-    async function loadMenu() {
+    async function loadMenu(attempt = 0) {
       const currentToken = tokenRef.current;
       if (!currentToken || cancelled) {
         return;
@@ -203,6 +207,11 @@ export function MenuBoard() {
         }
 
         if (!response.ok) {
+          // 开发时后端 tsx watch 重启那一两秒，转发会回 5xx：先悄悄重试，别马上报错
+          if (response.status >= 500 && attempt < MENU_LOAD_RETRIES) {
+            retryTimer = setTimeout(() => void loadMenu(attempt + 1), MENU_LOAD_RETRY_MS);
+            return;
+          }
           setErrorMessage("加载菜单失败");
           return;
         }
@@ -217,16 +226,22 @@ export function MenuBoard() {
         setNewCategoryId((prev) => prev || nextCategories[0]?.id || "");
         setErrorMessage(null);
       } catch {
-        if (!cancelled) {
-          setErrorMessage("网络异常");
+        if (cancelled) return;
+        // 连接被重置 / 回的不是 JSON：同样先重试，仍失败再提示
+        if (attempt < MENU_LOAD_RETRIES) {
+          retryTimer = setTimeout(() => void loadMenu(attempt + 1), MENU_LOAD_RETRY_MS);
+          return;
         }
+        setErrorMessage("网络异常，请稍后刷新重试");
       }
     }
 
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
     void loadMenu();
 
     return () => {
       cancelled = true;
+      if (retryTimer) clearTimeout(retryTimer);
     };
   }, [token]);
 
@@ -499,12 +514,17 @@ export function MenuBoard() {
         return;
       }
 
-      const payload = (await response.json()) as { item: AdminMenuItem };
-      setItems((prev) => prev.map((row) => (row.id === payload.item.id ? payload.item : row)));
-      setOptionsEdit(toOptionsEdit(payload.item));
+      const payload = (await response.json().catch(() => ({}))) as { item?: AdminMenuItem };
+      if (!payload.item) {
+        setErrorMessage("保存选项失败");
+        return;
+      }
+      const saved = payload.item;
+      setItems((prev) => prev.map((row) => (row.id === saved.id ? saved : row)));
+      setOptionsEdit(toOptionsEdit(saved));
       setErrorMessage(null);
     } catch {
-      setErrorMessage("网络异常");
+      setErrorMessage("网络异常，请稍后重试");
     }
   }
 
@@ -541,12 +561,17 @@ export function MenuBoard() {
         return null;
       }
 
-      const payload = (await response.json()) as { item: AdminMenuItem };
-      setItems((prev) => prev.map((row) => (row.id === itemId ? payload.item : row)));
+      const payload = (await response.json().catch(() => ({}))) as { item?: AdminMenuItem };
+      if (!payload.item) {
+        setErrorMessage("保存失败");
+        return null;
+      }
+      const saved = payload.item;
+      setItems((prev) => prev.map((row) => (row.id === itemId ? saved : row)));
       setErrorMessage(null);
-      return payload.item;
+      return saved;
     } catch {
-      setErrorMessage("网络异常");
+      setErrorMessage("网络异常，请稍后重试");
       return null;
     }
   }
