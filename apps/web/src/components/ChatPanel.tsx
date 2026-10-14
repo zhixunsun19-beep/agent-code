@@ -12,6 +12,8 @@ const CONFIRM_FAILED_REPLY = "下单没成功，请稍后再试";
 const SUBMIT_FAILED_REPLY = "提交没成功，请稍后再试";
 const ITEM_UNAVAILABLE_REPLY = "有的菜现在点不了，请再跟助手说一遍";
 const ITEM_CHANGED_REPLY = "菜品有变动，请让助手帮你更新一下订单再确认";
+/** C24d：店里改了服务费 / 税率，服务器已按新费率重算草稿 —— 拉新金额给顾客看，可以直接再点确认 */
+const RATES_CHANGED_REPLY = "店里刚调整了服务费或税率，金额已按最新价格更新，请核对后再点「确认下单」";
 const ORDER_CANCELLED_REPLY = "这份草稿已经取消了，需要的话请让助手重新下单";
 const RESTAURANT_CLOSED_REPLY = "餐厅现在休息中，暂时不能下单";
 const ORDER_ALREADY_CONFIRMED_REPLY = "请先点『提交给厨房』或取消当前确认单，再另开新单";
@@ -717,6 +719,17 @@ export const ChatPanel = forwardRef<ChatPanelHandle, { codeId: string; greeting:
         if (payload.error === "sold_out") {
           setConfirmBlocked(true);
           addBubble("assistant", soldOutReply(payload));
+          return;
+        }
+
+        // C24d：只是费率变了（没有具体菜品变价）→ 服务器已重算草稿：拉新草稿，按钮不锁
+        if (
+          payload.error === "price_changed" &&
+          (!Array.isArray(payload.item_ids) || payload.item_ids.length === 0)
+        ) {
+          setConfirmBlocked(false);
+          await refreshCustomerOrder();
+          addBubble("assistant", RATES_CHANGED_REPLY);
           return;
         }
 

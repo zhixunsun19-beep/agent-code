@@ -436,6 +436,52 @@ describe("ChatPanel", () => {
     expect(screen.getByText("确认下单")).toBeDefined();
   });
 
+  it("确认 409 price_changed（费率变了，item_ids 为空）→ 重新拉草稿显示新小计/服务费/税/合计，按钮不锁，可再次确认", async () => {
+    window.localStorage.setItem(SESSION_KEY, "sess-1");
+    const repriced = {
+      ...SAMPLE_DRAFT,
+      items_subtotal_cents: 300,
+      service_fee_cents: 30,
+      tax_cents: 20,
+      total_cents: 350,
+    };
+    let confirmCalls = 0;
+
+    vi.stubGlobal("fetch", vi.fn().mockImplementation(async (url: string) => {
+      if (typeof url === "string" && url.endsWith("/confirm")) {
+        confirmCalls += 1;
+        if (confirmCalls === 1) {
+          return jsonResponse(409, { error: "price_changed", item_ids: [] });
+        }
+        return jsonResponse(200, { order: { ...repriced, status: "confirmed" } });
+      }
+      if (typeof url === "string" && url.endsWith("/draft-order")) {
+        // 页面刚打开时没有草稿；确认被 409 退回后再拉，拿到按新费率重算的草稿
+        return jsonResponse(200, { draft_order: confirmCalls > 0 ? repriced : null, submitted_orders: [] });
+      }
+      return jsonResponse(200, { reply: "请点确认下单", draft_order: SAMPLE_DRAFT });
+    }));
+
+    render(<LandingView code={baseCode} />);
+    typeAndSend("就这样下单");
+
+    expect(await screen.findByText("确认下单")).toBeDefined();
+    fireEvent.click(screen.getByText("确认下单"));
+
+    expect(await screen.findByText(/店里刚调整了服务费或税率/)).toBeDefined();
+    expect(screen.queryByText("菜品有变动，请让助手帮你更新一下订单再确认")).toBeNull();
+    expect(screen.getByText(/^菜品小计：3(\.00)? 元$/)).toBeDefined();
+    expect(screen.getByText(/^服务费：0\.30? 元$/)).toBeDefined();
+    expect(screen.getByText(/^税：0\.20? 元$/)).toBeDefined();
+    expect(screen.getAllByText((content) => content.includes("合计") && content.includes("3.5")).length).toBeGreaterThan(0);
+
+    const button = screen.getByText("确认下单").closest("button") as HTMLButtonElement;
+    expect(button.disabled).toBe(false);
+    fireEvent.click(button);
+    expect((await screen.findAllByText("已确认（还可改）")).length).toBeGreaterThanOrEqual(1);
+    expect(confirmCalls).toBe(2);
+  });
+
   it("确认 409 item_unavailable 显示菜品有变动，草稿卡片仍在", async () => {
     window.localStorage.setItem(SESSION_KEY, "sess-1");
 
