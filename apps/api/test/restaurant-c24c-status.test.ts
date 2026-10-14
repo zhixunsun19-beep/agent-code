@@ -187,3 +187,40 @@ describe("C24c 只能看本桌", () => {
     expect((await statusGet(sessionId, orderId)).statusCode).toBe(404);
   });
 });
+
+describe("C24 复审：已上菜 / 已取消的单，旧卡片上的按钮服务器一律拒绝", () => {
+  function post(sessionId: string, orderId: string, action: "confirm" | "submit" | "cancel") {
+    return app.inject({ method: "POST", url: `/api/sessions/${sessionId}/orders/${orderId}/${action}`, payload: {} });
+  }
+
+  it("店员取消后：提交给厨房 / 确认 / 顾客取消都 409，draft-order 里带「店里取消了这单」+ 原因（刷新后卡片还在）", async () => {
+    const sessionId = await kit.createSession();
+    const orderId = await confirmedOrder(sessionId, new Date());
+    expect((await admin("POST", `/api/admin/orders/${orderId}/cancel`, { reason: "食材用完" })).statusCode).toBe(200);
+
+    for (const action of ["submit", "confirm", "cancel"] as const) {
+      const response = await post(sessionId, orderId, action);
+      expect(response.statusCode).toBe(409);
+    }
+    expect((await statusGet(sessionId, orderId)).json().order).toMatchObject({ status: "cancelled", stage_label: "店里取消了这单" });
+
+    const payload = (await app.inject({ method: "GET", url: `/api/sessions/${sessionId}/draft-order` })).json();
+    expect(payload.draft_order).toBeNull();
+    expect(payload.cancelled_orders).toEqual([
+      expect.objectContaining({ id: orderId, stage: "cancelled", stage_label: "店里取消了这单", staff_cancel_reason: "食材用完" }),
+    ]);
+  });
+
+  it("已上菜后：提交给厨房 / 确认 / 顾客取消都 409，单不变", async () => {
+    const sessionId = await kit.createSession();
+    const orderId = await confirmedOrder(sessionId, new Date());
+    expect((await admin("POST", `/api/admin/orders/${orderId}/accept`)).statusCode).toBe(200);
+    for (const status of ["preparing", "ready", "served"]) {
+      expect((await admin("POST", `/api/admin/orders/${orderId}/progress`, { status })).statusCode).toBe(200);
+    }
+    for (const action of ["submit", "confirm", "cancel"] as const) {
+      expect((await post(sessionId, orderId, action)).statusCode).toBe(409);
+    }
+    expect((await statusGet(sessionId, orderId)).json().order).toMatchObject({ status: "served", stage_label: "已上菜", progress_text: "菜已上齐" });
+  });
+});

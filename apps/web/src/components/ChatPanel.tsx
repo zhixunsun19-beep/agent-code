@@ -92,6 +92,8 @@ export type DraftOrderCard = {
   /** C24c：顾客看到的阶段（待店员确认 / 已接单 / 制作中 / 已上菜 / 已取消），服务器算 */
   stage?: string;
   stage_label?: string;
+  /** 店员取消时的原因（服务器给） */
+  staff_cancel_reason?: string | null;
   /** C24d：只有服务费或税 > 0 时服务器才给（数字全来自服务器） */
   items_subtotal_cents?: number;
   service_fee_cents?: number;
@@ -172,6 +174,38 @@ function asSubmittedList(value: unknown): DraftOrderCard[] {
   return value
     .map((entry) => asOrderCard(entry))
     .filter((entry): entry is DraftOrderCard => entry !== null);
+}
+
+/** C24 复审：被取消的单（刷新后也在），文案来自服务器：「已取消」/「店里取消了这单」+ 原因 */
+function CancelledOrdersList({ orders }: { orders: DraftOrderCard[] }) {
+  if (orders.length === 0) {
+    return null;
+  }
+
+  return (
+    <div className="space-y-2" data-testid="cancelled-orders">
+      <p className="text-xs text-neutral-500">已取消的订单</p>
+      {orders.map((order) => (
+        <div
+          key={order.id}
+          className="max-w-[85%] rounded-2xl border border-rose-200 bg-rose-50 px-3 py-3 text-sm text-neutral-700"
+        >
+          <p className="font-medium text-rose-700">
+            {`${order.stage_label ?? "已取消"}（订单号末 6 位：${order.id.slice(-6)}）`}
+          </p>
+          {order.staff_cancel_reason ? <p className="text-xs text-rose-700">原因：{order.staff_cancel_reason}</p> : null}
+          <ul className="mt-2 space-y-1 line-through">
+            {order.items.map((item) => (
+              <li key={`${order.id}-${item.line_key ?? item.item_id}`}>
+                {item.name} × {item.quantity}
+              </li>
+            ))}
+          </ul>
+          <p className="mt-2">合计：{formatYuan(order.total_cents)} 元</p>
+        </div>
+      ))}
+    </div>
+  );
 }
 
 function SubmittedOrdersList({ orders, codeId }: { orders: DraftOrderCard[]; codeId: string }) {
@@ -408,6 +442,7 @@ export const ChatPanel = forwardRef<ChatPanelHandle, { codeId: string; greeting:
   const [sending, setSending] = useState(false);
   const [draftOrder, setDraftOrder] = useState<DraftOrderCard | null>(null);
   const [submittedOrders, setSubmittedOrders] = useState<DraftOrderCard[]>([]);
+  const [cancelledOrders, setCancelledOrders] = useState<DraftOrderCard[]>([]);
   /** 0 = 欢迎语后；否则紧跟该气泡 key */
   const [draftAnchorKey, setDraftAnchorKey] = useState(0);
   const [confirming, setConfirming] = useState(false);
@@ -490,6 +525,7 @@ export const ChatPanel = forwardRef<ChatPanelHandle, { codeId: string; greeting:
         }
 
         setSubmittedOrders(submitted);
+        setCancelledOrders(asSubmittedList(payload.cancelled_orders));
       })
       .catch(() => {
         // 拉草稿失败不影响聊天
@@ -514,10 +550,22 @@ export const ChatPanel = forwardRef<ChatPanelHandle, { codeId: string; greeting:
 
           const payload = await jsonBody(response);
           const next = asSubmittedList(payload.submitted_orders);
+          const nextCancelled = asSubmittedList(payload.cancelled_orders);
+          const serverDraft = asOrderCard(payload.draft_order);
 
           setSubmittedOrders((previous) =>
             JSON.stringify(previous) === JSON.stringify(next) ? previous : next,
           );
+          setCancelledOrders((previous) =>
+            JSON.stringify(previous) === JSON.stringify(nextCancelled) ? previous : nextCancelled,
+          );
+          // C24 复审：「已确认」卡片在服务器那边已经变了（店里取消 / 已进厨房 / 已上菜）→ 收起旧卡片，
+          // 按钮跟着消失；这单会出现在「已提交订单」或「已取消的订单」里
+          setDraftOrder((current) => {
+            if (!current || current.status !== "confirmed") return current;
+            if (serverDraft && serverDraft.id === current.id && serverDraft.status === "confirmed") return current;
+            return serverDraft && serverDraft.status === "draft" ? serverDraft : null;
+          });
         })
         .catch(() => {
           // 轮询失败静默，下一轮再试
@@ -562,6 +610,7 @@ export const ChatPanel = forwardRef<ChatPanelHandle, { codeId: string; greeting:
       if (Array.isArray(payload.submitted_orders)) {
         setSubmittedOrders(asSubmittedList(payload.submitted_orders));
       }
+      setCancelledOrders(asSubmittedList(payload.cancelled_orders));
     } catch {
       // 刷新失败不打扰顾客：提示已经给过了
     }
@@ -947,7 +996,7 @@ export const ChatPanel = forwardRef<ChatPanelHandle, { codeId: string; greeting:
       const hasDraft =
         draftOrder !== null &&
         (draftOrder.status === "draft" || draftOrder.status === "confirmed");
-      const hasOrders = hasDraft || submittedOrders.length > 0;
+      const hasOrders = hasDraft || submittedOrders.length > 0 || cancelledOrders.length > 0;
       const el = ordersRef.current;
       if (el && typeof el.scrollIntoView === "function") {
         el.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -964,7 +1013,12 @@ export const ChatPanel = forwardRef<ChatPanelHandle, { codeId: string; greeting:
     },
   }));
 
-  const submittedList = <SubmittedOrdersList orders={submittedOrders} codeId={codeId} />;
+  const submittedList = (
+    <>
+      <SubmittedOrdersList orders={submittedOrders} codeId={codeId} />
+      <CancelledOrdersList orders={cancelledOrders} />
+    </>
+  );
 
   const draftCard =
     showDraft && draftOrder ? (

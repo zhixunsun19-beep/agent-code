@@ -1328,6 +1328,114 @@ describe("C23c：已提交订单按道显示后厨进度", () => {
     expect(screen.getByText((content) => content.includes("米饭") && content.includes("×"))).toBeDefined();
   });
 
+  it("店员取消后：轮询时旧的「已确认」卡片收起、「提交给厨房」消失，显示「店里取消了这单」和原因", async () => {
+    vi.useFakeTimers();
+    window.localStorage.setItem(SESSION_KEY, "sess-staff-cancel");
+    const confirmed = { ...SAMPLE_DRAFT, id: "order-sc", status: "confirmed" as const };
+    const cancelled = {
+      ...SAMPLE_DRAFT,
+      id: "order-sc",
+      status: "cancelled",
+      stage: "cancelled",
+      stage_label: "店里取消了这单",
+      staff_cancel_reason: "食材用完",
+    };
+    let calls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((url: string) => {
+        if (typeof url === "string" && url.includes("/draft-order")) {
+          calls += 1;
+          return Promise.resolve(
+            jsonResponse(
+              200,
+              calls === 1
+                ? { draft_order: confirmed, submitted_orders: [], cancelled_orders: [] }
+                : { draft_order: null, submitted_orders: [], cancelled_orders: [cancelled] },
+            ),
+          );
+        }
+        return Promise.resolve(jsonResponse(200, { reply: "你好" }));
+      }),
+    );
+    try {
+      render(<LandingView code={baseCode} />);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1);
+      });
+      expect(screen.getByText("已确认（还可改）")).toBeDefined();
+      expect(screen.getByText("提交给厨房")).toBeDefined();
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(KITCHEN_PROGRESS_POLL_MS);
+      });
+      expect(screen.queryByText("已确认（还可改）")).toBeNull();
+      expect(screen.queryByText("提交给厨房")).toBeNull();
+      expect(screen.getByText((content) => content.includes("店里取消了这单"))).toBeDefined();
+      expect(screen.getByText("原因：食材用完")).toBeDefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("刷新页面后被取消的单还在，显示「已取消」，不会消失", async () => {
+    window.localStorage.setItem(SESSION_KEY, "sess-cancel-reload");
+    const cancelled = { ...SAMPLE_DRAFT, id: "order-cr", status: "cancelled", stage: "cancelled", stage_label: "已取消" };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation(() =>
+        Promise.resolve(jsonResponse(200, { draft_order: null, submitted_orders: [], cancelled_orders: [cancelled] })),
+      ),
+    );
+    render(<LandingView code={baseCode} />);
+    expect(await screen.findByText((content) => content.startsWith("已取消（订单号末 6 位"))).toBeDefined();
+    expect(screen.getByTestId("cancelled-orders")).toBeDefined();
+  });
+
+  it("已上菜后：旧的「已确认」卡片收起，按钮消失，单子出现在已提交订单里", async () => {
+    vi.useFakeTimers();
+    window.localStorage.setItem(SESSION_KEY, "sess-served");
+    const confirmed = { ...SAMPLE_DRAFT, id: "order-sv", status: "confirmed" as const };
+    const served = {
+      ...SAMPLE_DRAFT,
+      id: "order-sv",
+      status: "ready",
+      stage: "served",
+      stage_label: "已上菜",
+      progress_text: "菜已上齐",
+      items: [{ ...SAMPLE_DRAFT.items[0], kitchen_label: "已出餐" }],
+    };
+    let calls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((url: string) => {
+        if (typeof url === "string" && url.includes("/draft-order")) {
+          calls += 1;
+          return Promise.resolve(
+            jsonResponse(200, calls === 1 ? { draft_order: confirmed, submitted_orders: [] } : { draft_order: null, submitted_orders: [served] }),
+          );
+        }
+        return Promise.resolve(jsonResponse(200, { reply: "你好" }));
+      }),
+    );
+    try {
+      render(<LandingView code={baseCode} />);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1);
+      });
+      expect(screen.getByText("提交给厨房")).toBeDefined();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(KITCHEN_PROGRESS_POLL_MS);
+      });
+      expect(screen.queryByText("提交给厨房")).toBeNull();
+      expect(screen.queryByText("已确认（还可改）")).toBeNull();
+      expect(screen.getByText((content) => content.includes("已上菜 · 菜已上齐"))).toBeDefined();
+      expect(screen.getByText("已出餐")).toBeDefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("每 3 秒轮询一次：菜从「待做」刷成「已出餐」", async () => {
     vi.useFakeTimers();
     window.localStorage.setItem(SESSION_KEY, "sess-c23c-poll");

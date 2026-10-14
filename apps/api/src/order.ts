@@ -1170,6 +1170,36 @@ export async function loadSessionOrderStatus(
 }
 
 /**
+ * C24 复审：本会话被取消的正式单（确认过的单，或店员取消的），给聊天里的订单卡片用。
+ * 刷新页面后卡片仍在，显示「已取消」/「店里取消了这单」+ 原因；文案和状态页同一套（loadSessionOrderStatus）。
+ */
+export async function loadCancelledOrders(
+  db: Db,
+  sessionId: string,
+  now: Date = new Date(),
+): Promise<CustomerOrderStatusView[]> {
+  if (!UUID_PATTERN.test(sessionId)) return [];
+  const rows = await db
+    .select({ id: orders.id })
+    .from(orders)
+    .where(
+      and(
+        eq(orders.sessionId, sessionId),
+        eq(orders.status, "cancelled"),
+        or(isNotNull(orders.confirmedAt), eq(orders.cancelledBy, "staff")),
+      ),
+    )
+    .orderBy(desc(orders.cancelledAt), desc(orders.createdAt))
+    .limit(10);
+  const result: CustomerOrderStatusView[] = [];
+  for (const row of rows) {
+    const view = await loadSessionOrderStatus(db, sessionId, row.id, now);
+    if (view) result.push(view);
+  }
+  return result;
+}
+
+/**
  * GET draft-order 用：优先草稿；否则懒提升后返回窗内 confirmed。
  * submitted 一律走 submitted_orders，不回 cancelled。
  */

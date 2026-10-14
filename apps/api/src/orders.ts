@@ -6,6 +6,7 @@ import {
   cancelOrderByCustomer,
   confirmDraftOrder,
   loadCustomerOrderView,
+  loadCancelledOrders,
   loadSessionOrderStatus,
   loadSubmittedOrders,
   replaceDraftFromCart,
@@ -85,7 +86,8 @@ export function registerOrderRoutes(app: FastifyInstance, options: { db: Db }): 
       const now = new Date();
       const draftOrder = await loadCustomerOrderView(db, result.context.sessionId, now);
       const submittedOrders = await loadSubmittedOrders(db, result.context.sessionId, now);
-      reply.send({ draft_order: draftOrder, submitted_orders: submittedOrders });
+      const cancelledOrders = await loadCancelledOrders(db, result.context.sessionId, now);
+      reply.send({ draft_order: draftOrder, submitted_orders: submittedOrders, cancelled_orders: cancelledOrders });
     },
   );
 
