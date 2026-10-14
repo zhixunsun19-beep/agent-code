@@ -3750,7 +3750,7 @@ describe("C12c：确认后 3 分钟", () => {
 
     const sessionB = await createSession("AC-T00004");
     const getB = await getDraft(sessionB);
-    expect(getB.json()).toEqual({ draft_order: null, submitted_orders: [] });
+    expect(getB.json()).toEqual({ draft_order: null, submitted_orders: [], cancelled_orders: [] });
 
     fake.script([
       { toolCalls: [{ name: "get_draft_order", arguments: {} }] },
