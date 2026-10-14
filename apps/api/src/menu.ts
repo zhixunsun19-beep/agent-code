@@ -16,6 +16,7 @@ import {
   remainingOf,
   stockBusinessDate,
 } from "./menu-stock";
+import { isWithinServingWindow, toHhmm } from "./menu-serving";
 
 /**
  * 菜单里的一道菜：只给顾客能看的字段，不带上下架、排序、时间戳这些内部列。
@@ -51,6 +52,11 @@ export type MenuSection = {
   id: string;
   name: string;
   items: MenuItemEntry[];
+  /** C24b：现在（北京时间）在不在供应时间里；全天供应为 true */
+  servingNow: boolean;
+  /** C24b：供应时间「HH:MM」；全天供应为 null */
+  availableFrom: string | null;
+  availableTo: string | null;
 };
 
 /** C24a：菜单里带的店铺信息（头图只在顾客菜单接口里给，聊天工具里是 null） */
@@ -66,6 +72,8 @@ export type RestaurantMenu = {
   restaurant: MenuRestaurantInfo;
   currency: "CNY";
   categories: MenuSection[];
+  /** C24b：只在 `outOfHours: "exclude"` 时出现 —— 现在不在供应时间的分类名（带时段），给聊天 get_menu 用 */
+  notServingNow?: string[];
 };
 
 export type MenuItemDetail = MenuEntry & {
@@ -93,6 +101,12 @@ export type GetRestaurantMenuOptions = {
    * 图片是几百 KB 的 data URL，只有顾客菜单接口需要，不能塞给模型。
    */
   withImages?: boolean;
+  /**
+   * C24b：不在供应时间的分类怎么办。
+   * `"include"`（默认）：照样返回、`servingNow: false`（顾客菜单整类变灰写供应时间）；
+   * `"exclude"`：整类去掉，名字（带时段）放进 `notServingNow`（聊天 get_menu 不该拿到这些菜）。
+   */
+  outOfHours?: "include" | "exclude";
 };
 
 /**
@@ -141,6 +155,8 @@ export async function getRestaurantMenu(
     .select({
       categoryId: menuCategories.id,
       categoryName: menuCategories.name,
+      availableFrom: menuCategories.availableFrom,
+      availableTo: menuCategories.availableTo,
       itemId: menuItems.id,
       itemName: menuItems.name,
       description: menuItems.description,
@@ -154,7 +170,12 @@ export async function getRestaurantMenu(
     .from(menuCategories)
     .innerJoin(
       menuItems,
-      and(eq(menuItems.categoryId, menuCategories.id), eq(menuItems.isAvailable, true)),
+      and(
+        eq(menuItems.categoryId, menuCategories.id),
+        eq(menuItems.isAvailable, true),
+        // C24b：没发布的菜不出现
+        eq(menuItems.isPublished, true),
+      ),
     )
     // 分类和菜品两边都按餐厅过滤，双保险：万一某道菜的 restaurant_id 和它分类的不一致，
     // 也不会顺着分类漏进别家餐厅的菜单里。
@@ -162,6 +183,8 @@ export async function getRestaurantMenu(
       and(
         eq(menuCategories.restaurantId, restaurantId),
         eq(menuItems.restaurantId, restaurantId),
+        // C24b：没发布的分类整类不出现（空分类本来就不会出现：innerJoin）
+        eq(menuCategories.isPublished, true),
       ),
     )
     .orderBy(
@@ -187,6 +210,9 @@ export async function getRestaurantMenu(
     businessDate,
   );
   const excludeSoldOut = options.soldOut === "exclude";
+  const excludeOutOfHours = options.outOfHours === "exclude";
+  const now = options.now ?? new Date();
+  const notServingNow: string[] = [];
 
   // rows 已按分类排好，Map 的插入顺序就是分类顺序
   const sections = new Map<string, MenuSection>();
@@ -201,10 +227,29 @@ export async function getRestaurantMenu(
       continue;
     }
 
+    const servingNow = isWithinServingWindow(row.availableFrom, row.availableTo, now);
+    const availableFrom = toHhmm(row.availableFrom);
+    const availableTo = toHhmm(row.availableTo);
+
+    if (excludeOutOfHours && !servingNow) {
+      const label = `${row.categoryName}(${availableFrom ?? ""}–${availableTo ?? ""})`;
+      if (!notServingNow.includes(label)) {
+        notServingNow.push(label);
+      }
+      continue;
+    }
+
     let section = sections.get(row.categoryId);
 
     if (!section) {
-      section = { id: row.categoryId, name: row.categoryName, items: [] };
+      section = {
+        id: row.categoryId,
+        name: row.categoryName,
+        items: [],
+        servingNow,
+        availableFrom,
+        availableTo,
+      };
       sections.set(row.categoryId, section);
     }
 
@@ -240,6 +285,7 @@ export async function getRestaurantMenu(
     restaurant,
     currency: "CNY",
     categories: [...sections.values()],
+    ...(excludeOutOfHours ? { notServingNow } : {}),
   };
 }
 
@@ -277,6 +323,9 @@ export async function getMenuItem(
         eq(menuItems.id, itemId),
         eq(menuItems.restaurantId, restaurantId),
         eq(menuItems.isAvailable, true),
+        // C24b：没发布的菜 / 没发布的分类，单道查询也当不存在
+        eq(menuItems.isPublished, true),
+        eq(menuCategories.isPublished, true),
       ),
     )
     .limit(1);

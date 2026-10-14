@@ -104,6 +104,11 @@ export async function handleGetMenu(
       categories: menu.categories.map((category) => ({
         id: category.id,
         name: category.name,
+        // C24b：只加字段 —— 发布开关（返回的都是已发布的）、供应时间、现在是否供应
+        is_published: true,
+        available_from: category.availableFrom,
+        available_to: category.availableTo,
+        serving_now: category.servingNow,
         items: category.items.map((item) => ({
           id: item.id,
           name: item.name,

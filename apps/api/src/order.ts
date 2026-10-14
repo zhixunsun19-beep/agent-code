@@ -14,6 +14,7 @@ import {
   stockBusinessDate,
   type StockAlternative,
 } from "./menu-stock";
+import { findUnservableItem, type UnservableItem } from "./menu-serving";
 import {
   defaultVariant,
   formatYuan,
@@ -1091,6 +1092,18 @@ function pricedToLineRow(entry: PricedLine): OrderLineRow {
   };
 }
 
+/** C24b：没发布 / 不在供应时间 → 工具结果 `item_not_available_now`（details 只有菜名、原因、供应时间） */
+function notAvailableNowOutcome(item: UnservableItem): ToolOutcome {
+  const details: Record<string, unknown> = {
+    item_id: item.item_id,
+    name: item.name,
+    reason: item.reason,
+  };
+  if (item.available_from) details.available_from = item.available_from;
+  if (item.available_to) details.available_to = item.available_to;
+  return { kind: "rejected_rule", errorCode: "item_not_available_now", details };
+}
+
 /**
  * 模型只能走到这里：为本会话新建一张草稿。
  * 已有草稿 → draft_exists（不替换）；已有未提交 confirmed → confirm_pending。
@@ -1139,6 +1152,18 @@ export async function createDraftOrder(
           errorCode: "confirm_pending",
           details: { order_id_tail: pendingConfirmed.id.slice(-6) },
         };
+      }
+
+      // C24b：没发布 / 不在供应时间的菜，服务器直接拒（不靠前端藏）
+      const unservable = await findUnservableItem(
+        tx as unknown as Db,
+        context.restaurantId,
+        args.items.map((item) => item.item_id),
+        now,
+      );
+
+      if (unservable) {
+        return notAvailableNowOutcome(unservable);
       }
 
       const rows = await loadPricedItems(
@@ -1398,6 +1423,18 @@ export async function updateDraftOrder(
 
     if (!target) {
       return { kind: "rejected_rule" as const, errorCode: "no_draft" };
+    }
+
+    // C24b：没发布 / 不在供应时间的菜，改草稿也拒
+    const unservable = await findUnservableItem(
+      tx as unknown as Db,
+      context.restaurantId,
+      args.items.map((item) => item.item_id),
+      now,
+    );
+
+    if (unservable) {
+      return notAvailableNowOutcome(unservable);
     }
 
     const rows = await loadPricedItems(
@@ -1861,6 +1898,18 @@ export async function confirmDraftOrder(
       if (options.recapVersion !== recapOfNow) {
         return { status: "recap_stale" };
       }
+    }
+
+    // C24b：确认那一刻再查一次发布开关和供应时间（11:59 建的草稿 14:01 确认也要拒）
+    const unservable = await findUnservableItem(
+      tx as unknown as Db,
+      row.restaurantId,
+      lines.map((line) => line.menuItemId),
+      now,
+    );
+
+    if (unservable) {
+      return { status: "item_unavailable", item_ids: [unservable.item_id.toLowerCase()] };
     }
 
     const current = await loadPricedItems(

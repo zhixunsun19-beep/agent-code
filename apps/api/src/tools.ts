@@ -55,7 +55,11 @@ export function createMenuToolRegistry(db: Db): ToolRegistry {
         "查询本店当前在售的完整菜单，按分类分组。返回每道菜的 id、name、description、priceCents（价格，单位：分）、spicyLevel（0 不辣、1 微辣、2 中辣、3 特辣）、tags，以及可选项：variants（规格 [{id,name,priceCents,isDefault}]）、addons（加料 [{id,name,priceCents}]）、spiceChoices（这道菜可选的辣度，空数组=不能选辣度）。顾客要选规格/辣度/加料时，就用这里的 id 填给 create_draft_order / update_draft_order。今天卖完的菜不会出现在这里，另外在 sold_out_today 里给出它们的名字（只有名字）。不需要任何参数。",
       inputSchema: { type: "object", properties: {}, additionalProperties: false },
       execute: async (_args, context) => {
-        const menu = await getRestaurantMenu(db, context.restaurantId, { soldOut: "exclude" });
+        // C24b：不在供应时间的分类整类不给模型，只附一句 not_serving_now（只有名字和时段）
+        const menu = await getRestaurantMenu(db, context.restaurantId, {
+          soldOut: "exclude",
+          outOfHours: "exclude",
+        });
 
         // 会话里的餐厅一定存在，理论上不会走到这里；真发生了让框架记成 error
         if (!menu) {
@@ -69,7 +73,15 @@ export function createMenuToolRegistry(db: Db): ToolRegistry {
           stockBusinessDate(),
         );
 
-        return { kind: "ok", data: { ...menu, sold_out_today: soldOutToday } };
+        const { notServingNow, ...rest } = menu;
+        return {
+          kind: "ok",
+          data: {
+            ...rest,
+            sold_out_today: soldOutToday,
+            ...(notServingNow && notServingNow.length > 0 ? { not_serving_now: notServingNow } : {}),
+          },
+        };
       },
     },
     {

@@ -18,6 +18,8 @@ import {
   setDailyStock,
   stockBusinessDate,
 } from "./menu-stock";
+import { isValidImageColor, isValidImageDataUrl } from "./image-data-url";
+import { isValidHhmm, isWithinServingWindow, toHhmm } from "./menu-serving";
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -65,12 +67,21 @@ export type AdminMenuItemRow = {
   remaining_today: number | null;
   /** C23b：今天已卖份数 */
   sold_today: number;
+  /** C24b：菜品图（data URL）/ 主色 / 发布开关 */
+  image: string | null;
+  image_color: string | null;
+  is_published: boolean;
 };
 
 export type AdminMenuCategoryRow = {
   id: string;
   name: string;
   sort_order: number;
+  /** C24b：发布开关、供应时间（「HH:MM」；全天为 null）、现在是否在供应时间 */
+  is_published: boolean;
+  available_from: string | null;
+  available_to: string | null;
+  serving_now: boolean;
 };
 
 async function restaurantExists(db: Db, restaurantId: string): Promise<boolean> {
@@ -127,6 +138,9 @@ export async function listAdminMenu(
       id: menuCategories.id,
       name: menuCategories.name,
       sortOrder: menuCategories.sortOrder,
+      isPublished: menuCategories.isPublished,
+      availableFrom: menuCategories.availableFrom,
+      availableTo: menuCategories.availableTo,
     })
     .from(menuCategories)
     .where(eq(menuCategories.restaurantId, restaurantId))
@@ -146,11 +160,21 @@ export async function listAdminMenu(
       tags: menuItems.tags,
       isAvailable: menuItems.isAvailable,
       sortOrder: menuItems.sortOrder,
+      image: menuItems.image,
+      imageColor: menuItems.imageColor,
+      isPublished: menuItems.isPublished,
+      categorySortOrder: menuCategories.sortOrder,
     })
     .from(menuItems)
     .innerJoin(menuCategories, eq(menuCategories.id, menuItems.categoryId))
     .where(eq(menuItems.restaurantId, restaurantId))
-    .orderBy(asc(menuItems.sortOrder), asc(menuItems.name));
+    // C24b：先按分类顺序、再按菜的顺序（后台「上移 / 下移」按这个顺序显示）
+    .orderBy(
+      asc(menuCategories.sortOrder),
+      asc(menuCategories.name),
+      asc(menuItems.sortOrder),
+      asc(menuItems.name),
+    );
 
   // C23a：规格 / 加料（**含已停用的**，后台要能编辑和恢复）
   const itemIds = items.map((row) => row.id);
@@ -224,6 +248,10 @@ export async function listAdminMenu(
       id: row.id,
       name: row.name,
       sort_order: row.sortOrder,
+      is_published: row.isPublished,
+      available_from: toHhmm(row.availableFrom),
+      available_to: toHhmm(row.availableTo),
+      serving_now: isWithinServingWindow(row.availableFrom, row.availableTo),
     })),
     items: items.map((row) => ({
       id: row.id,
@@ -243,6 +271,9 @@ export async function listAdminMenu(
       sold_out_today: isSoldOutToday(dailyStock.get(row.id.toLowerCase())),
       remaining_today: remainingOf(dailyStock.get(row.id.toLowerCase())),
       sold_today: dailyStock.get(row.id.toLowerCase())?.sold ?? 0,
+      image: row.image ?? null,
+      image_color: row.imageColor ?? null,
+      is_published: row.isPublished,
     })),
   };
 }
@@ -268,6 +299,10 @@ export type PatchMenuItemInput = {
   isAvailable?: boolean;
   sortOrder?: number;
   categoryId?: string;
+  /** C24b：图片（已校验的 data URL）或 null = 删除图片 */
+  image?: string | null;
+  imageColor?: string | null;
+  isPublished?: boolean;
 };
 
 export async function createAdminMenuItem(
@@ -383,6 +418,9 @@ export async function patchAdminMenuItem(
     isAvailable: boolean;
     sortOrder: number;
     categoryId: string;
+    image: string | null;
+    imageColor: string | null;
+    isPublished: boolean;
   }> = {};
 
   if (patch.name !== undefined) values.name = patch.name.trim();
@@ -393,6 +431,11 @@ export async function patchAdminMenuItem(
   if (patch.isAvailable !== undefined) values.isAvailable = patch.isAvailable;
   if (patch.sortOrder !== undefined) values.sortOrder = patch.sortOrder;
   if (patch.categoryId !== undefined) values.categoryId = patch.categoryId;
+  if (patch.image !== undefined) values.image = patch.image;
+  if (patch.imageColor !== undefined) values.imageColor = patch.imageColor;
+  // 删除图片时主色一起清掉（除非同时给了新主色）
+  if (patch.image === null && patch.imageColor === undefined) values.imageColor = null;
+  if (patch.isPublished !== undefined) values.isPublished = patch.isPublished;
 
   if (Object.keys(values).length === 0) {
     const menu = await listAdminMenu(db, restaurantId);
@@ -676,6 +719,145 @@ export async function replaceMenuItemOptions(
   return { status: "ok", item };
 }
 
+export type ReorderResult = { status: "ok" } | { status: "invalid_order" } | { status: "not_found" };
+
+/**
+ * C24b：按数组顺序把 sort_order 设成 0,1,2…（一个事务）。
+ * `ids` 必须**正好是**这一组的全部 id（少了、多了、重复、别家店的 → invalid_order）。
+ */
+async function applyOrder(
+  db: Db,
+  kind: "categories" | "items",
+  ids: string[],
+  expected: string[],
+): Promise<ReorderResult> {
+  const wanted = ids.map((id) => id.toLowerCase());
+  const actual = new Set(expected.map((id) => id.toLowerCase()));
+
+  if (
+    wanted.length !== actual.size ||
+    new Set(wanted).size !== wanted.length ||
+    wanted.some((id) => !actual.has(id))
+  ) {
+    return { status: "invalid_order" };
+  }
+
+  await db.transaction(async (tx) => {
+    for (let index = 0; index < wanted.length; index += 1) {
+      const id = wanted[index]!;
+      if (kind === "categories") {
+        await tx.update(menuCategories).set({ sortOrder: index }).where(eq(menuCategories.id, id));
+      } else {
+        await tx.update(menuItems).set({ sortOrder: index }).where(eq(menuItems.id, id));
+      }
+    }
+  });
+
+  return { status: "ok" };
+}
+
+export async function reorderCategories(
+  db: Db,
+  restaurantId: string,
+  ids: string[],
+): Promise<ReorderResult> {
+  if (!(await restaurantExists(db, restaurantId))) {
+    return { status: "not_found" };
+  }
+
+  if (ids.some((id) => !UUID_PATTERN.test(id))) {
+    return { status: "invalid_order" };
+  }
+
+  const rows = await db
+    .select({ id: menuCategories.id })
+    .from(menuCategories)
+    .where(eq(menuCategories.restaurantId, restaurantId));
+
+  return applyOrder(db, "categories", ids, rows.map((row) => row.id));
+}
+
+export async function reorderCategoryItems(
+  db: Db,
+  restaurantId: string,
+  categoryId: string,
+  ids: string[],
+): Promise<ReorderResult> {
+  if (!(await categoryBelongsToRestaurant(db, categoryId, restaurantId))) {
+    return { status: "not_found" };
+  }
+
+  if (ids.some((id) => !UUID_PATTERN.test(id))) {
+    return { status: "invalid_order" };
+  }
+
+  const rows = await db
+    .select({ id: menuItems.id })
+    .from(menuItems)
+    .where(and(eq(menuItems.categoryId, categoryId), eq(menuItems.restaurantId, restaurantId)));
+
+  return applyOrder(db, "items", ids, rows.map((row) => row.id));
+}
+
+export type PatchCategoryInput = {
+  isPublished?: boolean;
+  /** 「HH:MM」或 null（全天）；两个要么都给、要么都不给 */
+  availableFrom?: string | null;
+  availableTo?: string | null;
+};
+
+export async function patchAdminMenuCategory(
+  db: Db,
+  restaurantId: string,
+  categoryId: string,
+  patch: PatchCategoryInput,
+): Promise<{ status: "ok"; category: AdminMenuCategoryRow } | { status: "not_found" } | { status: "invalid_time" }> {
+  if (!(await categoryBelongsToRestaurant(db, categoryId, restaurantId))) {
+    return { status: "not_found" };
+  }
+
+  const hasFrom = patch.availableFrom !== undefined;
+  const hasTo = patch.availableTo !== undefined;
+
+  // 只给一个时间 → 400；两个必须同为 null 或同为合法时间
+  if (hasFrom !== hasTo) {
+    return { status: "invalid_time" };
+  }
+
+  if (hasFrom) {
+    const from = patch.availableFrom ?? null;
+    const to = patch.availableTo ?? null;
+
+    if ((from === null) !== (to === null)) {
+      return { status: "invalid_time" };
+    }
+
+    if (from !== null && to !== null && (!isValidHhmm(from) || !isValidHhmm(to) || from === to)) {
+      return { status: "invalid_time" };
+    }
+  }
+
+  const values: Partial<{ isPublished: boolean; availableFrom: string | null; availableTo: string | null }> = {};
+  if (patch.isPublished !== undefined) values.isPublished = patch.isPublished;
+  if (hasFrom) {
+    values.availableFrom = patch.availableFrom ?? null;
+    values.availableTo = patch.availableTo ?? null;
+  }
+
+  if (Object.keys(values).length > 0) {
+    await db.update(menuCategories).set(values).where(eq(menuCategories.id, categoryId));
+  }
+
+  const menu = await listAdminMenu(db, restaurantId);
+  const category = menu?.categories.find((row) => row.id === categoryId);
+
+  if (!category) {
+    return { status: "not_found" };
+  }
+
+  return { status: "ok", category };
+}
+
 export function registerAdminMenuRoutes(scope: FastifyInstance, options: { db: Db }): void {
   const { db } = options;
 
@@ -801,6 +983,10 @@ export function registerAdminMenuRoutes(scope: FastifyInstance, options: { db: D
       isAvailable?: boolean;
       sortOrder?: number;
       categoryId?: string;
+      /** C24b */
+      image?: string | null;
+      image_color?: string | null;
+      is_published?: boolean;
     };
   }>(
     "/menu/items/:id",
@@ -829,11 +1015,27 @@ export function registerAdminMenuRoutes(scope: FastifyInstance, options: { db: D
             isAvailable: { type: "boolean" },
             sortOrder: { type: "integer" },
             categoryId: { type: "string", format: "uuid" },
+            // C24b：图片 / 主色 / 发布开关（图片内容在下面单独校验 → 400 invalid_image）
+            image: { type: ["string", "null"] },
+            image_color: { type: ["string", "null"] },
+            is_published: { type: "boolean" },
           },
         },
       },
     },
     async (request, reply) => {
+      const { image, image_color: imageColor } = request.body;
+
+      if (typeof image === "string" && !isValidImageDataUrl(image)) {
+        reply.code(400).send({ error: "invalid_image" });
+        return;
+      }
+
+      if (typeof imageColor === "string" && !isValidImageColor(imageColor)) {
+        reply.code(400).send({ error: "invalid_image_color" });
+        return;
+      }
+
       if (request.body.priceCents !== undefined && request.body.priceCents < 0) {
         reply.code(400).send({ error: "invalid_price" });
         return;
@@ -854,6 +1056,9 @@ export function registerAdminMenuRoutes(scope: FastifyInstance, options: { db: D
         isAvailable: request.body.isAvailable,
         sortOrder: request.body.sortOrder,
         categoryId: request.body.categoryId,
+        image,
+        imageColor,
+        isPublished: request.body.is_published,
       });
 
       if (result.status === "invalid_price") {
@@ -1001,6 +1206,156 @@ export function registerAdminMenuRoutes(scope: FastifyInstance, options: { db: D
       }
 
       reply.send({ item: result.item });
+    },
+  );
+
+  // C24b：分类整组排序（上移 / 下移后把整组新顺序发过来）
+  scope.put<{ Body: { restaurantId?: string; ids: string[] } }>(
+    "/menu/categories/order",
+    {
+      schema: {
+        body: {
+          type: "object",
+          required: ["ids"],
+          additionalProperties: false,
+          properties: {
+            restaurantId: { type: "string", format: "uuid" },
+            ids: {
+              type: "array",
+              minItems: 1,
+              maxItems: 100,
+              uniqueItems: true,
+              items: { type: "string", format: "uuid" },
+            },
+          },
+        },
+      },
+    },
+    async (request, reply) => {
+      const restaurantId = request.body.restaurantId ?? DEFAULT_SEED_RESTAURANT_ID;
+      const result = await reorderCategories(db, restaurantId, request.body.ids);
+
+      if (result.status === "not_found") {
+        reply.code(404).send({ error: "restaurant_not_found" });
+        return;
+      }
+
+      if (result.status === "invalid_order") {
+        reply.code(400).send({ error: "invalid_order" });
+        return;
+      }
+
+      const menu = await listAdminMenu(db, restaurantId);
+      reply.send({ categories: menu?.categories ?? [] });
+    },
+  );
+
+  // C24b：一个分类里的菜整组排序
+  scope.put<{ Params: { id: string }; Body: { restaurantId?: string; ids: string[] } }>(
+    "/menu/categories/:id/items/order",
+    {
+      schema: {
+        params: {
+          type: "object",
+          required: ["id"],
+          additionalProperties: false,
+          properties: { id: { type: "string", format: "uuid" } },
+        },
+        body: {
+          type: "object",
+          required: ["ids"],
+          additionalProperties: false,
+          properties: {
+            restaurantId: { type: "string", format: "uuid" },
+            ids: {
+              type: "array",
+              minItems: 1,
+              maxItems: 100,
+              uniqueItems: true,
+              items: { type: "string", format: "uuid" },
+            },
+          },
+        },
+      },
+    },
+    async (request, reply) => {
+      const restaurantId = request.body.restaurantId ?? DEFAULT_SEED_RESTAURANT_ID;
+      const result = await reorderCategoryItems(db, restaurantId, request.params.id, request.body.ids);
+
+      if (result.status === "not_found") {
+        reply.code(404).send({ error: "category_not_found" });
+        return;
+      }
+
+      if (result.status === "invalid_order") {
+        reply.code(400).send({ error: "invalid_order" });
+        return;
+      }
+
+      const menu = await listAdminMenu(db, restaurantId);
+      reply.send({ items: (menu?.items ?? []).filter((row) => row.category_id === request.params.id) });
+    },
+  );
+
+  // C24b：分类的发布开关 / 供应时间
+  scope.patch<{
+    Params: { id: string };
+    Body: {
+      restaurantId?: string;
+      is_published?: boolean;
+      available_from?: string | null;
+      available_to?: string | null;
+    };
+  }>(
+    "/menu/categories/:id",
+    {
+      schema: {
+        params: {
+          type: "object",
+          required: ["id"],
+          additionalProperties: false,
+          properties: { id: { type: "string", format: "uuid" } },
+        },
+        body: {
+          type: "object",
+          additionalProperties: false,
+          minProperties: 1,
+          properties: {
+            restaurantId: { type: "string", format: "uuid" },
+            is_published: { type: "boolean" },
+            available_from: { type: ["string", "null"], maxLength: 5 },
+            available_to: { type: ["string", "null"], maxLength: 5 },
+          },
+        },
+      },
+    },
+    async (request, reply) => {
+      const { restaurantId: rawRestaurantId, ...rest } = request.body;
+
+      // 至少要改一项（只带 restaurantId 不算）
+      if (Object.keys(rest).length === 0) {
+        reply.code(400).send({ error: "invalid_request" });
+        return;
+      }
+
+      const restaurantId = rawRestaurantId ?? DEFAULT_SEED_RESTAURANT_ID;
+      const result = await patchAdminMenuCategory(db, restaurantId, request.params.id, {
+        isPublished: rest.is_published,
+        ...(rest.available_from !== undefined ? { availableFrom: rest.available_from } : {}),
+        ...(rest.available_to !== undefined ? { availableTo: rest.available_to } : {}),
+      });
+
+      if (result.status === "not_found") {
+        reply.code(404).send({ error: "category_not_found" });
+        return;
+      }
+
+      if (result.status === "invalid_time") {
+        reply.code(400).send({ error: "invalid_time" });
+        return;
+      }
+
+      reply.send({ category: result.category });
     },
   );
 

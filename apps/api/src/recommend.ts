@@ -1,5 +1,6 @@
 import type { ToolOutcome } from "@agent-code/agent-tools";
 import {
+  menuCategories,
   menuItemAddons,
   menuItems,
   menuItemVariants,
@@ -136,10 +137,14 @@ export async function loadPricedItems(
       tags: menuItems.tags,
     })
     .from(menuItems)
+    // C24b：没发布的菜 / 没发布的分类，算价、推荐、核实都当不存在
+    .innerJoin(menuCategories, eq(menuCategories.id, menuItems.categoryId))
     .where(
       and(
         eq(menuItems.restaurantId, restaurantId),
         eq(menuItems.isAvailable, true),
+        eq(menuItems.isPublished, true),
+        eq(menuCategories.isPublished, true),
         inArray(menuItems.id, [...candidates]),
       ),
     );
