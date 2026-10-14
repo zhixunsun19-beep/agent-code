@@ -2541,7 +2541,7 @@ export async function listKitchenOrders(
   }
 
   return rows.map((row) => {
-    const status = isKitchenStatus(row.status) ? row.status : "submitted";
+    const status: KitchenOrderRow["status"] = row.status === "confirmed" || isKitchenStatus(row.status) ? row.status : "submitted";
     return {
       id: row.id,
       status,
