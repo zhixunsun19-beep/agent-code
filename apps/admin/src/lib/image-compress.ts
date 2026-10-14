@@ -84,8 +84,39 @@ function loadImage(file: Blob): Promise<HTMLImageElement> {
 }
 
 /** 浏览器里压缩成 jpeg data URL（菜品 800px、头图 1600px），并取主色。 */
+/** 只收 jpg / webp 原图（png、gif、svg 等一律拒绝，不在浏览器里偷偷转码） */
+export const ALLOWED_IMAGE_TYPES = ["image/jpeg", "image/webp"] as const;
+export const IMAGE_ACCEPT = ALLOWED_IMAGE_TYPES.join(",");
+
+export function isAllowedImageType(type: string): boolean {
+  return (ALLOWED_IMAGE_TYPES as readonly string[]).includes(type.toLowerCase());
+}
+
+/** 看文件头：jpg = FF D8 FF；webp = "RIFF" ???? "WEBP"（png 改了扩展名也认得出来） */
+export function sniffImageType(head: Uint8Array): "image/jpeg" | "image/webp" | null {
+  if (head.length >= 3 && head[0] === 0xff && head[1] === 0xd8 && head[2] === 0xff) return "image/jpeg";
+  const ascii = (from: number, to: number) => String.fromCharCode(...head.slice(from, to));
+  if (head.length >= 12 && ascii(0, 4) === "RIFF" && ascii(8, 12) === "WEBP") return "image/webp";
+  return null;
+}
+
+async function readHead(file: Blob): Promise<Uint8Array> {
+  const part = file.slice(0, 12);
+  const buffer =
+    typeof part.arrayBuffer === "function"
+      ? await part.arrayBuffer()
+      : await new Promise<ArrayBuffer>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(reader.result as ArrayBuffer);
+          reader.onerror = () => reject(new Error("读取图片失败"));
+          reader.readAsArrayBuffer(part);
+        });
+  return new Uint8Array(buffer);
+}
+
 export async function compressImage(file: Blob, kind: "item" | "cover" = "item"): Promise<CompressedImage> {
-  if (!/^image\//.test(file.type)) throw new Error("只支持图片文件");
+  if (!isAllowedImageType(file.type)) throw new Error("只支持 JPG / WebP 图片");
+  if (!sniffImageType(await readHead(file))) throw new Error("只支持 JPG / WebP 图片");
   const image = await loadImage(file);
   const size = fitSize(image.naturalWidth, image.naturalHeight, kind === "cover" ? COVER_MAX_EDGE : ITEM_MAX_EDGE);
   const canvas = document.createElement("canvas");

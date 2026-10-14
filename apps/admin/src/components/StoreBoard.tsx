@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 
-import { compressImage } from "../lib/image-compress";
+import { IMAGE_ACCEPT, compressImage } from "../lib/image-compress";
 import { clearStoredToken, readStoredToken, writeStoredToken } from "../lib/orders";
 
 /** 种子里的假电话：页面上一律标「示例号码」 */
@@ -323,7 +323,7 @@ export function StoreBoard() {
               上传头图
               <input
                 type="file"
-                accept="image/*"
+                accept={IMAGE_ACCEPT}
                 aria-label="上传头图"
                 className="sr-only"
                 onChange={(event) => {

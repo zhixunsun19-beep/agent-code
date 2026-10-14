@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest";
 
-import { dataUrlBytes, dominantColor, fitSize, needsRetry } from "../src/lib/image-compress";
+import {
+  IMAGE_ACCEPT,
+  compressImage,
+  dataUrlBytes,
+  dominantColor,
+  fitSize,
+  isAllowedImageType,
+  needsRetry,
+  sniffImageType,
+} from "../src/lib/image-compress";
 
 describe("image-compress 纯函数", () => {
   it("fitSize 等比缩放，小图不放大", () => {
@@ -23,5 +32,32 @@ describe("image-compress 纯函数", () => {
     const pixels = [...red, ...red, ...red, ...blue, ...clear, ...clear, ...clear, ...clear];
     expect(dominantColor(pixels)).toBe("#c80a0a");
     expect(dominantColor([...clear])).toBeNull();
+  });
+});
+
+// 真 1×1 PNG
+const REAL_PNG = Uint8Array.from(
+  atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="),
+  (c) => c.charCodeAt(0),
+);
+
+describe("只收 jpg / webp", () => {
+  it("isAllowedImageType / IMAGE_ACCEPT 不含 png", () => {
+    expect(isAllowedImageType("image/jpeg")).toBe(true);
+    expect(isAllowedImageType("image/webp")).toBe(true);
+    expect(isAllowedImageType("image/png")).toBe(false);
+    expect(isAllowedImageType("image/svg+xml")).toBe(false);
+    expect(IMAGE_ACCEPT).toBe("image/jpeg,image/webp");
+  });
+
+  it("sniffImageType：png 头认不出来，jpg / webp 认得出", () => {
+    expect(sniffImageType(REAL_PNG)).toBeNull();
+    expect(sniffImageType(Uint8Array.from([0xff, 0xd8, 0xff, 0xe0]))).toBe("image/jpeg");
+    expect(sniffImageType(new TextEncoder().encode("RIFF\0\0\0\0WEBPVP8 "))).toBe("image/webp");
+  });
+
+  it("compressImage 直接拒绝真 png，也拒绝改名成 .jpg 的 png", async () => {
+    await expect(compressImage(new Blob([REAL_PNG], { type: "image/png" }))).rejects.toThrow("只支持 JPG / WebP 图片");
+    await expect(compressImage(new Blob([REAL_PNG], { type: "image/jpeg" }))).rejects.toThrow("只支持 JPG / WebP 图片");
   });
 });

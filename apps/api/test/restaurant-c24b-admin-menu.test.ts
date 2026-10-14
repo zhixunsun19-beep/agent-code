@@ -2,7 +2,7 @@
  * C24b：后台菜单排序（上移 / 下移）、图片 + 主色、发布开关、供应时间；服务器在下单时挡住不能点的菜。
  * 所有改过的种子数据（分类顺序 / 菜顺序 / 发布 / 供应时间 / 图片 / 店铺电话头图）都在 afterEach 恢复。
  */
-import { menuCategories, menuItems, sessions } from "@agent-code/db";
+import { menuCategories, menuItems, restaurants, sessions } from "@agent-code/db";
 import { asc, eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
@@ -259,3 +259,32 @@ describe("C24b 发布开关 / 供应时间", () => {
     expect(typeof hot.servingNow).toBe("boolean");
   });
 });
+
+describe("C24 复审：真 PNG 走真实后台接口被拒", () => {
+  const REAL_PNG = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+    "base64",
+  );
+  it("菜品图 / 店铺封面：png 原样上传、png 冒充 jpg / webp 一律 400 invalid_image，库里不变", async () => {
+    const before = await snapshotMenuItem(db, SEED.maPoDouFu);
+    const attempts = [
+      `data:image/png;base64,${REAL_PNG.toString("base64")}`,
+      `data:image/jpeg;base64,${REAL_PNG.toString("base64")}`,
+      `data:image/webp;base64,${REAL_PNG.toString("base64")}`,
+    ];
+    for (const image of attempts) {
+      const item = await admin("PATCH", `/api/admin/menu/items/${SEED.maPoDouFu}`, { image });
+      expect(item.statusCode).toBe(400);
+      expect(item.json().error).toBe("invalid_image");
+      const cover = await admin("PATCH", "/api/admin/restaurant", { coverImage: image });
+      expect(cover.statusCode).toBe(400);
+    }
+    expect(await snapshotMenuItem(db, SEED.maPoDouFu)).toEqual(before);
+    const [restaurant] = await db
+      .select({ coverImage: restaurants.coverImage })
+      .from(restaurants)
+      .where(eq(restaurants.id, SEED.restaurantId));
+    expect(String(restaurant?.coverImage ?? "")).not.toContain("iVBORw0KGgo");
+  });
+});
+

@@ -9,7 +9,7 @@ import {
   readStoredToken,
   writeStoredToken,
 } from "../lib/orders";
-import { compressImage } from "../lib/image-compress";
+import { IMAGE_ACCEPT, compressImage } from "../lib/image-compress";
 
 type AdminMenuVariant = {
   id: string;
@@ -895,7 +895,7 @@ export function MenuBoard() {
                       {item.image ? "换图" : "上传图片"}
                       <input
                         type="file"
-                        accept="image/*"
+                        accept={IMAGE_ACCEPT}
                         aria-label={`上传图片 ${item.name}`}
                         className="sr-only"
                         onChange={(event) => {
