@@ -51,6 +51,8 @@ export function OrdersBoard() {
   /** C24d：取消二次确认 */
   const [cancelTarget, setCancelTarget] = useState<KitchenOrder | null>(null);
   const [cancelReason, setCancelReason] = useState("");
+  /** 店员操作成功后 +1，立刻重新拉一次列表（不等下一轮轮询） */
+  const [refreshTick, setRefreshTick] = useState(0);
   const listUrl = ordersListUrl(filter, query, page);
 
   const previousIdsRef = useRef<Set<string> | null>(null);
@@ -159,7 +161,7 @@ export function OrdersBoard() {
         clearInterval(timer);
       }
     };
-  }, [token, listUrl]);
+  }, [token, listUrl, refreshTick]);
 
   function handleSave(event: FormEvent) {
     event.preventDefault();
@@ -340,10 +342,19 @@ export function OrdersBoard() {
       setOrders((prev) =>
         prev.map((row) =>
           row.id === target.id
-            ? { ...row, status: "cancelled", stage: "cancelled", cancelled_by: "staff", staff_cancel_reason: reason }
+            ? {
+                ...row,
+                status: "cancelled",
+                stage: "cancelled",
+                stage_label: "店里取消了这单",
+                cancelled_by: "staff",
+                staff_cancel_reason: reason,
+              }
             : row,
         ),
       );
+      // 立刻和服务器对一次账（筛选视图里这单该消失的会马上消失）
+      setRefreshTick((tick) => tick + 1);
       setCancelTarget(null);
       setCancelReason("");
       setErrorMessage(null);

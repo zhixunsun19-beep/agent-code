@@ -86,6 +86,31 @@ describe("OrdersBoard C24d", () => {
     expect(JSON.parse(String((posts()[0]?.[1] as RequestInit).body))).toEqual({ reason: "食材用完" });
   });
 
+  it("店员取消成功后列表立刻更新：卡片马上显示取消，并立刻重新拉一次列表（不等下一轮轮询）", async () => {
+    let cancelled = false;
+    const fetchMock = vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+      if (url.includes("/staff-requests")) return jsonResponse(200, { requests: [] });
+      if (init?.method === "POST") {
+        cancelled = true;
+        return jsonResponse(200, { order_id: ORDER.id, cancelled_at: "x" });
+      }
+      return jsonResponse(200, { orders: cancelled ? [] : [ORDER] });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<OrdersBoard />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "取消" }));
+    fireEvent.change(screen.getByLabelText("取消原因"), { target: { value: "食材用完" } });
+    const listCalls = () =>
+      fetchMock.mock.calls.filter((call) => String(call[0]).startsWith("/api/admin/orders") && !(call[1] as RequestInit | undefined)?.method).length;
+    const before = listCalls();
+    fireEvent.click(screen.getByRole("button", { name: "确定取消" }));
+
+    // 轮询间隔远大于 waitFor 的默认 1 秒：能等到说明是取消后马上拉的
+    await waitFor(() => expect(listCalls()).toBe(before + 1));
+    await waitFor(() => expect(screen.queryByText("#654321")).toBeNull());
+  });
+
   it("没接单的单显示「接单」，不显示推进按钮", async () => {
     vi.stubGlobal("fetch", boardFetch());
     render(<OrdersBoard />);
