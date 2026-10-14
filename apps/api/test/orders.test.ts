@@ -3750,7 +3750,7 @@ describe("C12c：确认后 3 分钟", () => {
 
     const sessionB = await createSession("AC-T00004");
     const getB = await getDraft(sessionB);
-    expect(getB.json()).toEqual({ draft_order: null, submitted_orders: [] });
+    expect(getB.json()).toEqual({ draft_order: null, submitted_orders: [], cancelled_orders: [] });
 
     fake.script([
       { toolCalls: [{ name: "get_draft_order", arguments: {} }] },
@@ -3888,7 +3888,7 @@ describe("C12e：确认 vs 提交给厨房", () => {
     });
   }
 
-  it("确认后厨房看不见；submit 后可见且写工具 order_locked", async () => {
+  it("确认后后台列为待确认（不算交厨房）；submit 后进厨房且写工具 order_locked", async () => {
     const { sessionId, orderId } = await draftCucumberAndRice();
     expect((await confirmOrder(sessionId, orderId)).statusCode).toBe(200);
 
@@ -3901,7 +3901,10 @@ describe("C12e：确认 vs 提交给厨房", () => {
 
     const beforeKitchen = await adminOrders();
     expect(beforeKitchen.statusCode).toBe(200);
-    expect(beforeKitchen.json().orders.some((o: { id: string }) => o.id === orderId)).toBe(false);
+    // C24 复审：后台默认视图也列出「待确认」（confirmed）的单，方便店员接单；状态仍是 confirmed
+    expect(
+      beforeKitchen.json().orders.find((o: { id: string }) => o.id === orderId)?.status,
+    ).toBe("confirmed");
 
     const submitted = await submitOrderHttp(sessionId, orderId, {});
     expect(submitted.statusCode).toBe(200);
@@ -4460,13 +4463,14 @@ describe("C13：厨房列表字段与鉴权", () => {
     expect(wrong.json()).toEqual({ error: "unauthorized" });
   });
 
-  it("confirmed 不可见；submit 后含 table_label 与 items", async () => {
+  it("confirmed 列为待确认；submit 后含 table_label 与 items", async () => {
     const { sessionId, orderId } = await draftCucumberAndRice();
     expect((await confirmOrder(sessionId, orderId)).statusCode).toBe(200);
 
     const before = await adminOrders();
     expect(before.statusCode).toBe(200);
-    expect(before.json().orders.some((o: { id: string }) => o.id === orderId)).toBe(false);
+    // C24 复审：confirmed 作为「待确认」出现在后台默认视图
+    expect(before.json().orders.find((o: { id: string }) => o.id === orderId)?.status).toBe("confirmed");
 
     expect((await submitOrderHttp(sessionId, orderId)).statusCode).toBe(200);
 

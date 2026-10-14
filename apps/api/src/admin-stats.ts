@@ -7,11 +7,12 @@ import {
   toolCalls,
   type Db,
 } from "@agent-code/db";
-import { and, eq, gte, inArray, lt, sql } from "drizzle-orm";
+import { and, eq, gte, inArray, isNotNull, isNull, lt, ne, or, sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 
 import { DEFAULT_SEED_RESTAURANT_ID } from "./admin-menu";
 import { beijingDayUtcRange, beijingLastDaysUtcRange, beijingYmd } from "./beijing-time";
+import { loadSoldToday } from "./sold-today";
 
 const KITCHEN_STATUSES = ["submitted", "preparing", "ready", "served"] as const;
 
@@ -36,7 +37,60 @@ export type AdminStats = {
   avg_ticket_cents: number | null;
   staff_request_count: number;
   top_items: Array<{ name: string; quantity: number }>;
+  /**
+   * C24e：营业看板（不管 range，永远是「今天，北京时间」）。口径：
+   * 今天被店员接单（accepted_at 在今天）且没取消的单。和老字段 revenue_cents 的区别：
+   * 老字段按 submitted_at 落在区间内、状态是 submitted/preparing/ready/served 算（不看接没接单）。
+   */
+  today_revenue_cents: number;
+  today_order_count: number;
+  /** 当前待店员确认的单数（confirmed，或 submitted 但还没接单），不限日期 */
+  pending_staff_count: number;
+  /** 今天热销前 5（按份数倒序，并列按名字） */
+  top5_items: Array<{ name: string; quantity: number }>;
 };
+
+/** C24e：营业看板的今日数字（`now` 可注入） */
+export async function computeTodayBoard(
+  db: Db,
+  restaurantId: string,
+  now: Date = new Date(),
+): Promise<Pick<AdminStats, "today_revenue_cents" | "today_order_count" | "pending_staff_count" | "top5_items">> {
+  const day = beijingDayUtcRange(beijingYmd(now));
+
+  const todayRows = await db
+    .select({ id: orders.id, totalCents: orders.totalCents })
+    .from(orders)
+    .where(
+      and(
+        eq(orders.restaurantId, restaurantId),
+        isNotNull(orders.acceptedAt),
+        gte(orders.acceptedAt, day.start),
+        lt(orders.acceptedAt, day.end),
+        ne(orders.status, "cancelled"),
+      ),
+    );
+
+  const [pendingRow] = await db
+    .select({ count: sql<number>`cast(count(*) as int)` })
+    .from(orders)
+    .where(
+      and(
+        eq(orders.restaurantId, restaurantId),
+        or(eq(orders.status, "confirmed"), and(eq(orders.status, "submitted"), isNull(orders.acceptedAt))),
+      ),
+    );
+
+  // 热销前 5：和后台菜单「今天已卖」共用 loadSoldToday
+  const top = (await loadSoldToday(db, restaurantId, now)).slice(0, 5);
+
+  return {
+    today_revenue_cents: todayRows.reduce((sum, row) => sum + row.totalCents, 0),
+    today_order_count: todayRows.length,
+    pending_staff_count: pendingRow?.count ?? 0,
+    top5_items: top.map((row) => ({ name: row.name, quantity: row.quantity })),
+  };
+}
 
 function ratio(numerator: number, denominator: number): number | null {
   if (denominator === 0) {
@@ -182,6 +236,8 @@ export async function computeAdminStats(
           .orderBy(sql`sum(${orderItems.quantity}) desc`, orderItems.name)
           .limit(5);
 
+  const todayBoard = await computeTodayBoard(db, restaurantId, now);
+
   return {
     range: options.range,
     from_ymd: fromYmd,
@@ -204,6 +260,7 @@ export async function computeAdminStats(
       name: row.name,
       quantity: Number(row.quantity),
     })),
+    ...todayBoard,
   };
 }
 

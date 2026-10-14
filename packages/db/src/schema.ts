@@ -10,6 +10,7 @@ import {
   pgTable,
   primaryKey,
   text,
+  time,
   timestamp,
   unique,
   uniqueIndex,
@@ -99,8 +100,20 @@ export const restaurants = pgTable('restaurants', {
   description: text('description').notNull().default(''),
   openingHours: jsonb('opening_hours').$type<Record<string, string>>(),
   isOpen: boolean('is_open').notNull().default(true),
+  /** C24a：店铺电话（顾客页做成 tel: 链接） */
+  phone: text('phone'),
+  /** C24a/C24b：店铺头图（浏览器压缩后的 data URL，≤ 400000 字符） */
+  coverImage: text('cover_image'),
+  /** C24d：税率（万分之一，600 = 6%），只在店铺一处配置 */
+  taxRateBp: integer('tax_rate_bp').notNull().default(0),
+  /** C24d：服务费率（万分之一） */
+  serviceFeeBp: integer('service_fee_bp').notNull().default(0),
   ...timestamps,
-});
+}, (table) => [
+  check('restaurants_cover_image_length_check', sql`${table.coverImage} IS NULL OR length(${table.coverImage}) <= 400000`),
+  check('restaurants_tax_rate_bp_check', sql`${table.taxRateBp} between 0 and 3000`),
+  check('restaurants_service_fee_bp_check', sql`${table.serviceFeeBp} between 0 and 3000`),
+]);
 
 /** 桌位，(restaurant_id, label) 联合唯一 */
 export const tables = pgTable(
@@ -448,9 +461,20 @@ export const menuCategories = pgTable(
     name: text('name').notNull(),
     /** 数字小的排前面 */
     sortOrder: integer('sort_order').notNull().default(0),
+    /** C24b：分类发布开关（false = 顾客和 AI 都看不到、不能下单） */
+    isPublished: boolean('is_published').notNull().default(true),
+    /** C24b：供应时间（北京时间，'HH:MM:SS'）；两个都 null = 全天供应；支持跨午夜 */
+    availableFrom: time('available_from'),
+    availableTo: time('available_to'),
     ...timestamps,
   },
-  (table) => [unique('menu_categories_restaurant_id_name_key').on(table.restaurantId, table.name)],
+  (table) => [
+    unique('menu_categories_restaurant_id_name_key').on(table.restaurantId, table.name),
+    check(
+      'menu_categories_available_pair_check',
+      sql`(${table.availableFrom} IS NULL) = (${table.availableTo} IS NULL)`,
+    ),
+  ],
 );
 
 /** 菜品，(restaurant_id, name) 联合唯一 */
@@ -488,9 +512,17 @@ export const menuItems = pgTable(
     /** false 就是下架 */
     isAvailable: boolean('is_available').notNull().default(true),
     sortOrder: integer('sort_order').notNull().default(0),
+    /** C24a/C24b：菜品图（浏览器压缩后的 jpeg/webp data URL，≤ 400000 字符） */
+    image: text('image'),
+    /** C24b：图片主色 #rrggbb（图片没加载出来时垫底） */
+    imageColor: text('image_color'),
+    /** C24b：发布开关（false = 顾客和 AI 都看不到、不能下单） */
+    isPublished: boolean('is_published').notNull().default(true),
     ...timestamps,
   },
   (table) => [
+    check('menu_items_image_length_check', sql`${table.image} IS NULL OR length(${table.image}) <= 400000`),
+    check('menu_items_image_color_check', sql`${table.imageColor} IS NULL OR ${table.imageColor} ~ '^#[0-9a-f]{6}$'`),
     unique('menu_items_restaurant_id_name_key').on(table.restaurantId, table.name),
     check('menu_items_price_cents_check', sql`${table.priceCents} >= 0`),
     check('menu_items_spicy_level_check', sql`${table.spicyLevel} between 0 and 3`),
@@ -618,6 +650,21 @@ export const orders = pgTable(
      * 取消 / 改单退份数时按它退回同一天。没占份数（不限量的菜）时为 null。
      */
     stockDate: date('stock_date'),
+    /** C24c：店员点「接单」的时间；为空 = 待店员确认 */
+    acceptedAt: timestamp('accepted_at', { withTimezone: true }),
+    /** C24c：谁取消的（customer / staff） */
+    cancelledBy: text('cancelled_by'),
+    /** C24c/C24d：店员取消原因（≤ 100 字） */
+    staffCancelReason: text('staff_cancel_reason'),
+    /** C24d：菜品小计（分）；老单回填 = total_cents */
+    itemsSubtotalCents: integer('items_subtotal_cents'),
+    /** C24d：税（分），确认下单那一刻冻结 */
+    taxCents: integer('tax_cents').notNull().default(0),
+    /** C24d：服务费（分），确认下单那一刻冻结 */
+    serviceFeeCents: integer('service_fee_cents').notNull().default(0),
+    /** C24d：下单那一刻冻结的税率 / 服务费率（万分之一） */
+    taxRateBp: integer('tax_rate_bp').notNull().default(0),
+    serviceFeeBp: integer('service_fee_bp').notNull().default(0),
     ...timestamps,
   },
   (table) => [
@@ -627,6 +674,18 @@ export const orders = pgTable(
     index('orders_session_id_created_at_idx').on(table.sessionId, table.createdAt),
     check('orders_party_size_check', sql`${table.partySize} between 1 and 20`),
     check('orders_total_cents_check', sql`${table.totalCents} >= 0`),
+    check(
+      'orders_cancelled_by_check',
+      sql`${table.cancelledBy} IS NULL OR ${table.cancelledBy} in ('customer', 'staff')`,
+    ),
+    check(
+      'orders_staff_cancel_reason_length_check',
+      sql`${table.staffCancelReason} IS NULL OR char_length(${table.staffCancelReason}) <= 100`,
+    ),
+    check(
+      'orders_pricing_nonneg_check',
+      sql`(${table.itemsSubtotalCents} IS NULL OR ${table.itemsSubtotalCents} >= 0) AND ${table.taxCents} >= 0 AND ${table.serviceFeeCents} >= 0 AND ${table.taxRateBp} >= 0 AND ${table.serviceFeeBp} >= 0`,
+    ),
   ],
 );
 

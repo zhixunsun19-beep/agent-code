@@ -82,6 +82,16 @@ async function submitKitchenOrder(sessionId: string): Promise<string> {
   });
   expect(submitted.statusCode).toBe(200);
   expect(submitted.json().order.status).toBe("submitted");
+  // C24c：店员必须先接单，后厨才能往下推（只加这一次接单调用，原断言不动）
+  const accepted = await app.inject({
+    method: "POST",
+    url: `/api/admin/orders/${orderId}/accept`,
+    headers: { authorization: `Bearer ${ADMIN_TOKEN}` },
+  });
+  if (accepted.statusCode !== 200) {
+    throw new Error(`接单失败：${accepted.statusCode} ${accepted.payload}`);
+  }
+
   return orderId;
 }
 

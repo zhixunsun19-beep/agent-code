@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 
 import type { ToolContext, ToolOutcome } from "@agent-code/agent-tools";
 import { orderItems, orders, sessions, tables, type Db } from "@agent-code/db";
-import { and, asc, desc, eq, gte, inArray, ne } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, ne, or, sql, type SQL } from "drizzle-orm";
 
 import { isUniqueViolation } from "./admin";
 import {
@@ -14,6 +14,15 @@ import {
   stockBusinessDate,
   type StockAlternative,
 } from "./menu-stock";
+import { findUnservableItem, type UnservableItem } from "./menu-serving";
+import { loadRestaurantRates, priceOrder, pricingColumns } from "./order-pricing";
+
+/** C24d：订单视图要用到的金额拆分列（select / returning 里展开） */
+const PRICING_COLUMNS = {
+  itemsSubtotalCents: orders.itemsSubtotalCents,
+  taxCents: orders.taxCents,
+  serviceFeeCents: orders.serviceFeeCents,
+};
 import {
   defaultVariant,
   formatYuan,
@@ -278,7 +287,60 @@ export type OrderView = {
   confirmed_at?: string;
   submitted_at?: string;
   remaining_seconds?: number;
+  /** C24d：只有服务费或税 > 0 时才带（为 0 时 JSON 逐字不变） */
+  items_subtotal_cents?: number;
+  service_fee_cents?: number;
+  tax_cents?: number;
 };
+
+/** C24c：给顾客看的「显示状态」（服务器统一算，前后端都用它） */
+export type CustomerOrderStage = "pending_staff" | "accepted" | "preparing" | "served" | "cancelled";
+
+export const CUSTOMER_STAGE_LABEL_ZH: Record<CustomerOrderStage, string> = {
+  pending_staff: "待店员确认",
+  accepted: "已接单",
+  preparing: "制作中",
+  served: "已上菜",
+  cancelled: "已取消",
+};
+
+/**
+ * C24c 纯函数：订单 → 顾客看到的阶段。草稿不是正式单，返回 null（状态页不显示）。
+ * confirmed，或 submitted 且没接单 → 待店员确认；submitted 且已接单 → 已接单；
+ * preparing → 制作中；ready / served → 已上菜；cancelled → 已取消。
+ */
+export function customerOrderStage(order: {
+  status: string;
+  acceptedAt?: Date | string | null;
+}): CustomerOrderStage | null {
+  switch (order.status) {
+    case "confirmed":
+      return "pending_staff";
+    case "submitted":
+      return order.acceptedAt ? "accepted" : "pending_staff";
+    case "preparing":
+      return "preparing";
+    case "ready":
+    case "served":
+      return "served";
+    case "cancelled":
+      return "cancelled";
+    default:
+      return null;
+  }
+}
+
+/** C24c：阶段文案；店员取消的单写「店里取消了这单」；ready / served 都写「已上菜」（和进度条一致） */
+export function customerStageLabel(order: {
+  status: string;
+  acceptedAt?: Date | string | null;
+  cancelledBy?: string | null;
+}): string | null {
+  const stage = customerOrderStage(order);
+  if (!stage) return null;
+  if (stage === "cancelled" && order.cancelledBy === "staff") return "店里取消了这单";
+  return CUSTOMER_STAGE_LABEL_ZH[stage];
+}
 
 /** C15b：已交厨房后的进度（扩展同一 status，不用 kitchen_status 字段） */
 export const KITCHEN_STATUSES = ["submitted", "preparing", "ready", "served"] as const;
@@ -353,13 +415,14 @@ type LineItemsResult =
   | { ok: true; priced: PricedLine[]; totalCents: number }
   | { ok: false; outcome: ToolOutcome };
 
-/** 清洗菜品备注：去掉控制字符和不可见格式字符，再 trim；空串 / undefined → null */
+/** 清洗菜品备注：去掉控制字符、不可见格式字符和 `<` `>`，再 trim；空串 / undefined → null */
 export function normalizeNote(raw: string | undefined): string | null {
   if (raw === undefined) {
     return null;
   }
 
-  const cleaned = raw.replace(NOTE_CONTROL_CHARS, "").trim();
+  // C24a：备注是商家/顾客写的文字，一律当数据 —— 去掉控制字符和尖括号（< >）
+  const cleaned = raw.replace(NOTE_CONTROL_CHARS, "").replace(/[<>]/g, "").trim();
   return cleaned === "" ? null : cleaned;
 }
 
@@ -379,12 +442,21 @@ export function renderOrderBillText(
     optionLabel?: string | null;
   }>,
   totalCents: number,
+  extras: { serviceFeeCents?: number; taxCents?: number } = {},
 ): string {
   const textLines = lines.map((line) => {
     const name = line.optionLabel ? `${line.name}（${line.optionLabel}）` : line.name;
     const base = `${name} ${line.quantity} 份 ${formatYuan(line.subtotalCents)} 元`;
     return line.note ? `${base}（备注：${line.note}）` : base;
   });
+
+  // C24d：只在 > 0 时多写一行；都为 0 时逐字不变
+  if (extras.serviceFeeCents && extras.serviceFeeCents > 0) {
+    textLines.push(`服务费 ${formatYuan(extras.serviceFeeCents)} 元`);
+  }
+  if (extras.taxCents && extras.taxCents > 0) {
+    textLines.push(`税 ${formatYuan(extras.taxCents)} 元`);
+  }
 
   textLines.push(`合计：${formatYuan(totalCents)} 元`);
   return textLines.join("\n");
@@ -624,6 +696,9 @@ export function renderOrderRecap(order: {
     addons?: OrderAddon[];
   }>;
   total_cents: number;
+  items_subtotal_cents?: number;
+  service_fee_cents?: number;
+  tax_cents?: number;
 }): string {
   const lines = order.items.map((item, index) => {
     // 注意：这里用「 · 」分隔（账单 bill_text 用的是无空格的「·」，两者故意不同）
@@ -650,6 +725,16 @@ export function renderOrderRecap(order: {
   return [
     `请核对订单（${order.party_size} 位）：`,
     ...lines,
+    // C24d：有服务费 / 税时才多一行拆分（都为 0 时逐字不变）
+    ...((order.service_fee_cents ?? 0) > 0 || (order.tax_cents ?? 0) > 0
+      ? [
+          [
+            `菜品小计 ${formatYuan(order.items_subtotal_cents ?? 0)} 元`,
+            ...((order.service_fee_cents ?? 0) > 0 ? [`服务费 ${formatYuan(order.service_fee_cents ?? 0)} 元`] : []),
+            ...((order.tax_cents ?? 0) > 0 ? [`税 ${formatYuan(order.tax_cents ?? 0)} 元`] : []),
+          ].join("，"),
+        ]
+      : []),
     `共 ${order.items.length} 道，合计 ${formatYuan(order.total_cents)} 元。没问题请点下方「确认下单」。`,
   ].join("\n");
 }
@@ -667,10 +752,15 @@ export function toOrderView(
     totalCents: number;
     confirmedAt?: Date | null;
     submittedAt?: Date | null;
+    itemsSubtotalCents?: number | null;
+    taxCents?: number | null;
+    serviceFeeCents?: number | null;
   },
   lines: OrderLineRow[],
   now?: Date,
 ): OrderView {
+  const serviceFeeCents = order.serviceFeeCents ?? 0;
+  const taxCents = order.taxCents ?? 0;
   const items = lines.map((line) => {
     const item: OrderLineView = {
       item_id: line.menuItemId,
@@ -722,8 +812,12 @@ export function toOrderView(
       line.kitchenStatus &&
       isKitchenItemStatus(line.kitchenStatus)
     ) {
-      item.kitchen_status = line.kitchenStatus;
-      item.kitchen_label = KITCHEN_ITEM_LABEL_ZH[line.kitchenStatus];
+      // C24 复审：整单已到 ready / served（可取餐 / 已上菜）时，每道菜都按「已出餐」算，
+      // 免得卡片写「已上菜」而每道还显示「待做」（老数据整单推进时没同步行状态）
+      const lineStatus: KitchenItemStatus =
+        order.status === "ready" || order.status === "served" ? "done" : line.kitchenStatus;
+      item.kitchen_status = lineStatus;
+      item.kitchen_label = KITCHEN_ITEM_LABEL_ZH[lineStatus];
     }
 
     return item;
@@ -748,8 +842,16 @@ export function toOrderView(
         }),
       })),
       order.totalCents,
+      { serviceFeeCents, taxCents },
     ),
   };
+
+  if (serviceFeeCents > 0 || taxCents > 0) {
+    view.items_subtotal_cents =
+      order.itemsSubtotalCents ?? items.reduce((sum, item) => sum + item.subtotal_cents, 0);
+    view.service_fee_cents = serviceFeeCents;
+    view.tax_cents = taxCents;
+  }
 
   // C23d：只有草稿带「下单前复述」（确认后的单不该再引导顾客点确认下单）
   if (order.status === "draft") {
@@ -855,6 +957,7 @@ export async function loadDraftOrder(db: Db, sessionId: string): Promise<OrderVi
       status: orders.status,
       partySize: orders.partySize,
       totalCents: orders.totalCents,
+      ...PRICING_COLUMNS,
     })
     .from(orders)
     .where(and(eq(orders.sessionId, sessionId), eq(orders.status, "draft")))
@@ -882,6 +985,7 @@ export async function loadConfirmedOrder(
       status: orders.status,
       partySize: orders.partySize,
       totalCents: orders.totalCents,
+      ...PRICING_COLUMNS,
       confirmedAt: orders.confirmedAt,
       submittedAt: orders.submittedAt,
     })
@@ -923,6 +1027,13 @@ export type SubmittedOrderSummary = {
   total_cents: number;
   bill_text: string;
   submitted_at?: string;
+  /** C24c：顾客看到的阶段（只加字段） */
+  stage: CustomerOrderStage;
+  stage_label: string;
+  /** C24d：只有服务费或税 > 0 时才带 */
+  items_subtotal_cents?: number;
+  service_fee_cents?: number;
+  tax_cents?: number;
 };
 
 /** C23c：一张已提交单里「一共几道 / 已上几道」（一道 = 一行） */
@@ -947,8 +1058,10 @@ export async function loadSubmittedOrders(
       status: orders.status,
       partySize: orders.partySize,
       totalCents: orders.totalCents,
+      ...PRICING_COLUMNS,
       confirmedAt: orders.confirmedAt,
       submittedAt: orders.submittedAt,
+      acceptedAt: orders.acceptedAt,
     })
     .from(orders)
     .where(and(eq(orders.sessionId, sessionId), inArray(orders.status, [...KITCHEN_STATUSES])))
@@ -973,9 +1086,116 @@ export async function loadSubmittedOrders(
       total_cents: view.total_cents,
       bill_text: view.bill_text,
       ...(view.submitted_at ? { submitted_at: view.submitted_at } : {}),
+      stage: customerOrderStage(row) ?? "pending_staff",
+      stage_label: customerStageLabel(row) ?? CUSTOMER_STAGE_LABEL_ZH.pending_staff,
+      ...(view.service_fee_cents !== undefined
+        ? {
+            items_subtotal_cents: view.items_subtotal_cents,
+            service_fee_cents: view.service_fee_cents,
+            tax_cents: view.tax_cents,
+          }
+        : {}),
     });
   }
 
+  return result;
+}
+
+/** C24c：顾客订单状态页的视图（订单视图 + 阶段 + 接单时间 + 取消原因） */
+export type CustomerOrderStatusView = OrderView & {
+  stage: CustomerOrderStage;
+  stage_label: string;
+  accepted_at: string | null;
+  cancelled_by: "customer" | "staff" | null;
+  staff_cancel_reason: string | null;
+};
+
+/**
+ * C24c：`GET /api/sessions/:sessionId/orders/:orderId` —— 只读。
+ * 按 sessionId 校验 orders.session_id；别桌 / 随机 / 非 uuid / 草稿 → null（HTTP 404）。
+ */
+export async function loadSessionOrderStatus(
+  db: Db,
+  sessionId: string,
+  orderId: string,
+  now: Date = new Date(),
+): Promise<CustomerOrderStatusView | null> {
+  if (!UUID_PATTERN.test(orderId) || !UUID_PATTERN.test(sessionId)) {
+    return null;
+  }
+
+  await promoteExpiredConfirmed(db, { sessionId }, now);
+
+  const [row] = await db
+    .select({
+      id: orders.id,
+      status: orders.status,
+      partySize: orders.partySize,
+      totalCents: orders.totalCents,
+      ...PRICING_COLUMNS,
+      confirmedAt: orders.confirmedAt,
+      submittedAt: orders.submittedAt,
+      acceptedAt: orders.acceptedAt,
+      cancelledBy: orders.cancelledBy,
+      staffCancelReason: orders.staffCancelReason,
+    })
+    .from(orders)
+    .where(and(eq(orders.id, orderId), eq(orders.sessionId, sessionId)))
+    .limit(1);
+
+  const stage = row ? customerOrderStage(row) : null;
+  if (!row || !stage) {
+    return null;
+  }
+
+  const lines = await loadOrderLines(db, row.id);
+  const view = toOrderView(row, lines, now);
+  // C24 复审：已交厨房的单带上按道进度（和聊天卡片同一套：每道 kitchen_label + 「菜已上齐」）
+  const lineCounts = isKitchenStatus(row.status) ? submittedLineCounts(view.items) : null;
+  return {
+    ...view,
+    ...(lineCounts
+      ? {
+          item_count: lineCounts.itemCount,
+          served_count: lineCounts.servedCount,
+          progress_text: kitchenProgressText(lineCounts.itemCount, lineCounts.servedCount),
+        }
+      : {}),
+    stage,
+    stage_label: customerStageLabel(row) ?? CUSTOMER_STAGE_LABEL_ZH[stage],
+    accepted_at: row.acceptedAt ? row.acceptedAt.toISOString() : null,
+    cancelled_by: row.cancelledBy === "staff" || row.cancelledBy === "customer" ? row.cancelledBy : null,
+    staff_cancel_reason: row.cancelledBy === "staff" ? (row.staffCancelReason ?? null) : null,
+  };
+}
+
+/**
+ * C24 复审：本会话被取消的正式单（确认过的单，或店员取消的），给聊天里的订单卡片用。
+ * 刷新页面后卡片仍在，显示「已取消」/「店里取消了这单」+ 原因；文案和状态页同一套（loadSessionOrderStatus）。
+ */
+export async function loadCancelledOrders(
+  db: Db,
+  sessionId: string,
+  now: Date = new Date(),
+): Promise<CustomerOrderStatusView[]> {
+  if (!UUID_PATTERN.test(sessionId)) return [];
+  const rows = await db
+    .select({ id: orders.id })
+    .from(orders)
+    .where(
+      and(
+        eq(orders.sessionId, sessionId),
+        eq(orders.status, "cancelled"),
+        or(isNotNull(orders.confirmedAt), eq(orders.cancelledBy, "staff")),
+      ),
+    )
+    .orderBy(desc(orders.cancelledAt), desc(orders.createdAt))
+    .limit(10);
+  const result: CustomerOrderStatusView[] = [];
+  for (const row of rows) {
+    const view = await loadSessionOrderStatus(db, sessionId, row.id, now);
+    if (view) result.push(view);
+  }
   return result;
 }
 
@@ -1022,6 +1242,7 @@ export async function loadCancelledOrderSince(
       status: orders.status,
       partySize: orders.partySize,
       totalCents: orders.totalCents,
+      ...PRICING_COLUMNS,
     })
     .from(orders)
     .where(
@@ -1090,6 +1311,18 @@ function pricedToLineRow(entry: PricedLine): OrderLineRow {
   };
 }
 
+/** C24b：没发布 / 不在供应时间 → 工具结果 `item_not_available_now`（details 只有菜名、原因、供应时间） */
+function notAvailableNowOutcome(item: UnservableItem): ToolOutcome {
+  const details: Record<string, unknown> = {
+    item_id: item.item_id,
+    name: item.name,
+    reason: item.reason,
+  };
+  if (item.available_from) details.available_from = item.available_from;
+  if (item.available_to) details.available_to = item.available_to;
+  return { kind: "rejected_rule", errorCode: "item_not_available_now", details };
+}
+
 /**
  * 模型只能走到这里：为本会话新建一张草稿。
  * 已有草稿 → draft_exists（不替换）；已有未提交 confirmed → confirm_pending。
@@ -1140,6 +1373,18 @@ export async function createDraftOrder(
         };
       }
 
+      // C24b：没发布 / 不在供应时间的菜，服务器直接拒（不靠前端藏）
+      const unservable = await findUnservableItem(
+        tx as unknown as Db,
+        context.restaurantId,
+        args.items.map((item) => item.item_id),
+        now,
+      );
+
+      if (unservable) {
+        return notAvailableNowOutcome(unservable);
+      }
+
       const rows = await loadPricedItems(
         tx as unknown as Db,
         context.restaurantId,
@@ -1188,6 +1433,14 @@ export async function createDraftOrder(
         };
       }
 
+      // C24d：金额只由 order-pricing 一处算（费率从店铺读）
+      const rates = await loadRestaurantRates(tx as unknown as Db, context.restaurantId);
+      const pricing = priceOrder({
+        lineSubtotals: priced.priced.map((entry) => entry.subtotalCents),
+        ...rates,
+      });
+      const pricingCols = pricingColumns(pricing, rates);
+
       const [created] = await tx
         .insert(orders)
         .values({
@@ -1196,7 +1449,7 @@ export async function createDraftOrder(
           tableId: context.tableId,
           status: "draft",
           partySize: args.party_size,
-          totalCents: priced.totalCents,
+          ...pricingCols,
         })
         .returning({ id: orders.id });
 
@@ -1219,7 +1472,7 @@ export async function createDraftOrder(
             id: created.id,
             status: "draft",
             partySize: args.party_size,
-            totalCents: priced.totalCents,
+            ...pricingCols,
           },
           withNotes.map(pricedToLineRow),
         ),
@@ -1303,6 +1556,7 @@ export async function getDraftOrderForTool(
         status: orders.status,
         partySize: orders.partySize,
         totalCents: orders.totalCents,
+        ...PRICING_COLUMNS,
         confirmedAt: orders.confirmedAt,
       })
       .from(orders)
@@ -1365,6 +1619,7 @@ export async function updateDraftOrder(
             id: orders.id,
             partySize: orders.partySize,
             totalCents: orders.totalCents,
+            ...PRICING_COLUMNS,
             confirmedAt: orders.confirmedAt,
           })
           .from(orders)
@@ -1397,6 +1652,18 @@ export async function updateDraftOrder(
 
     if (!target) {
       return { kind: "rejected_rule" as const, errorCode: "no_draft" };
+    }
+
+    // C24b：没发布 / 不在供应时间的菜，改草稿也拒
+    const unservable = await findUnservableItem(
+      tx as unknown as Db,
+      context.restaurantId,
+      args.items.map((item) => item.item_id),
+      now,
+    );
+
+    if (unservable) {
+      return notAvailableNowOutcome(unservable);
     }
 
     const rows = await loadPricedItems(
@@ -1508,14 +1775,21 @@ export async function updateDraftOrder(
     // 必须顾客**再点一次「确认下单」**才算数：180 秒窗口重新开始、份数重新扣。
     const returningToDraft = !draft && confirmed !== undefined;
 
+    // C24d：金额只由 order-pricing 一处算（费率从店铺读）
+    const rates = await loadRestaurantRates(tx as unknown as Db, context.restaurantId);
+    const pricingCols = pricingColumns(
+      priceOrder({ lineSubtotals: priced.priced.map((entry) => entry.subtotalCents), ...rates }),
+      rates,
+    );
+
     await tx.delete(orderItems).where(eq(orderItems.orderId, target.id));
     await tx.insert(orderItems).values(itemValues(target.id, withNotes));
     await tx
       .update(orders)
       .set(
         returningToDraft
-          ? { totalCents: priced.totalCents, stockDate: null, status: "draft", confirmedAt: null }
-          : { totalCents: priced.totalCents, stockDate: null },
+          ? { ...pricingCols, stockDate: null, status: "draft", confirmedAt: null }
+          : { ...pricingCols, stockDate: null },
       )
       .where(eq(orders.id, target.id));
 
@@ -1525,7 +1799,7 @@ export async function updateDraftOrder(
         id: target.id,
         status: "draft",
         partySize: target.partySize,
-        totalCents: priced.totalCents,
+        ...pricingCols,
       },
       withNotes.map(pricedToLineRow),
     );
@@ -1570,6 +1844,7 @@ export async function cancelDraftOrder(
         id: orders.id,
         partySize: orders.partySize,
         totalCents: orders.totalCents,
+        ...PRICING_COLUMNS,
       })
       .from(orders)
       .where(and(eq(orders.sessionId, context.sessionId), eq(orders.status, "draft")))
@@ -1582,6 +1857,7 @@ export async function cancelDraftOrder(
             id: orders.id,
             partySize: orders.partySize,
             totalCents: orders.totalCents,
+            ...PRICING_COLUMNS,
             confirmedAt: orders.confirmedAt,
           })
           .from(orders)
@@ -1682,6 +1958,7 @@ export async function cancelOrderByCustomer(
         status: orders.status,
         partySize: orders.partySize,
         totalCents: orders.totalCents,
+        ...PRICING_COLUMNS,
         stockDate: orders.stockDate,
       })
       .from(orders)
@@ -1720,7 +1997,7 @@ export async function cancelOrderByCustomer(
 
     const [updated] = await tx
       .update(orders)
-      .set({ status: "cancelled", cancelledAt: now })
+      .set({ status: "cancelled", cancelledAt: now, cancelledBy: "customer" })
       .where(and(eq(orders.id, row.id), eq(orders.status, row.status)))
       .returning({ id: orders.id });
 
@@ -1799,6 +2076,9 @@ export async function confirmDraftOrder(
         status: orders.status,
         partySize: orders.partySize,
         totalCents: orders.totalCents,
+        ...PRICING_COLUMNS,
+        taxRateBp: orders.taxRateBp,
+        serviceFeeBp: orders.serviceFeeBp,
       })
       .from(orders)
       .where(eq(orders.id, orderId))
@@ -1853,6 +2133,9 @@ export async function confirmDraftOrder(
           status: "draft",
           partySize: row.partySize,
           totalCents: row.totalCents,
+          itemsSubtotalCents: row.itemsSubtotalCents,
+          taxCents: row.taxCents,
+          serviceFeeCents: row.serviceFeeCents,
         },
         lines,
       ).recap_version;
@@ -1860,6 +2143,18 @@ export async function confirmDraftOrder(
       if (options.recapVersion !== recapOfNow) {
         return { status: "recap_stale" };
       }
+    }
+
+    // C24b：确认那一刻再查一次发布开关和供应时间（11:59 建的草稿 14:01 确认也要拒）
+    const unservable = await findUnservableItem(
+      tx as unknown as Db,
+      row.restaurantId,
+      lines.map((line) => line.menuItemId),
+      now,
+    );
+
+    if (unservable) {
+      return { status: "item_unavailable", item_ids: [unservable.item_id.toLowerCase()] };
     }
 
     const current = await loadPricedItems(
@@ -1945,6 +2240,24 @@ export async function confirmDraftOrder(
       return { status: "price_changed", item_ids: [...new Set(changed)] };
     }
 
+    // C24d：费率在草稿之后被店里改了 → 按新费率重算这张草稿（金额变了），本次 409 price_changed，
+    // 顾客看到新金额再点一次「确认下单」才按新费率成交。
+    const rates = await loadRestaurantRates(tx as unknown as Db, row.restaurantId);
+    const pricing = priceOrder({ lineSubtotals: lines.map((line) => line.subtotalCents), ...rates });
+    const pricingCols = pricingColumns(pricing, rates);
+
+    if (
+      rates.taxRateBp !== row.taxRateBp ||
+      rates.serviceFeeBp !== row.serviceFeeBp ||
+      pricing.total_cents !== row.totalCents
+    ) {
+      await tx
+        .update(orders)
+        .set(pricingCols)
+        .where(and(eq(orders.id, row.id), eq(orders.status, "draft")));
+      return { status: "price_changed", item_ids: [] };
+    }
+
     // C23b：价格全过了才扣份数。任何一道扣不动 → reserveStockForOrder 抛 StockConflictError
     // → 整个事务回滚（前面已扣的份数也一起退回去），份数一份都不留。
     conflictRestaurantId = row.restaurantId;
@@ -1967,6 +2280,8 @@ export async function confirmDraftOrder(
         status: "confirmed",
         confirmedAt: now,
         stockDate: reservedAny ? businessDate : null,
+        // C24d：确认那一刻冻结费率和三项金额
+        ...pricingCols,
       })
       .where(and(eq(orders.id, row.id), eq(orders.sessionId, sessionId), eq(orders.status, "draft")))
       .returning({ id: orders.id });
@@ -1982,7 +2297,7 @@ export async function confirmDraftOrder(
           id: row.id,
           status: "confirmed",
           partySize: row.partySize,
-          totalCents: row.totalCents,
+          ...pricingCols,
         },
         lines,
       ),
@@ -2059,6 +2374,7 @@ export async function submitOrder(
         status: orders.status,
         partySize: orders.partySize,
         totalCents: orders.totalCents,
+        ...PRICING_COLUMNS,
         confirmedAt: orders.confirmedAt,
         submittedAt: orders.submittedAt,
       })
@@ -2106,6 +2422,7 @@ export async function submitOrder(
         status: orders.status,
         partySize: orders.partySize,
         totalCents: orders.totalCents,
+        ...PRICING_COLUMNS,
         confirmedAt: orders.confirmedAt,
         submittedAt: orders.submittedAt,
       });
@@ -2179,7 +2496,7 @@ function kitchenLineEntry(line: OrderLineRow): KitchenOrderItem {
 
 export type KitchenOrderRow = {
   id: string;
-  status: KitchenOrderStatus;
+  status: KitchenOrderStatus | "confirmed";
   submitted_at: string | null;
   total_cents: number;
   party_size: number;
@@ -2188,12 +2505,14 @@ export type KitchenOrderRow = {
   order_id_tail: string;
   table_label: string | null;
   items: KitchenOrderItem[];
+  /** C24c：店员接单时间（null = 待店员确认） */
+  accepted_at?: string | null;
 };
 
 /** 厨房列表：先懒提升再返回已交厨房各进度态（含桌号与行项目） */
 export async function listKitchenOrders(
   db: Db,
-  options: { restaurantId?: string } = {},
+  options: { restaurantId?: string; includePendingStaff?: boolean } = {},
   now: Date = new Date(),
 ): Promise<KitchenOrderRow[]> {
   await promoteExpiredConfirmed(
@@ -2202,7 +2521,13 @@ export async function listKitchenOrders(
     now,
   );
 
-  const filters = [inArray(orders.status, [...KITCHEN_STATUSES])];
+  // C24 复审：后台默认视图也要看到「待确认」（窗内 confirmed）的单，店员才能及时接单
+  const filters = [
+    inArray(
+      orders.status,
+      options.includePendingStaff ? [...KITCHEN_STATUSES, "confirmed" as const] : [...KITCHEN_STATUSES],
+    ),
+  ];
 
   if (options.restaurantId) {
     filters.push(eq(orders.restaurantId, options.restaurantId));
@@ -2214,10 +2539,12 @@ export async function listKitchenOrders(
       status: orders.status,
       submittedAt: orders.submittedAt,
       totalCents: orders.totalCents,
+      ...PRICING_COLUMNS,
       partySize: orders.partySize,
       sessionId: orders.sessionId,
       restaurantId: orders.restaurantId,
       tableLabel: tables.label,
+      acceptedAt: orders.acceptedAt,
     })
     .from(orders)
     .leftJoin(tables, eq(tables.id, orders.tableId))
@@ -2256,7 +2583,7 @@ export async function listKitchenOrders(
   }
 
   return rows.map((row) => {
-    const status = isKitchenStatus(row.status) ? row.status : "submitted";
+    const status: KitchenOrderRow["status"] = row.status === "confirmed" || isKitchenStatus(row.status) ? row.status : "submitted";
     return {
       id: row.id,
       status,
@@ -2268,6 +2595,7 @@ export async function listKitchenOrders(
       order_id_tail: row.id.slice(-6),
       table_label: row.tableLabel ?? null,
       items: itemsByOrder.get(row.id) ?? [],
+      accepted_at: row.acceptedAt ? row.acceptedAt.toISOString() : null,
     };
   });
 }
@@ -2275,7 +2603,8 @@ export async function listKitchenOrders(
 export type AdvanceOrderProgressResult =
   | { status: "ok"; order: KitchenOrderRow }
   | { status: "order_not_found" }
-  | { status: "invalid_transition" };
+  | { status: "invalid_transition" }
+  | { status: "not_accepted" };
 
 /**
  * Admin 推进厨房进度：只允许顺推一级。
@@ -2297,10 +2626,12 @@ export async function advanceOrderProgress(
         status: orders.status,
         submittedAt: orders.submittedAt,
         totalCents: orders.totalCents,
+        ...PRICING_COLUMNS,
         partySize: orders.partySize,
         sessionId: orders.sessionId,
         restaurantId: orders.restaurantId,
         tableId: orders.tableId,
+        acceptedAt: orders.acceptedAt,
       })
       .from(orders)
       .where(eq(orders.id, orderId))
@@ -2309,6 +2640,11 @@ export async function advanceOrderProgress(
 
     if (!row || !isKitchenStatus(row.status)) {
       return { status: "order_not_found" };
+    }
+
+    // C24c：店员必须先点「接单」才能从 submitted 往下推
+    if (row.status === "submitted" && targetStatus === "preparing" && !row.acceptedAt) {
+      return { status: "not_accepted" };
     }
 
     const expected = nextKitchenStatus(row.status);
@@ -2326,6 +2662,7 @@ export async function advanceOrderProgress(
         status: orders.status,
         submittedAt: orders.submittedAt,
         totalCents: orders.totalCents,
+        ...PRICING_COLUMNS,
         partySize: orders.partySize,
         sessionId: orders.sessionId,
         restaurantId: orders.restaurantId,
@@ -2336,8 +2673,8 @@ export async function advanceOrderProgress(
       return { status: "invalid_transition" };
     }
 
-    // C23c：整单直接推到 served 时，把每道菜也标成已出餐，和逐道推进保持一致
-    if (targetStatus === "served") {
+    // C23c / C24 复审：整单推到 ready（可取餐）或 served 时，把每道菜也标成已出餐，和逐道推进保持一致
+    if (targetStatus === "ready" || targetStatus === "served") {
       await tx
         .update(orderItems)
         .set({ kitchenStatus: "done", kitchenUpdatedAt: new Date() })
@@ -2368,7 +2705,392 @@ export async function advanceOrderProgress(
         order_id_tail: updated.id.slice(-6),
         table_label: tableRow?.label ?? null,
         items,
+        accepted_at: row.acceptedAt ? row.acceptedAt.toISOString() : null,
       },
     };
   });
+}
+
+export type AcceptOrderResult =
+  | { status: "ok"; order_id: string; accepted_at: string }
+  | { status: "order_not_found" }
+  | { status: "already_accepted" }
+  | { status: "order_draft" }
+  | { status: "order_cancelled" }
+  | { status: "order_locked" };
+
+/**
+ * C24c/C24d：店员点「接单」（后台手动操作，不给 AI 工具、不给外部接口）。
+ * - 窗内 `confirmed` → 立刻变 `submitted` 并写 accepted_at（店员接了顾客就不能再改，和自动送厨房一样）；
+ * - `submitted` 且没接过 → 写 accepted_at；
+ * - 已接过 → already_accepted；草稿 → order_draft；已取消 → order_cancelled；已在做 / 已上菜 → order_locked。
+ * 行锁 + 条件更新，两人同时点只有一个成功。
+ */
+export async function acceptOrder(
+  db: Db,
+  orderId: string,
+  restaurantId: string,
+  now: Date = new Date(),
+): Promise<AcceptOrderResult> {
+  if (!UUID_PATTERN.test(orderId)) {
+    return { status: "order_not_found" };
+  }
+
+  await promoteExpiredConfirmed(db, { orderId }, now);
+
+  return db.transaction(async (tx): Promise<AcceptOrderResult> => {
+    const [row] = await tx
+      .select({ id: orders.id, status: orders.status, acceptedAt: orders.acceptedAt })
+      .from(orders)
+      // 只认本店的单：别家的单当作不存在（404）
+      .where(and(eq(orders.id, orderId), eq(orders.restaurantId, restaurantId)))
+      .for("update")
+      .limit(1);
+
+    if (!row) return { status: "order_not_found" };
+    if (row.acceptedAt) return { status: "already_accepted" };
+    if (row.status === "draft") return { status: "order_draft" };
+    if (row.status === "cancelled") return { status: "order_cancelled" };
+    if (row.status !== "confirmed" && row.status !== "submitted") return { status: "order_locked" };
+
+    const [updated] = await tx
+      .update(orders)
+      .set(
+        row.status === "confirmed"
+          ? { status: "submitted", submittedAt: now, acceptedAt: now }
+          : { acceptedAt: now },
+      )
+      .where(and(eq(orders.id, orderId), eq(orders.status, row.status), isNull(orders.acceptedAt)))
+      .returning({ id: orders.id });
+
+    if (!updated) return { status: "already_accepted" };
+    return { status: "ok", order_id: updated.id, accepted_at: now.toISOString() };
+  });
+}
+
+export type StaffCancelResult =
+  | { status: "ok"; order_id: string; cancelled_at: string }
+  | { status: "order_not_found" }
+  | { status: "order_draft" }
+  | { status: "order_cancelled" }
+  | { status: "order_locked" };
+
+/**
+ * C24d：店员手动取消（必须带原因，后台二次确认后才发请求）。
+ * 只能取消还没到 ready / served 的单；按 C23b 规则退份数（复用 releaseStockForOrder）。
+ */
+export async function cancelOrderByStaff(
+  db: Db,
+  orderId: string,
+  restaurantId: string,
+  reason: string,
+  now: Date = new Date(),
+): Promise<StaffCancelResult> {
+  if (!UUID_PATTERN.test(orderId)) {
+    return { status: "order_not_found" };
+  }
+
+  const cleanReason = (normalizeNote(reason) ?? "").slice(0, 100);
+
+  return db.transaction(async (tx): Promise<StaffCancelResult> => {
+    const [row] = await tx
+      .select({
+        id: orders.id,
+        restaurantId: orders.restaurantId,
+        status: orders.status,
+        stockDate: orders.stockDate,
+      })
+      .from(orders)
+      // 只认本店的单：别家的单当作不存在（404）
+      .where(and(eq(orders.id, orderId), eq(orders.restaurantId, restaurantId)))
+      .for("update")
+      .limit(1);
+
+    if (!row) return { status: "order_not_found" };
+    // 草稿还是顾客自己的购物车，店员不能取消
+    if (row.status === "draft") return { status: "order_draft" };
+    if (row.status === "cancelled") return { status: "order_cancelled" };
+    if (row.status === "ready" || row.status === "served") return { status: "order_locked" };
+
+    const lines = await loadOrderLines(tx as unknown as Db, row.id);
+
+    // 确认过的单按当初那一天退回份数
+    if (row.stockDate && lines.length > 0) {
+      await releaseStockForOrder(
+        tx as unknown as Db,
+        row.restaurantId,
+        lines.map((line) => ({ itemId: line.menuItemId, quantity: line.quantity })),
+        row.stockDate,
+        now,
+      );
+    }
+
+    const [updated] = await tx
+      .update(orders)
+      .set({
+        status: "cancelled",
+        cancelledAt: now,
+        cancelledBy: "staff",
+        staffCancelReason: cleanReason === "" ? null : cleanReason,
+      })
+      .where(and(eq(orders.id, row.id), eq(orders.status, row.status)))
+      .returning({ id: orders.id });
+
+    if (!updated) return { status: "order_locked" };
+    return { status: "ok", order_id: updated.id, cancelled_at: now.toISOString() };
+  });
+}
+
+export const ADMIN_ORDER_STAGE_FILTERS = [
+  "all",
+  "pending_staff",
+  "accepted",
+  "preparing",
+  "served",
+  "cancelled",
+] as const;
+export type AdminOrderStageFilter = (typeof ADMIN_ORDER_STAGE_FILTERS)[number];
+
+export type AdminOrderRow = Omit<KitchenOrderRow, "status"> & {
+  status: OrderView["status"];
+  stage: CustomerOrderStage;
+  stage_label: string;
+  accepted_at: string | null;
+  cancelled_by: "customer" | "staff" | null;
+  staff_cancel_reason: string | null;
+  items_subtotal_cents: number;
+  service_fee_cents: number;
+  tax_cents: number;
+};
+
+/** 把用户输入的搜索词转成 LIKE 前缀（转义 % _ \） */
+function likeEscape(value: string): string {
+  return value.replace(/[\\%_]/g, (ch) => `\\${ch}`);
+}
+
+/**
+ * C24d：后台订单列表（筛选 / 搜索 / 分页），按创建时间倒序。不含草稿。
+ * q：桌号前缀，或单号前缀 / 末尾（后台显示的是末 6 位）。
+ */
+export async function listAdminOrders(
+  db: Db,
+  options: {
+    status?: AdminOrderStageFilter;
+    q?: string;
+    page?: number;
+    pageSize?: number;
+    restaurantId?: string;
+  },
+  now: Date = new Date(),
+): Promise<{ orders: AdminOrderRow[]; total: number; page: number; pageSize: number }> {
+  await promoteExpiredConfirmed(db, options.restaurantId ? { restaurantId: options.restaurantId } : {}, now);
+
+  const page = Math.max(1, Math.floor(options.page ?? 1));
+  const pageSize = Math.min(50, Math.max(1, Math.floor(options.pageSize ?? 20)));
+  const filters: SQL[] = [ne(orders.status, "draft")];
+
+  if (options.restaurantId) filters.push(eq(orders.restaurantId, options.restaurantId));
+
+  switch (options.status ?? "all") {
+    case "pending_staff":
+      filters.push(
+        or(
+          eq(orders.status, "confirmed"),
+          and(eq(orders.status, "submitted"), isNull(orders.acceptedAt)),
+        ) as SQL,
+      );
+      break;
+    case "accepted":
+      filters.push(and(eq(orders.status, "submitted"), isNotNull(orders.acceptedAt)) as SQL);
+      break;
+    case "preparing":
+      filters.push(eq(orders.status, "preparing"));
+      break;
+    case "served":
+      filters.push(inArray(orders.status, ["ready", "served"]));
+      break;
+    case "cancelled":
+      filters.push(eq(orders.status, "cancelled"));
+      break;
+    default:
+      break;
+  }
+
+  const q = (options.q ?? "").trim().toLowerCase();
+  if (q) {
+    const pattern = likeEscape(q);
+    filters.push(
+      or(
+        sql`lower(${tables.label}) like ${`${pattern}%`}`,
+        sql`${orders.id}::text like ${`${pattern}%`}`,
+        sql`${orders.id}::text like ${`%${pattern}`}`,
+      ) as SQL,
+    );
+  }
+
+  const where = and(...filters);
+  const [countRow] = await db
+    .select({ total: sql<number>`count(*)::int` })
+    .from(orders)
+    .leftJoin(tables, eq(tables.id, orders.tableId))
+    .where(where);
+
+  const rows = await db
+    .select({
+      id: orders.id,
+      status: orders.status,
+      submittedAt: orders.submittedAt,
+      totalCents: orders.totalCents,
+      itemsSubtotalCents: orders.itemsSubtotalCents,
+      taxCents: orders.taxCents,
+      serviceFeeCents: orders.serviceFeeCents,
+      partySize: orders.partySize,
+      sessionId: orders.sessionId,
+      restaurantId: orders.restaurantId,
+      tableLabel: tables.label,
+      acceptedAt: orders.acceptedAt,
+      cancelledBy: orders.cancelledBy,
+      staffCancelReason: orders.staffCancelReason,
+    })
+    .from(orders)
+    .leftJoin(tables, eq(tables.id, orders.tableId))
+    .where(where)
+    .orderBy(desc(orders.createdAt), desc(orders.id))
+    .limit(pageSize)
+    .offset((page - 1) * pageSize);
+
+  const itemsByOrder = new Map<string, KitchenOrderItem[]>();
+  for (const row of rows) {
+    itemsByOrder.set(row.id, (await loadOrderLines(db, row.id)).map(kitchenLineEntry));
+  }
+
+  return {
+    total: countRow?.total ?? 0,
+    page,
+    pageSize,
+    orders: rows.map((row) => ({
+      id: row.id,
+      status: row.status,
+      submitted_at: row.submittedAt ? row.submittedAt.toISOString() : null,
+      total_cents: row.totalCents,
+      party_size: row.partySize,
+      session_id: row.sessionId,
+      restaurant_id: row.restaurantId,
+      order_id_tail: row.id.slice(-6),
+      table_label: row.tableLabel ?? null,
+      items: itemsByOrder.get(row.id) ?? [],
+      stage: customerOrderStage(row) ?? "pending_staff",
+      stage_label: customerStageLabel(row) ?? CUSTOMER_STAGE_LABEL_ZH.pending_staff,
+      accepted_at: row.acceptedAt ? row.acceptedAt.toISOString() : null,
+      cancelled_by: row.cancelledBy === "staff" || row.cancelledBy === "customer" ? row.cancelledBy : null,
+      staff_cancel_reason: row.staffCancelReason ?? null,
+      items_subtotal_cents: row.itemsSubtotalCents ?? row.totalCents,
+      service_fee_cents: row.serviceFeeCents,
+      tax_cents: row.taxCents,
+    })),
+  };
+}
+
+/** C24a：顾客页购物车下单的结果（HTTP 层再翻成状态码） */
+export type CartDraftResult =
+  | { status: "ok"; order: OrderView }
+  | { status: "order_locked" }
+  | { status: "invalid_request"; details?: unknown }
+  | { status: "item_unavailable"; item_ids?: string[]; details?: unknown }
+  | { status: "sold_out"; details?: unknown }
+  | { status: "not_enough_left"; details?: unknown };
+
+/** C24a：购物车每一行（**没有价格字段**；路由层 additionalProperties: false 挡住多余字段） */
+export type CartLineArg = DraftLineArg;
+
+/**
+ * C24a：顾客页「去下单」—— 用购物车**建草稿或整单替换草稿**，不是正式单。
+ *
+ * - 复用 `createDraftOrder` / `updateDraftOrder`（同一套校验与 `evaluateLineItems` 算价），金额只由服务器算；
+ * - 只能替换 **draft**：本桌已有已确认（含窗内）单 → `order_locked`（让顾客去聊天里改或找服务员）；
+ * - 顾客还得在草稿卡上点「确认下单」才算数。
+ */
+export async function replaceDraftFromCart(
+  db: Db,
+  context: ToolContext,
+  args: { items: CartLineArg[]; party_size?: number },
+  now: Date = new Date(),
+): Promise<CartDraftResult> {
+  await promoteExpiredConfirmed(db, { sessionId: context.sessionId }, now);
+
+  const [existing] = await db
+    .select({ id: orders.id, status: orders.status, partySize: orders.partySize })
+    .from(orders)
+    .where(
+      and(eq(orders.sessionId, context.sessionId), inArray(orders.status, ["draft", "confirmed"])),
+    )
+    .orderBy(asc(orders.createdAt))
+    .limit(2);
+
+  const [confirmedRow] = await db
+    .select({ id: orders.id })
+    .from(orders)
+    .where(and(eq(orders.sessionId, context.sessionId), eq(orders.status, "confirmed")))
+    .limit(1);
+
+  // 已确认（窗内也算）的单不许被购物车覆盖：改单要走聊天（会退回草稿重新确认）或找服务员
+  if (confirmedRow && existing?.status !== "draft") {
+    return { status: "order_locked" };
+  }
+
+  const hasDraft = existing?.status === "draft";
+  const outcome = hasDraft
+    ? await updateDraftOrder(db, context, { items: args.items }, now)
+    : await createDraftOrder(
+        db,
+        context,
+        { party_size: args.party_size ?? 1, items: args.items },
+        now,
+      );
+
+  if (outcome.kind === "ok") {
+    let view = outcome.data as OrderView;
+
+    // 已有草稿时顺手更新人数（人数不影响金额）
+    if (hasDraft && args.party_size !== undefined && existing && args.party_size !== existing.partySize) {
+      await db.update(orders).set({ partySize: args.party_size }).where(eq(orders.id, view.id));
+      const reloaded = await loadDraftOrder(db, context.sessionId);
+      if (reloaded) {
+        view = reloaded;
+      }
+    }
+
+    return { status: "ok", order: stripToolOnlyFields(view) };
+  }
+
+  const code = "errorCode" in outcome ? outcome.errorCode : undefined;
+  const details = "details" in outcome ? outcome.details : undefined;
+
+  if (outcome.kind === "bad_args" || code === "spice_not_allowed") {
+    return { status: "invalid_request", details };
+  }
+
+  if (code === "sold_out") {
+    return { status: "sold_out", details };
+  }
+
+  if (code === "not_enough_left") {
+    return { status: "not_enough_left", details };
+  }
+
+  if (code === "order_locked" || code === "confirm_pending" || code === "draft_exists") {
+    return { status: "order_locked" };
+  }
+
+  // item_not_found / option_not_found / item_not_available_now（C24b）都算「现在点不了」
+  return { status: "item_unavailable", details };
+}
+
+/** updateDraftOrder 在「窗内已确认单退回草稿」时会多带字段；购物车接口只回订单视图 */
+function stripToolOnlyFields(view: OrderView): OrderView {
+  const { reconfirm_required: _r, previous_total_cents: _p, ...rest } = view as OrderView & {
+    reconfirm_required?: unknown;
+    previous_total_cents?: unknown;
+  };
+  return rest as OrderView;
 }

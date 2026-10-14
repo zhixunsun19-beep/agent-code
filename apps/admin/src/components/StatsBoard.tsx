@@ -27,7 +27,52 @@ type Stats = {
   avg_ticket_cents: number | null;
   staff_request_count: number;
   top_items: Array<{ name: string; quantity: number }>;
+  /** C24e：今天（北京时间）营业看板；老接口没有时不显示卡片 */
+  today_revenue_cents?: number;
+  today_order_count?: number;
+  pending_staff_count?: number;
+  top5_items?: Array<{ name: string; quantity: number }>;
 };
+
+/** C24e：看板 30 秒自动刷新 */
+export const STATS_POLL_MS = 30_000;
+
+/** C24e：4 张数字卡片（不加图表库） */
+function TodayCards({ stats }: { stats: Stats }) {
+  if (stats.today_revenue_cents === undefined) return null;
+  const top = stats.top5_items ?? [];
+  return (
+    <div className="mb-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4" aria-label="今日营业看板">
+      <div className="rounded border border-zinc-700 p-4" data-testid="card-revenue">
+        <p className="text-xs text-zinc-400">今日营业额</p>
+        <p className="mt-1 text-2xl font-semibold text-zinc-50">{formatYuan(stats.today_revenue_cents)} 元</p>
+        <p className="mt-1 text-xs text-zinc-500">只算已接单</p>
+      </div>
+      <div className="rounded border border-zinc-700 p-4" data-testid="card-orders">
+        <p className="text-xs text-zinc-400">今日订单数</p>
+        <p className="mt-1 text-2xl font-semibold text-zinc-50">{stats.today_order_count ?? 0}</p>
+      </div>
+      <div className="rounded border border-zinc-700 p-4" data-testid="card-pending">
+        <p className="text-xs text-zinc-400">待店员确认</p>
+        <p className="mt-1 text-2xl font-semibold text-amber-300">{stats.pending_staff_count ?? 0}</p>
+      </div>
+      <div className="rounded border border-zinc-700 p-4" data-testid="card-top5">
+        <p className="text-xs text-zinc-400">今日热销前 5</p>
+        {top.length === 0 ? (
+          <p className="mt-1 text-sm text-zinc-500">暂无</p>
+        ) : (
+          <ol className="mt-1 space-y-0.5 text-sm text-zinc-100">
+            {top.map((item, index) => (
+              <li key={item.name}>
+                {index + 1}. {item.name} × {item.quantity}
+              </li>
+            ))}
+          </ol>
+        )}
+      </div>
+    </div>
+  );
+}
 
 function formatRate(value: number | null): string {
   if (value === null) {
@@ -110,6 +155,11 @@ export function StatsBoard() {
       return;
     }
     void load(token, range);
+    // C24e：30 秒自动刷新
+    const timer = setInterval(() => {
+      void load(token, range);
+    }, STATS_POLL_MS);
+    return () => clearInterval(timer);
   }, [token, range, load]);
 
   function handleSaveToken(event: FormEvent) {
@@ -186,6 +236,7 @@ export function StatsBoard() {
 
       {stats ? (
         <>
+          <TodayCards stats={stats} />
           <div className="mb-4 grid gap-3 sm:grid-cols-3">
             <TargetChip
               label="互动率"

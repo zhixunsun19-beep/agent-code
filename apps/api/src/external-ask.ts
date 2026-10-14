@@ -40,17 +40,29 @@ export function createReadonlyToolRegistry(db: Db): ToolRegistry {
       description: "查询本店当前在售完整菜单。",
       inputSchema: { type: "object", properties: {}, additionalProperties: false },
       execute: async (_args, context) => {
-        const menu = await getRestaurantMenu(db, context.restaurantId, { soldOut: "exclude" });
-        if (!menu) {
+        // C24b：不在供应时间的分类不给模型，只附名字
+        const fullMenu = await getRestaurantMenu(db, context.restaurantId, {
+          soldOut: "exclude",
+          outOfHours: "exclude",
+        });
+        if (!fullMenu) {
           throw new Error("menu missing");
         }
+        const { notServingNow, ...menu } = fullMenu;
         // C23b：今天卖完的菜名单独附一份（只给名字）
         const soldOutToday = await listSoldOutTodayNames(
           db,
           context.restaurantId,
           stockBusinessDate(),
         );
-        return { kind: "ok", data: { ...menu, sold_out_today: soldOutToday } };
+        return {
+          kind: "ok",
+          data: {
+            ...menu,
+            sold_out_today: soldOutToday,
+            ...(notServingNow && notServingNow.length > 0 ? { not_serving_now: notServingNow } : {}),
+          },
+        };
       },
     },
     {

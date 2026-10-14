@@ -20,7 +20,8 @@ export type KitchenOrderStatus = "submitted" | "preparing" | "ready" | "served";
 
 export type KitchenOrder = {
   id: string;
-  status: KitchenOrderStatus;
+  /** C24d：筛选列表里还会出现 confirmed / cancelled */
+  status: KitchenOrderStatus | "confirmed" | "cancelled";
   submitted_at: string | null;
   total_cents: number;
   party_size: number;
@@ -29,7 +30,46 @@ export type KitchenOrder = {
   order_id_tail: string;
   table_label: string | null;
   items: KitchenOrderItem[];
+  /** C24c：店员接单时间（null = 待店员确认）；老接口没有这个字段时按已接单处理 */
+  accepted_at?: string | null;
+  /** C24d：筛选列表才有 */
+  stage?: string;
+  stage_label?: string;
+  cancelled_by?: "customer" | "staff" | null;
+  staff_cancel_reason?: string | null;
+  items_subtotal_cents?: number;
+  service_fee_cents?: number;
+  tax_cents?: number;
 };
+
+/** C24d：后台订单筛选 —— kitchen = 旧视图（不带参数，进行中的厨房单） */
+export const ORDER_FILTERS = [
+  { key: "kitchen", label: "厨房进行中" },
+  { key: "all", label: "全部" },
+  { key: "pending_staff", label: "待确认" },
+  { key: "accepted", label: "已接单" },
+  { key: "preparing", label: "制作中" },
+  { key: "served", label: "已上菜" },
+  { key: "cancelled", label: "已取消" },
+] as const;
+
+export type OrderFilterKey = (typeof ORDER_FILTERS)[number]["key"];
+
+export const ORDERS_PAGE_SIZE = 20;
+
+/** C24d：拼订单列表地址；默认视图（厨房、无搜索、第 1 页）保持旧地址不带参数 */
+export function ordersListUrl(filter: OrderFilterKey, q: string, page: number): string {
+  const query = q.trim();
+  if (filter === "kitchen" && query === "" && page <= 1) {
+    return "/api/admin/orders";
+  }
+  const params = new URLSearchParams();
+  params.set("status", filter === "kitchen" ? "all" : filter);
+  if (query) params.set("q", query.slice(0, 40));
+  params.set("page", String(Math.max(1, page)));
+  params.set("pageSize", String(ORDERS_PAGE_SIZE));
+  return `/api/admin/orders?${params.toString()}`;
+}
 
 export type StaffRequestRow = {
   id: string;
@@ -58,6 +98,8 @@ export type KitchenBoardRow = {
   kitchen_label: string;
   submitted_at: string | null;
   kitchen_updated_at: string | null;
+  /** C24c：整单是否已被店员接单（false → 按钮不可点） */
+  accepted?: boolean;
 };
 
 export const KITCHEN_ITEM_LABEL: Record<KitchenItemStatus, string> = {

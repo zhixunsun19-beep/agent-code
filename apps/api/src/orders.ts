@@ -6,9 +6,50 @@ import {
   cancelOrderByCustomer,
   confirmDraftOrder,
   loadCustomerOrderView,
+  loadCancelledOrders,
+  loadSessionOrderStatus,
   loadSubmittedOrders,
+  replaceDraftFromCart,
   submitOrder,
+  type CartLineArg,
 } from "./order";
+
+/**
+ * C24a：顾客页购物车「去下单」的请求体规则。**每一层 additionalProperties: false，没有任何价格字段**——
+ * 带 price_cents / unit_price_cents / total_cents / status 之类一律 400。
+ */
+const CART_ITEMS_BODY_SCHEMA = {
+  type: "object",
+  required: ["items"],
+  additionalProperties: false,
+  properties: {
+    party_size: { type: "integer", minimum: 1, maximum: 20 },
+    items: {
+      type: "array",
+      minItems: 1,
+      maxItems: 20,
+      items: {
+        type: "object",
+        required: ["item_id", "quantity"],
+        additionalProperties: false,
+        properties: {
+          item_id: { type: "string", minLength: 1, maxLength: 64 },
+          quantity: { type: "integer", minimum: 1, maximum: 10 },
+          variant_id: { type: "string", minLength: 1, maxLength: 64 },
+          spice_level: { type: "integer", minimum: 0, maximum: 3 },
+          addon_ids: {
+            type: "array",
+            maxItems: 5,
+            uniqueItems: true,
+            items: { type: "string", minLength: 1, maxLength: 64 },
+          },
+          // 超过 50 字直接 400（不偷偷截断）；控制字符和 < > 由服务器清洗
+          note: { type: "string", maxLength: 50 },
+        },
+      },
+    },
+  },
+} as const;
 
 /** 确认/提交请求体只能是「没带内容」或正好是 {}；带任何字段都不行（价格、菜品、状态一律不由客户端说了算） */
 function isEmptyConfirmBody(body: unknown): boolean {
@@ -45,7 +86,88 @@ export function registerOrderRoutes(app: FastifyInstance, options: { db: Db }): 
       const now = new Date();
       const draftOrder = await loadCustomerOrderView(db, result.context.sessionId, now);
       const submittedOrders = await loadSubmittedOrders(db, result.context.sessionId, now);
-      reply.send({ draft_order: draftOrder, submitted_orders: submittedOrders });
+      const cancelledOrders = await loadCancelledOrders(db, result.context.sessionId, now);
+      reply.send({ draft_order: draftOrder, submitted_orders: submittedOrders, cancelled_orders: cancelledOrders });
+    },
+  );
+
+  // C24c：顾客订单状态页 —— 只读；按 sessionId 校验，别桌 / 随机 / 非 uuid / 草稿一律 404
+  app.get<{ Params: { sessionId: string; orderId: string } }>(
+    "/api/sessions/:sessionId/orders/:orderId",
+    async (request, reply) => {
+      const result = await loadSessionContext(db, request.params.sessionId);
+
+      if (result.status === "not_found") {
+        reply.code(404).send({ error: "session_not_found" });
+        return;
+      }
+
+      if (result.status === "disabled") {
+        reply.code(410).send({ error: "code_disabled" });
+        return;
+      }
+
+      const order = await loadSessionOrderStatus(db, result.context.sessionId, request.params.orderId);
+
+      if (!order) {
+        reply.code(404).send({ error: "order_not_found" });
+        return;
+      }
+
+      reply.send({ order });
+    },
+  );
+
+  // C24a：顾客页购物车 → 建草稿 / 整单替换草稿（不是正式单，顾客还要点「确认下单」）
+  app.post<{
+    Params: { sessionId: string };
+    Body: { items: CartLineArg[]; party_size?: number };
+  }>(
+    "/api/sessions/:sessionId/draft-order/items",
+    {
+      schema: { body: CART_ITEMS_BODY_SCHEMA },
+      // 自己回 400 invalid_request，和本文件其它接口的错误形状一致
+      attachValidation: true,
+    },
+    async (request, reply) => {
+      if (request.validationError) {
+        reply.code(400).send({ error: "invalid_request" });
+        return;
+      }
+
+      const result = await loadSessionContext(db, request.params.sessionId);
+
+      if (result.status === "not_found") {
+        reply.code(404).send({ error: "session_not_found" });
+        return;
+      }
+
+      if (result.status === "disabled") {
+        reply.code(410).send({ error: "code_disabled" });
+        return;
+      }
+
+      const outcome = await replaceDraftFromCart(db, result.context, {
+        items: request.body.items,
+        ...(request.body.party_size !== undefined ? { party_size: request.body.party_size } : {}),
+      });
+
+      if (outcome.status === "ok") {
+        reply.send({ order: outcome.order });
+        return;
+      }
+
+      if (outcome.status === "invalid_request") {
+        reply.code(400).send({ error: "invalid_request" });
+        return;
+      }
+
+      if (outcome.status === "order_locked") {
+        reply.code(409).send({ error: "order_locked" });
+        return;
+      }
+
+      reply.code(409).send({ error: outcome.status, details: outcome.details ?? null });
     },
   );
 

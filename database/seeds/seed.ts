@@ -39,6 +39,8 @@ import {
 
 const ORGANIZATION_ID = 'a0000000-0000-4000-8000-000000000001';
 const RESTAURANT_ID = 'a0000000-0000-4000-8000-000000000002';
+/** C24a：川味小馆的演示电话（示例号码，打不通） */
+const SEED_RESTAURANT_PHONE = '028-8888-0000';
 
 /** 10 张桌，每张桌一一对应一个 agent 和一个启用中的码 */
 const SEATS = [
@@ -668,6 +670,8 @@ function buildRows() {
         description: '川味小馆（演示用）：麻辣鲜香，适合朋友聚餐与约会。',
         openingHours: { 'mon-sun': '11:00-22:00' },
         isOpen: true,
+        // C24a：演示电话（示例号码，不是真电话）
+        phone: SEED_RESTAURANT_PHONE,
       },
       {
         id: SUSHI_RESTAURANT_ID,
@@ -1063,6 +1067,11 @@ async function seed(db: Db): Promise<void> {
       })
       .where(eq(malls.id, row.id));
   }
+  // C24a：已有的川味小馆补上演示电话（只补还没填电话的那行，别覆盖商家改过的）
+  await db
+    .update(restaurants)
+    .set({ phone: SEED_RESTAURANT_PHONE })
+    .where(and(eq(restaurants.id, RESTAURANT_ID), sql`${restaurants.phone} IS NULL`));
   await db.insert(menuCategories).values(rows.menuCategoryRows).onConflictDoNothing();
   await db.insert(menuItems).values(rows.menuItemRows).onConflictDoNothing();
   // C23a：规格 / 加料（新行直接插）；可选辣度只补「还是 `{}`」的种子行，别覆盖商家改过的

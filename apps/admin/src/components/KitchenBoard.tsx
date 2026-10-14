@@ -314,7 +314,11 @@ function KitchenCard({
           {row.table_label ? `${row.table_label} 号桌` : "未绑桌"}
         </span>
         <span className="font-mono text-xs text-zinc-500">#{row.order_id_tail}</span>
-        <span className="text-xs text-zinc-400">{KITCHEN_ITEM_LABEL[row.kitchen_status]}</span>
+        {row.accepted === false ? (
+          <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-xs font-semibold text-amber-300">待接单</span>
+        ) : (
+          <span className="text-xs text-zinc-400">{KITCHEN_ITEM_LABEL[row.kitchen_status]}</span>
+        )}
       </div>
 
       <p className="mt-1 text-sm text-zinc-100">
@@ -324,10 +328,13 @@ function KitchenCard({
       {row.note ? <p className="text-xs text-zinc-400">备注：{row.note}</p> : null}
       <p className="mt-1 text-xs text-zinc-500">提交时间：{formatSubmittedAt(row.submitted_at)}</p>
 
+      {row.accepted === false ? (
+        <p className="mt-2 text-xs text-amber-400">待店员接单（接单后才能开始做）</p>
+      ) : null}
       {target && label ? (
         <button
           type="button"
-          disabled={busy}
+          disabled={busy || row.accepted === false}
           onClick={() => onAdvance(row)}
           className="mt-2 rounded border border-zinc-600 px-3 py-1 text-sm text-zinc-100 hover:border-zinc-400 disabled:opacity-50"
         >

@@ -9,6 +9,7 @@ import {
   readStoredToken,
   writeStoredToken,
 } from "../lib/orders";
+import { IMAGE_ACCEPT, compressImage } from "../lib/image-compress";
 
 type AdminMenuVariant = {
   id: string;
@@ -46,12 +47,38 @@ type AdminMenuItem = {
   sold_out_today: boolean;
   remaining_today: number | null;
   sold_today: number;
+  /** C24b：图片（data URL）、主色、发布开关 */
+  image?: string | null;
+  image_color?: string | null;
+  is_published?: boolean;
 };
 
 type AdminMenuCategory = {
   id: string;
   name: string;
   sort_order: number;
+  /** C24b：发布开关、供应时间（HH:MM，北京时间） */
+  is_published?: boolean;
+  available_from?: string | null;
+  available_to?: string | null;
+  serving_now?: boolean;
+};
+
+/** C24b：在数组里把第 index 个往前 / 往后挪一位（越界返回原数组） */
+export function moveInList<T>(list: T[], index: number, delta: -1 | 1): T[] {
+  const target = index + delta;
+  if (index < 0 || index >= list.length || target < 0 || target >= list.length) return list;
+  const next = list.slice();
+  const [moved] = next.splice(index, 1);
+  next.splice(target, 0, moved as T);
+  return next;
+}
+
+const PATCH_ERROR_TEXT: Record<string, string> = {
+  invalid_image: "图片格式不对（只收 jpeg / webp，且不超过约 300 KB）",
+  invalid_image_color: "主色格式不对",
+  invalid_time: "供应时间要同时填开始和结束（HH:MM）",
+  invalid_order: "排序数据过期了，请刷新后再试",
 };
 
 type EditState = {
@@ -112,6 +139,10 @@ function toOptionsEdit(item: AdminMenuItem): OptionsEdit {
   };
 }
 
+/** 菜单首次加载失败（5xx / 连接断开）时悄悄重试几次再报错 */
+const MENU_LOAD_RETRIES = 2;
+const MENU_LOAD_RETRY_MS = 1000;
+
 export function MenuBoard() {
   const [tokenInput, setTokenInput] = useState("");
   const [token, setToken] = useState<string | null>(null);
@@ -151,7 +182,7 @@ export function MenuBoard() {
 
     let cancelled = false;
 
-    async function loadMenu() {
+    async function loadMenu(attempt = 0) {
       const currentToken = tokenRef.current;
       if (!currentToken || cancelled) {
         return;
@@ -176,6 +207,11 @@ export function MenuBoard() {
         }
 
         if (!response.ok) {
+          // 开发时后端 tsx watch 重启那一两秒，转发会回 5xx：先悄悄重试，别马上报错
+          if (response.status >= 500 && attempt < MENU_LOAD_RETRIES) {
+            retryTimer = setTimeout(() => void loadMenu(attempt + 1), MENU_LOAD_RETRY_MS);
+            return;
+          }
           setErrorMessage("加载菜单失败");
           return;
         }
@@ -190,16 +226,22 @@ export function MenuBoard() {
         setNewCategoryId((prev) => prev || nextCategories[0]?.id || "");
         setErrorMessage(null);
       } catch {
-        if (!cancelled) {
-          setErrorMessage("网络异常");
+        if (cancelled) return;
+        // 连接被重置 / 回的不是 JSON：同样先重试，仍失败再提示
+        if (attempt < MENU_LOAD_RETRIES) {
+          retryTimer = setTimeout(() => void loadMenu(attempt + 1), MENU_LOAD_RETRY_MS);
+          return;
         }
+        setErrorMessage("网络异常，请稍后刷新重试");
       }
     }
 
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
     void loadMenu();
 
     return () => {
       cancelled = true;
+      if (retryTimer) clearTimeout(retryTimer);
     };
   }, [token]);
 
@@ -249,7 +291,8 @@ export function MenuBoard() {
     }
 
     if (response.status === 400) {
-      setErrorMessage("价格必须是非负整数分");
+      const errorBody = (await response.json().catch(() => ({}))) as { error?: string };
+      setErrorMessage(PATCH_ERROR_TEXT[errorBody.error ?? ""] ?? "价格必须是非负整数分");
       return null;
     }
 
@@ -262,6 +305,101 @@ export function MenuBoard() {
     setItems((prev) => prev.map((row) => (row.id === id ? payload.item : row)));
     setErrorMessage(null);
     return payload.item;
+  }
+
+  /** C24b：通用的带口令请求（401 → 清口令） */
+  async function adminSend(method: "PUT" | "PATCH", url: string, body: unknown): Promise<Response | null> {
+    const currentToken = tokenRef.current;
+    if (!currentToken) return null;
+    try {
+      const response = await fetch(url, {
+        method,
+        headers: { Authorization: `Bearer ${currentToken}`, "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      if (response.status === 401) {
+        handleClear();
+        setErrorMessage("口令错误或已失效，请重新输入");
+        return null;
+      }
+      return response;
+    } catch {
+      return null;
+    }
+  }
+
+  async function errorTextOf(response: Response | null, fallback: string): Promise<string> {
+    if (!response) return fallback;
+    const body = (await response.json().catch(() => ({}))) as { error?: string };
+    return PATCH_ERROR_TEXT[body.error ?? ""] ?? fallback;
+  }
+
+  /** C24b：分类上移 / 下移（先改界面，失败恢复原顺序并提示） */
+  async function moveCategory(index: number, delta: -1 | 1) {
+    const before = categories;
+    const next = moveInList(before, index, delta);
+    if (next === before) return;
+    setCategories(next);
+    const response = await adminSend("PUT", "/api/admin/menu/categories/order", { ids: next.map((row) => row.id) });
+    if (!response || !response.ok) {
+      setCategories(before);
+      setErrorMessage(await errorTextOf(response, "排序保存失败，已恢复原顺序"));
+      return;
+    }
+    setErrorMessage(null);
+  }
+
+  /** C24b：同一分类里的菜上移 / 下移 */
+  async function moveItem(item: AdminMenuItem, delta: -1 | 1) {
+    const before = items;
+    const siblings = before.filter((row) => row.category_id === item.category_id);
+    const index = siblings.findIndex((row) => row.id === item.id);
+    const moved = moveInList(siblings, index, delta);
+    if (moved === siblings) return;
+    let cursor = 0;
+    const next = before.map((row) => (row.category_id === item.category_id ? moved[cursor++]! : row));
+    setItems(next);
+    const response = await adminSend("PUT", `/api/admin/menu/categories/${item.category_id}/items/order`, {
+      ids: moved.map((row) => row.id),
+    });
+    if (!response || !response.ok) {
+      setItems(before);
+      setErrorMessage(await errorTextOf(response, "排序保存失败，已恢复原顺序"));
+      return;
+    }
+    setErrorMessage(null);
+  }
+
+  /** C24b：上传菜品图（浏览器里压缩 + 取主色） */
+  async function uploadImage(item: AdminMenuItem, file: File | undefined) {
+    if (!file) return;
+    try {
+      const { dataUrl, color } = await compressImage(file, "item");
+      await patchItem(item.id, { image: dataUrl, ...(color ? { image_color: color } : {}) });
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : "图片处理失败");
+    }
+  }
+
+  async function removeImage(item: AdminMenuItem) {
+    await patchItem(item.id, { image: null, image_color: null });
+  }
+
+  async function toggleItemPublished(item: AdminMenuItem) {
+    await patchItem(item.id, { is_published: item.is_published === false });
+  }
+
+  async function patchCategory(category: AdminMenuCategory, body: Record<string, unknown>) {
+    const response = await adminSend("PATCH", `/api/admin/menu/categories/${category.id}`, body);
+    if (!response || !response.ok) {
+      setErrorMessage(await errorTextOf(response, "分类保存失败"));
+      return;
+    }
+    const payload = (await response.json().catch(() => ({}))) as { category?: AdminMenuCategory };
+    setCategories((prev) =>
+      prev.map((row) => (row.id === category.id ? { ...row, ...(payload.category ?? body) } : row)),
+    );
+    setErrorMessage(null);
   }
 
   async function toggleAvailable(item: AdminMenuItem) {
@@ -376,12 +514,17 @@ export function MenuBoard() {
         return;
       }
 
-      const payload = (await response.json()) as { item: AdminMenuItem };
-      setItems((prev) => prev.map((row) => (row.id === payload.item.id ? payload.item : row)));
-      setOptionsEdit(toOptionsEdit(payload.item));
+      const payload = (await response.json().catch(() => ({}))) as { item?: AdminMenuItem };
+      if (!payload.item) {
+        setErrorMessage("保存选项失败");
+        return;
+      }
+      const saved = payload.item;
+      setItems((prev) => prev.map((row) => (row.id === saved.id ? saved : row)));
+      setOptionsEdit(toOptionsEdit(saved));
       setErrorMessage(null);
     } catch {
-      setErrorMessage("网络异常");
+      setErrorMessage("网络异常，请稍后重试");
     }
   }
 
@@ -418,12 +561,17 @@ export function MenuBoard() {
         return null;
       }
 
-      const payload = (await response.json()) as { item: AdminMenuItem };
-      setItems((prev) => prev.map((row) => (row.id === itemId ? payload.item : row)));
+      const payload = (await response.json().catch(() => ({}))) as { item?: AdminMenuItem };
+      if (!payload.item) {
+        setErrorMessage("保存失败");
+        return null;
+      }
+      const saved = payload.item;
+      setItems((prev) => prev.map((row) => (row.id === itemId ? saved : row)));
       setErrorMessage(null);
-      return payload.item;
+      return saved;
     } catch {
-      setErrorMessage("网络异常");
+      setErrorMessage("网络异常，请稍后重试");
       return null;
     }
   }
@@ -602,6 +750,26 @@ export function MenuBoard() {
         </button>
       </form>
 
+      <section className="mb-6 rounded border border-zinc-800 p-4" aria-label="分类管理">
+        <h2 className="mb-3 text-sm font-medium text-zinc-100">分类（顺序 / 发布 / 供应时间，北京时间）</h2>
+        <ul className="flex flex-col gap-2">
+          {categories.map((category, index) => (
+            <CategoryRow
+              key={category.id}
+              category={category}
+              first={index === 0}
+              last={index === categories.length - 1}
+              onMove={(delta) => {
+                void moveCategory(index, delta);
+              }}
+              onPatch={(body) => {
+                void patchCategory(category, body);
+              }}
+            />
+          ))}
+        </ul>
+      </section>
+
       <div className="overflow-x-auto">
         <table className="w-full text-left text-sm text-zinc-200">
           <thead className="text-zinc-500">
@@ -633,8 +801,25 @@ export function MenuBoard() {
                     </div>
                   ) : (
                     <div>
+                      {item.image ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={item.image}
+                          alt={`${item.name} 图片`}
+                          className="mb-2 h-16 w-16 rounded object-cover"
+                        />
+                      ) : item.image_color ? (
+                        <span
+                          aria-hidden
+                          className="mb-2 block h-16 w-16 rounded"
+                          style={{ backgroundColor: item.image_color }}
+                        />
+                      ) : null}
                       <p className="font-medium text-zinc-50">
                         {item.name}
+                        {item.is_published === false ? (
+                          <span className="ml-2 rounded bg-zinc-800 px-1.5 py-0.5 text-xs text-zinc-400">未发布</span>
+                        ) : null}
                         {item.sold_out_today ? (
                           <span className="ml-2 rounded bg-amber-900/60 px-1.5 py-0.5 text-xs text-amber-300">
                             今日售罄
@@ -702,6 +887,59 @@ export function MenuBoard() {
                         编辑
                       </button>
                     )}
+                    <button
+                      type="button"
+                      aria-label={`上移 ${item.name}`}
+                      onClick={() => {
+                        void moveItem(item, -1);
+                      }}
+                      className="rounded border border-zinc-600 px-2 py-1 text-xs"
+                    >
+                      上移
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`下移 ${item.name}`}
+                      onClick={() => {
+                        void moveItem(item, 1);
+                      }}
+                      className="rounded border border-zinc-600 px-2 py-1 text-xs"
+                    >
+                      下移
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void toggleItemPublished(item);
+                      }}
+                      className="rounded border border-zinc-600 px-2 py-1 text-xs"
+                    >
+                      {item.is_published === false ? "发布" : "取消发布"}
+                    </button>
+                    <label className="cursor-pointer rounded border border-zinc-600 px-2 py-1 text-xs">
+                      {item.image ? "换图" : "上传图片"}
+                      <input
+                        type="file"
+                        accept={IMAGE_ACCEPT}
+                        aria-label={`上传图片 ${item.name}`}
+                        className="sr-only"
+                        onChange={(event) => {
+                          void uploadImage(item, event.target.files?.[0]);
+                          event.target.value = "";
+                        }}
+                      />
+                    </label>
+                    {item.image ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void removeImage(item);
+                        }}
+                        className="rounded border border-zinc-600 px-2 py-1 text-xs"
+                      >
+                        删除图片
+                      </button>
+                    ) : null}
                     <button
                       type="button"
                       onClick={() => setOptionsEdit(toOptionsEdit(item))}
@@ -1036,5 +1274,93 @@ export function MenuBoard() {
         </section>
       ) : null}
     </main>
+  );
+}
+
+/** C24b：一行分类 —— 上移 / 下移、发布开关、供应时间 */
+function CategoryRow({
+  category,
+  first,
+  last,
+  onMove,
+  onPatch,
+}: {
+  category: AdminMenuCategory;
+  first: boolean;
+  last: boolean;
+  onMove: (delta: -1 | 1) => void;
+  onPatch: (body: Record<string, unknown>) => void;
+}) {
+  const [from, setFrom] = useState(category.available_from ?? "");
+  const [to, setTo] = useState(category.available_to ?? "");
+
+  return (
+    <li className="flex flex-wrap items-center gap-2 text-sm text-zinc-200">
+      <span className="min-w-20 font-medium text-zinc-50">{category.name}</span>
+      {category.is_published === false ? <span className="text-xs text-zinc-500">未发布</span> : null}
+      <button
+        type="button"
+        aria-label={`上移分类 ${category.name}`}
+        disabled={first}
+        onClick={() => onMove(-1)}
+        className="rounded border border-zinc-600 px-2 py-0.5 text-xs disabled:opacity-40"
+      >
+        上移
+      </button>
+      <button
+        type="button"
+        aria-label={`下移分类 ${category.name}`}
+        disabled={last}
+        onClick={() => onMove(1)}
+        className="rounded border border-zinc-600 px-2 py-0.5 text-xs disabled:opacity-40"
+      >
+        下移
+      </button>
+      <button
+        type="button"
+        onClick={() => onPatch({ is_published: category.is_published === false })}
+        className="rounded border border-zinc-600 px-2 py-0.5 text-xs"
+      >
+        {category.is_published === false ? "发布分类" : "取消发布分类"}
+      </button>
+      <label className="flex items-center gap-1 text-xs text-zinc-400">
+        供应
+        <input
+          type="time"
+          aria-label={`${category.name} 开始供应`}
+          value={from}
+          onChange={(event) => setFrom(event.target.value)}
+          className="rounded border border-zinc-700 bg-zinc-900 px-1 py-0.5 text-zinc-50"
+        />
+        –
+        <input
+          type="time"
+          aria-label={`${category.name} 结束供应`}
+          value={to}
+          onChange={(event) => setTo(event.target.value)}
+          className="rounded border border-zinc-700 bg-zinc-900 px-1 py-0.5 text-zinc-50"
+        />
+      </label>
+      <button
+        type="button"
+        onClick={() => onPatch({ available_from: from || null, available_to: to || null })}
+        className="rounded border border-zinc-600 px-2 py-0.5 text-xs"
+      >
+        保存供应时间
+      </button>
+      {from || to ? (
+        <button
+          type="button"
+          onClick={() => {
+            setFrom("");
+            setTo("");
+            onPatch({ available_from: null, available_to: null });
+          }}
+          className="rounded border border-zinc-700 px-2 py-0.5 text-xs text-zinc-400"
+        >
+          全天供应
+        </button>
+      ) : null}
+    </li>
   );
 }
