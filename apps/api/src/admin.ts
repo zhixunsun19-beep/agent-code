@@ -15,7 +15,7 @@ import { registerAdminReservationOnScope } from "./admin-reservations";
 import { registerAdminRestaurantRoutes } from "./admin-restaurant";
 import { registerAdminStatsRoutes } from "./admin-stats";
 import { registerAdminTableRoutes } from "./admin-tables";
-import { advanceOrderProgress, listKitchenOrders } from "./order";
+import { acceptOrder, advanceOrderProgress, listKitchenOrders } from "./order";
 import { registerQrRoutes } from "./qr";
 import { registerAdminStaffRoutes } from "./staff";
 
@@ -530,7 +530,42 @@ export function registerAdminRoutes(app: FastifyInstance, options: AdminOptions)
             return;
           }
 
+          if (result.status === "not_accepted") {
+            reply.code(409).send({ error: "not_accepted" });
+            return;
+          }
+
           reply.send({ order: result.order });
+        },
+      );
+
+      // C24c：店员手动点「接单」（只有后台口令能调，AI 工具没有这个能力）
+      scope.post<{ Params: { orderId: string } }>(
+        "/orders/:orderId/accept",
+        {
+          schema: {
+            params: {
+              type: "object",
+              required: ["orderId"],
+              additionalProperties: false,
+              properties: { orderId: { type: "string", format: "uuid" } },
+            },
+          },
+        },
+        async (request, reply) => {
+          const result = await acceptOrder(db, request.params.orderId);
+
+          if (result.status === "order_not_found") {
+            reply.code(404).send({ error: "order_not_found" });
+            return;
+          }
+
+          if (result.status !== "ok") {
+            reply.code(409).send({ error: result.status });
+            return;
+          }
+
+          reply.send({ order_id: result.order_id, accepted_at: result.accepted_at });
         },
       );
     },

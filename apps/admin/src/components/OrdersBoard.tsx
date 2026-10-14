@@ -234,7 +234,8 @@ export function OrdersBoard() {
       }
 
       if (response.status === 409) {
-        setErrorMessage("进度不能跳级或回退");
+        const errorBody = (await response.json().catch(() => ({}))) as { error?: string };
+        setErrorMessage(errorBody.error === "not_accepted" ? "请先点「接单」" : "进度不能跳级或回退");
         return;
       }
 
@@ -249,6 +250,44 @@ export function OrdersBoard() {
       }
     } catch {
       setErrorMessage("推进进度失败");
+    } finally {
+      setProgressingId(null);
+    }
+  }
+
+  /** C24c：店员手动点「接单」 */
+  async function handleAccept(orderId: string) {
+    const currentToken = tokenRef.current;
+    if (!currentToken || progressingId) {
+      return;
+    }
+
+    setProgressingId(orderId);
+
+    try {
+      const response = await fetch(`/api/admin/orders/${orderId}/accept`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${currentToken}` },
+      });
+
+      if (response.status === 401) {
+        handleClear();
+        setErrorMessage("口令错误或已失效，请重新输入");
+        return;
+      }
+
+      if (!response.ok) {
+        setErrorMessage(response.status === 409 ? "这单已接单或还不能接" : "接单失败");
+        return;
+      }
+
+      const body = (await response.json()) as { accepted_at?: string };
+      setOrders((prev) =>
+        prev.map((row) => (row.id === orderId ? { ...row, accepted_at: body.accepted_at ?? new Date().toISOString() } : row)),
+      );
+      setErrorMessage(null);
+    } catch {
+      setErrorMessage("接单失败");
     } finally {
       setProgressingId(null);
     }
@@ -361,6 +400,7 @@ export function OrdersBoard() {
               isNew={newIds.has(order.id)}
               busy={progressingId === order.id}
               onProgress={handleProgress}
+              onAccept={handleAccept}
             />
           ))}
           {servedOrders.map((order) => (
@@ -371,6 +411,7 @@ export function OrdersBoard() {
               busy={false}
               dimmed
               onProgress={handleProgress}
+              onAccept={handleAccept}
             />
           ))}
         </ul>
@@ -401,14 +442,17 @@ function OrderCard({
   busy,
   dimmed = false,
   onProgress,
+  onAccept,
 }: {
   order: KitchenOrder;
   isNew: boolean;
   busy: boolean;
   dimmed?: boolean;
   onProgress: (orderId: string, next: "preparing" | "ready" | "served") => void;
+  onAccept?: (orderId: string) => void;
 }) {
-  const next = nextProgressStatus(order.status);
+  const needsAccept = order.status === "submitted" && order.accepted_at === null;
+  const next = needsAccept ? null : nextProgressStatus(order.status);
   const buttonLabel = progressButtonLabel(order.status);
 
   return (
@@ -419,7 +463,7 @@ function OrderCard({
         </span>
         <span className="font-mono text-sm text-zinc-400">#{order.order_id_tail}</span>
         <span className="text-sm text-zinc-300">
-          {KITCHEN_STATUS_LABEL[order.status] ?? order.status}
+          {needsAccept ? "待店员确认" : (KITCHEN_STATUS_LABEL[order.status] ?? order.status)}
         </span>
         {isNew ? (
           <span className="text-xs font-semibold uppercase tracking-wide text-emerald-400">新</span>
@@ -428,6 +472,16 @@ function OrderCard({
       <p className="mt-1 text-sm text-zinc-400">
         提交时间：{formatSubmittedAt(order.submitted_at)} · 合计 {formatYuan(order.total_cents)} 元
       </p>
+      {needsAccept ? (
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => onAccept?.(order.id)}
+          className="mt-2 rounded border border-emerald-600 px-3 py-1 text-sm text-emerald-200 hover:border-emerald-400 disabled:opacity-50"
+        >
+          接单
+        </button>
+      ) : null}
       {next && buttonLabel ? (
         <button
           type="button"

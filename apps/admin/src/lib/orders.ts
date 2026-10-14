@@ -29,6 +29,8 @@ export type KitchenOrder = {
   order_id_tail: string;
   table_label: string | null;
   items: KitchenOrderItem[];
+  /** C24c：店员接单时间（null = 待店员确认）；老接口没有这个字段时按已接单处理 */
+  accepted_at?: string | null;
 };
 
 export type StaffRequestRow = {
@@ -58,6 +60,8 @@ export type KitchenBoardRow = {
   kitchen_label: string;
   submitted_at: string | null;
   kitchen_updated_at: string | null;
+  /** C24c：整单是否已被店员接单（false → 按钮不可点） */
+  accepted?: boolean;
 };
 
 export const KITCHEN_ITEM_LABEL: Record<KitchenItemStatus, string> = {

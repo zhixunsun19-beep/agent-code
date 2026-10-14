@@ -644,6 +644,12 @@ export const orders = pgTable(
      * 取消 / 改单退份数时按它退回同一天。没占份数（不限量的菜）时为 null。
      */
     stockDate: date('stock_date'),
+    /** C24c：店员点「接单」的时间；为空 = 待店员确认 */
+    acceptedAt: timestamp('accepted_at', { withTimezone: true }),
+    /** C24c：谁取消的（customer / staff） */
+    cancelledBy: text('cancelled_by'),
+    /** C24c/C24d：店员取消原因（≤ 100 字） */
+    staffCancelReason: text('staff_cancel_reason'),
     ...timestamps,
   },
   (table) => [
@@ -653,6 +659,14 @@ export const orders = pgTable(
     index('orders_session_id_created_at_idx').on(table.sessionId, table.createdAt),
     check('orders_party_size_check', sql`${table.partySize} between 1 and 20`),
     check('orders_total_cents_check', sql`${table.totalCents} >= 0`),
+    check(
+      'orders_cancelled_by_check',
+      sql`${table.cancelledBy} IS NULL OR ${table.cancelledBy} in ('customer', 'staff')`,
+    ),
+    check(
+      'orders_staff_cancel_reason_length_check',
+      sql`${table.staffCancelReason} IS NULL OR char_length(${table.staffCancelReason}) <= 100`,
+    ),
   ],
 );
 

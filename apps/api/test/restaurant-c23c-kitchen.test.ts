@@ -138,6 +138,16 @@ async function submittedOrderWithRiceAndCucumber(sessionId: string): Promise<str
     throw new Error(`提交失败：${submitted.statusCode} ${submitted.payload}`);
   }
 
+  // C24c：店员必须先接单，后厨才能往下推（只加这一次接单调用，原断言不动）
+  const accepted = await app.inject({
+    method: "POST",
+    url: `/api/admin/orders/${orderId}/accept`,
+    headers: { authorization: `Bearer ${ADMIN_TOKEN}` },
+  });
+  if (accepted.statusCode !== 200) {
+    throw new Error(`接单失败：${accepted.statusCode} ${accepted.payload}`);
+  }
+
   return orderId;
 }
 

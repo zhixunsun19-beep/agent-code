@@ -253,6 +253,13 @@
       "when": 1791570000000,
       "tag": "0035_restaurant_menu_display",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1791580000000,
+      "tag": "0036_order_staff_accept",
+      "breakpoints": true
     }
   ]
 }

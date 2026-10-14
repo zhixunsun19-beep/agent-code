@@ -64,3 +64,12 @@ export async function getOrCreateSessionId(codeId: string): Promise<string | nul
 export function clearSessionId(codeId: string): void {
   window.localStorage.removeItem(sessionKey(codeId));
 }
+
+/** C24c：只读本地存的会话 id（不新建会话；订单状态页用，取不到就当「不是这桌」） */
+export function readStoredSessionId(codeId: string): string | null {
+  try {
+    return window.localStorage.getItem(sessionKey(codeId));
+  } catch {
+    return null;
+  }
+}

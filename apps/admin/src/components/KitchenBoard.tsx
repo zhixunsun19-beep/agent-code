@@ -324,10 +324,13 @@ function KitchenCard({
       {row.note ? <p className="text-xs text-zinc-400">备注：{row.note}</p> : null}
       <p className="mt-1 text-xs text-zinc-500">提交时间：{formatSubmittedAt(row.submitted_at)}</p>
 
+      {row.accepted === false ? (
+        <p className="mt-2 text-xs text-amber-400">待店员接单（接单后才能开始做）</p>
+      ) : null}
       {target && label ? (
         <button
           type="button"
-          disabled={busy}
+          disabled={busy || row.accepted === false}
           onClick={() => onAdvance(row)}
           className="mt-2 rounded border border-zinc-600 px-3 py-1 text-sm text-zinc-100 hover:border-zinc-400 disabled:opacity-50"
         >

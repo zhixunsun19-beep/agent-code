@@ -85,7 +85,15 @@ export type DraftOrderCard = {
   recap_text?: string;
   recap_version?: string;
   submitted_at?: string;
+  /** C24c：顾客看到的阶段（待店员确认 / 已接单 / 制作中 / 已上菜 / 已取消），服务器算 */
+  stage?: string;
+  stage_label?: string;
 };
+
+/** C24c：订单状态页地址 */
+export function orderStatusHref(codeId: string, orderId: string): string {
+  return `/a/${encodeURIComponent(codeId)}/orders/${encodeURIComponent(orderId)}`;
+}
 
 /** C23a：把一行的规格 / 辣度 / 加料拼成「标准份 · 微辣 · 加豆腐」；没有选项就返回 null */
 function itemOptionLabel(item: {
@@ -144,7 +152,7 @@ function asSubmittedList(value: unknown): DraftOrderCard[] {
     .filter((entry): entry is DraftOrderCard => entry !== null);
 }
 
-function SubmittedOrdersList({ orders }: { orders: DraftOrderCard[] }) {
+function SubmittedOrdersList({ orders, codeId }: { orders: DraftOrderCard[]; codeId: string }) {
   if (orders.length === 0) {
     return null;
   }
@@ -154,6 +162,7 @@ function SubmittedOrdersList({ orders }: { orders: DraftOrderCard[] }) {
       <p className="text-xs text-neutral-500">已提交订单</p>
       {orders.map((order) => {
         const progress =
+          order.stage_label ??
           order.progress_label ??
           (order.status === "preparing"
             ? "制作中"
@@ -194,6 +203,9 @@ function SubmittedOrdersList({ orders }: { orders: DraftOrderCard[] }) {
               })}
             </ul>
             <p className="mt-2">合计：{formatYuan(order.total_cents)} 元</p>
+            <a href={orderStatusHref(codeId, order.id)} className="mt-1 inline-block text-xs text-sky-700 underline">
+              查看订单状态
+            </a>
           </div>
         );
       })}
@@ -202,6 +214,7 @@ function SubmittedOrdersList({ orders }: { orders: DraftOrderCard[] }) {
 }
 
 function DraftOrderCardView({
+  codeId,
   draftOrder,
   confirming,
   submitting,
@@ -215,6 +228,7 @@ function DraftOrderCardView({
   onCancelConfirm,
   onCancelDismiss,
 }: {
+  codeId: string;
   draftOrder: DraftOrderCard;
   confirming: boolean;
   submitting: boolean;
@@ -282,6 +296,14 @@ function DraftOrderCardView({
       typeof draftOrder.remaining_seconds === "number" &&
       draftOrder.remaining_seconds > 0 ? (
         <p className="mt-1 text-xs text-neutral-500">大约还可改 {draftOrder.remaining_seconds} 秒</p>
+      ) : null}
+      {draftOrder.status === "confirmed" ? (
+        <a
+          href={orderStatusHref(codeId, draftOrder.id)}
+          className="mt-1 inline-block text-xs text-sky-700 underline"
+        >
+          查看订单状态
+        </a>
       ) : null}
 
       {/* C23d：确认下单之前必须看到服务器生成的复述（金额只来自服务器） */}
@@ -902,11 +924,12 @@ export const ChatPanel = forwardRef<ChatPanelHandle, { codeId: string; greeting:
     },
   }));
 
-  const submittedList = <SubmittedOrdersList orders={submittedOrders} />;
+  const submittedList = <SubmittedOrdersList orders={submittedOrders} codeId={codeId} />;
 
   const draftCard =
     showDraft && draftOrder ? (
       <DraftOrderCardView
+        codeId={codeId}
         draftOrder={draftOrder}
         confirming={confirming}
         submitting={submitting}

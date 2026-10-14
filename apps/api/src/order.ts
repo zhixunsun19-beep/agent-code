@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 
 import type { ToolContext, ToolOutcome } from "@agent-code/agent-tools";
 import { orderItems, orders, sessions, tables, type Db } from "@agent-code/db";
-import { and, asc, desc, eq, gte, inArray, ne } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNull, ne } from "drizzle-orm";
 
 import { isUniqueViolation } from "./admin";
 import {
@@ -280,6 +280,56 @@ export type OrderView = {
   submitted_at?: string;
   remaining_seconds?: number;
 };
+
+/** C24c：给顾客看的「显示状态」（服务器统一算，前后端都用它） */
+export type CustomerOrderStage = "pending_staff" | "accepted" | "preparing" | "served" | "cancelled";
+
+export const CUSTOMER_STAGE_LABEL_ZH: Record<CustomerOrderStage, string> = {
+  pending_staff: "待店员确认",
+  accepted: "已接单",
+  preparing: "制作中",
+  served: "已上菜",
+  cancelled: "已取消",
+};
+
+/**
+ * C24c 纯函数：订单 → 顾客看到的阶段。草稿不是正式单，返回 null（状态页不显示）。
+ * confirmed，或 submitted 且没接单 → 待店员确认；submitted 且已接单 → 已接单；
+ * preparing → 制作中；ready / served → 已上菜；cancelled → 已取消。
+ */
+export function customerOrderStage(order: {
+  status: string;
+  acceptedAt?: Date | string | null;
+}): CustomerOrderStage | null {
+  switch (order.status) {
+    case "confirmed":
+      return "pending_staff";
+    case "submitted":
+      return order.acceptedAt ? "accepted" : "pending_staff";
+    case "preparing":
+      return "preparing";
+    case "ready":
+    case "served":
+      return "served";
+    case "cancelled":
+      return "cancelled";
+    default:
+      return null;
+  }
+}
+
+/** C24c：阶段文案；店员取消的单写「店里取消了这单」，ready 细写「已出餐」 */
+export function customerStageLabel(order: {
+  status: string;
+  acceptedAt?: Date | string | null;
+  cancelledBy?: string | null;
+}): string | null {
+  const stage = customerOrderStage(order);
+  if (!stage) return null;
+  if (stage === "cancelled" && order.cancelledBy === "staff") return "店里取消了这单";
+  if (order.status === "ready") return "已出餐";
+  return CUSTOMER_STAGE_LABEL_ZH[stage];
+}
 
 /** C15b：已交厨房后的进度（扩展同一 status，不用 kitchen_status 字段） */
 export const KITCHEN_STATUSES = ["submitted", "preparing", "ready", "served"] as const;
@@ -925,6 +975,9 @@ export type SubmittedOrderSummary = {
   total_cents: number;
   bill_text: string;
   submitted_at?: string;
+  /** C24c：顾客看到的阶段（只加字段） */
+  stage: CustomerOrderStage;
+  stage_label: string;
 };
 
 /** C23c：一张已提交单里「一共几道 / 已上几道」（一道 = 一行） */
@@ -951,6 +1004,7 @@ export async function loadSubmittedOrders(
       totalCents: orders.totalCents,
       confirmedAt: orders.confirmedAt,
       submittedAt: orders.submittedAt,
+      acceptedAt: orders.acceptedAt,
     })
     .from(orders)
     .where(and(eq(orders.sessionId, sessionId), inArray(orders.status, [...KITCHEN_STATUSES])))
@@ -975,10 +1029,70 @@ export async function loadSubmittedOrders(
       total_cents: view.total_cents,
       bill_text: view.bill_text,
       ...(view.submitted_at ? { submitted_at: view.submitted_at } : {}),
+      stage: customerOrderStage(row) ?? "pending_staff",
+      stage_label: customerStageLabel(row) ?? CUSTOMER_STAGE_LABEL_ZH.pending_staff,
     });
   }
 
   return result;
+}
+
+/** C24c：顾客订单状态页的视图（订单视图 + 阶段 + 接单时间 + 取消原因） */
+export type CustomerOrderStatusView = OrderView & {
+  stage: CustomerOrderStage;
+  stage_label: string;
+  accepted_at: string | null;
+  cancelled_by: "customer" | "staff" | null;
+  staff_cancel_reason: string | null;
+};
+
+/**
+ * C24c：`GET /api/sessions/:sessionId/orders/:orderId` —— 只读。
+ * 按 sessionId 校验 orders.session_id；别桌 / 随机 / 非 uuid / 草稿 → null（HTTP 404）。
+ */
+export async function loadSessionOrderStatus(
+  db: Db,
+  sessionId: string,
+  orderId: string,
+  now: Date = new Date(),
+): Promise<CustomerOrderStatusView | null> {
+  if (!UUID_PATTERN.test(orderId) || !UUID_PATTERN.test(sessionId)) {
+    return null;
+  }
+
+  await promoteExpiredConfirmed(db, { sessionId }, now);
+
+  const [row] = await db
+    .select({
+      id: orders.id,
+      status: orders.status,
+      partySize: orders.partySize,
+      totalCents: orders.totalCents,
+      confirmedAt: orders.confirmedAt,
+      submittedAt: orders.submittedAt,
+      acceptedAt: orders.acceptedAt,
+      cancelledBy: orders.cancelledBy,
+      staffCancelReason: orders.staffCancelReason,
+    })
+    .from(orders)
+    .where(and(eq(orders.id, orderId), eq(orders.sessionId, sessionId)))
+    .limit(1);
+
+  const stage = row ? customerOrderStage(row) : null;
+  if (!row || !stage) {
+    return null;
+  }
+
+  const lines = await loadOrderLines(db, row.id);
+  const view = toOrderView(row, lines, now);
+  return {
+    ...view,
+    stage,
+    stage_label: customerStageLabel(row) ?? CUSTOMER_STAGE_LABEL_ZH[stage],
+    accepted_at: row.acceptedAt ? row.acceptedAt.toISOString() : null,
+    cancelled_by: row.cancelledBy === "staff" || row.cancelledBy === "customer" ? row.cancelledBy : null,
+    staff_cancel_reason: row.cancelledBy === "staff" ? (row.staffCancelReason ?? null) : null,
+  };
 }
 
 /**
@@ -2238,6 +2352,8 @@ export type KitchenOrderRow = {
   order_id_tail: string;
   table_label: string | null;
   items: KitchenOrderItem[];
+  /** C24c：店员接单时间（null = 待店员确认） */
+  accepted_at?: string | null;
 };
 
 /** 厨房列表：先懒提升再返回已交厨房各进度态（含桌号与行项目） */
@@ -2268,6 +2384,7 @@ export async function listKitchenOrders(
       sessionId: orders.sessionId,
       restaurantId: orders.restaurantId,
       tableLabel: tables.label,
+      acceptedAt: orders.acceptedAt,
     })
     .from(orders)
     .leftJoin(tables, eq(tables.id, orders.tableId))
@@ -2318,6 +2435,7 @@ export async function listKitchenOrders(
       order_id_tail: row.id.slice(-6),
       table_label: row.tableLabel ?? null,
       items: itemsByOrder.get(row.id) ?? [],
+      accepted_at: row.acceptedAt ? row.acceptedAt.toISOString() : null,
     };
   });
 }
@@ -2325,7 +2443,8 @@ export async function listKitchenOrders(
 export type AdvanceOrderProgressResult =
   | { status: "ok"; order: KitchenOrderRow }
   | { status: "order_not_found" }
-  | { status: "invalid_transition" };
+  | { status: "invalid_transition" }
+  | { status: "not_accepted" };
 
 /**
  * Admin 推进厨房进度：只允许顺推一级。
@@ -2351,6 +2470,7 @@ export async function advanceOrderProgress(
         sessionId: orders.sessionId,
         restaurantId: orders.restaurantId,
         tableId: orders.tableId,
+        acceptedAt: orders.acceptedAt,
       })
       .from(orders)
       .where(eq(orders.id, orderId))
@@ -2359,6 +2479,11 @@ export async function advanceOrderProgress(
 
     if (!row || !isKitchenStatus(row.status)) {
       return { status: "order_not_found" };
+    }
+
+    // C24c：店员必须先点「接单」才能从 submitted 往下推
+    if (row.status === "submitted" && targetStatus === "preparing" && !row.acceptedAt) {
+      return { status: "not_accepted" };
     }
 
     const expected = nextKitchenStatus(row.status);
@@ -2418,9 +2543,67 @@ export async function advanceOrderProgress(
         order_id_tail: updated.id.slice(-6),
         table_label: tableRow?.label ?? null,
         items,
+        accepted_at: row.acceptedAt ? row.acceptedAt.toISOString() : null,
       },
     };
   });
+}
+
+export type AcceptOrderResult =
+  | { status: "ok"; order_id: string; accepted_at: string }
+  | { status: "order_not_found" }
+  | { status: "already_accepted" }
+  | { status: "not_submitted" };
+
+/**
+ * C24c：店员点「接单」（后台手动操作，不给 AI 工具）。
+ * 先懒提升（窗外 confirmed → submitted）；只有 submitted 且还没接单的能接；
+ * 条件更新防两人同时点。窗内 confirmed 顾客还能改 → not_submitted（409）。
+ */
+export async function acceptOrder(
+  db: Db,
+  orderId: string,
+  now: Date = new Date(),
+  options: { restaurantId?: string } = {},
+): Promise<AcceptOrderResult> {
+  if (!UUID_PATTERN.test(orderId)) {
+    return { status: "order_not_found" };
+  }
+
+  await promoteExpiredConfirmed(db, { orderId }, now);
+
+  const filters = [eq(orders.id, orderId)];
+  if (options.restaurantId) filters.push(eq(orders.restaurantId, options.restaurantId));
+
+  const [row] = await db
+    .select({ id: orders.id, status: orders.status, acceptedAt: orders.acceptedAt })
+    .from(orders)
+    .where(and(...filters))
+    .limit(1);
+
+  if (!row || row.status === "draft") {
+    return { status: "order_not_found" };
+  }
+
+  if (row.acceptedAt) {
+    return { status: "already_accepted" };
+  }
+
+  if (row.status !== "submitted") {
+    return { status: "not_submitted" };
+  }
+
+  const [updated] = await db
+    .update(orders)
+    .set({ acceptedAt: now })
+    .where(and(eq(orders.id, orderId), eq(orders.status, "submitted"), isNull(orders.acceptedAt)))
+    .returning({ id: orders.id });
+
+  if (!updated) {
+    return { status: "already_accepted" };
+  }
+
+  return { status: "ok", order_id: updated.id, accepted_at: now.toISOString() };
 }
 
 /** C24a：顾客页购物车下单的结果（HTTP 层再翻成状态码） */

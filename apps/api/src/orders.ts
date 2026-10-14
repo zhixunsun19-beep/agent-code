@@ -6,6 +6,7 @@ import {
   cancelOrderByCustomer,
   confirmDraftOrder,
   loadCustomerOrderView,
+  loadSessionOrderStatus,
   loadSubmittedOrders,
   replaceDraftFromCart,
   submitOrder,
@@ -85,6 +86,33 @@ export function registerOrderRoutes(app: FastifyInstance, options: { db: Db }): 
       const draftOrder = await loadCustomerOrderView(db, result.context.sessionId, now);
       const submittedOrders = await loadSubmittedOrders(db, result.context.sessionId, now);
       reply.send({ draft_order: draftOrder, submitted_orders: submittedOrders });
+    },
+  );
+
+  // C24c：顾客订单状态页 —— 只读；按 sessionId 校验，别桌 / 随机 / 非 uuid / 草稿一律 404
+  app.get<{ Params: { sessionId: string; orderId: string } }>(
+    "/api/sessions/:sessionId/orders/:orderId",
+    async (request, reply) => {
+      const result = await loadSessionContext(db, request.params.sessionId);
+
+      if (result.status === "not_found") {
+        reply.code(404).send({ error: "session_not_found" });
+        return;
+      }
+
+      if (result.status === "disabled") {
+        reply.code(410).send({ error: "code_disabled" });
+        return;
+      }
+
+      const order = await loadSessionOrderStatus(db, result.context.sessionId, request.params.orderId);
+
+      if (!order) {
+        reply.code(404).send({ error: "order_not_found" });
+        return;
+      }
+
+      reply.send({ order });
     },
   );
 

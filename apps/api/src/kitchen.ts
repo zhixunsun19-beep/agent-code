@@ -41,6 +41,8 @@ export type KitchenBoardItem = {
   kitchen_label: string;
   submitted_at: string | null;
   kitchen_updated_at: string | null;
+  /** C24c：整单是否已被店员接单（没接单的道按钮不可点，推进返回 409 not_accepted） */
+  accepted: boolean;
 };
 
 async function queryKitchenBoardItems(
@@ -62,6 +64,8 @@ async function queryKitchenBoardItems(
       orderItemId: orderItems.id,
       orderId: orders.id,
       submittedAt: orders.submittedAt,
+      acceptedAt: orders.acceptedAt,
+      orderStatus: orders.status,
       tableLabel: tables.label,
       name: orderItems.name,
       quantity: orderItems.quantity,
@@ -99,6 +103,8 @@ async function queryKitchenBoardItems(
       kitchen_label: KITCHEN_ITEM_LABEL_ZH[status],
       submitted_at: row.submittedAt ? row.submittedAt.toISOString() : null,
       kitchen_updated_at: row.kitchenUpdatedAt ? row.kitchenUpdatedAt.toISOString() : null,
+      // 已经过了 submitted（老单 / 已推进）一律视为已接单
+      accepted: row.orderStatus !== "submitted" || row.acceptedAt !== null,
     };
 
     if (row.variantName) {
@@ -151,7 +157,8 @@ export async function loadKitchenBoardItem(
 export type AdvanceKitchenItemResult =
   | { status: "ok"; item: KitchenBoardItem; order_status: KitchenOrderStatus }
   | { status: "order_item_not_found" }
-  | { status: "invalid_transition" };
+  | { status: "invalid_transition" }
+  | { status: "not_accepted" };
 
 /**
  * 单道推进：queued → cooking → done。
@@ -175,6 +182,7 @@ export async function advanceKitchenItem(
         orderId: orderItems.orderId,
         kitchenStatus: orderItems.kitchenStatus,
         orderStatus: orders.status,
+        acceptedAt: orders.acceptedAt,
       })
       .from(orderItems)
       .innerJoin(orders, eq(orders.id, orderItems.orderId))
@@ -185,6 +193,11 @@ export async function advanceKitchenItem(
     // 订单还没进厨房（草稿 / 窗内 confirmed）→ 当成「看板里没有这一道」
     if (!row || !isKitchenStatus(row.orderStatus)) {
       return { status: "order_item_not_found" };
+    }
+
+    // C24c：店员没接单的单，后厨不能开始做
+    if (row.orderStatus === "submitted" && !row.acceptedAt) {
+      return { status: "not_accepted" };
     }
 
     const current: KitchenItemStatus = isKitchenItemStatus(row.kitchenStatus)
@@ -291,6 +304,11 @@ export function registerAdminKitchenRoutes(scope: FastifyInstance, options: { db
 
       if (result.status === "invalid_transition") {
         reply.code(409).send({ error: "invalid_transition" });
+        return;
+      }
+
+      if (result.status === "not_accepted") {
+        reply.code(409).send({ error: "not_accepted" });
         return;
       }
 
