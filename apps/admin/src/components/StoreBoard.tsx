@@ -17,7 +17,24 @@ type Restaurant = {
   /** C24b */
   phone?: string | null;
   cover_image?: string | null;
+  /** C24d：税率 / 服务费率（万分之一） */
+  tax_rate_bp?: number;
+  service_fee_bp?: number;
 };
+
+/** C24d：「6」（%）→ 600（万分之一）；空 = 0；非法 / 超过 30% → null */
+export function percentToBp(text: string): number | null {
+  const trimmed = text.trim();
+  if (trimmed === "") return 0;
+  if (!/^\d+(\.\d{1,2})?$/.test(trimmed)) return null;
+  const bp = Math.round(Number(trimmed) * 100);
+  return bp >= 0 && bp <= 3000 ? bp : null;
+}
+
+export function bpToPercent(bp: number | undefined): string {
+  if (!bp) return "0";
+  return String(bp / 100);
+}
 
 function hoursToText(hours: Record<string, string> | null): string {
   if (!hours) {
@@ -66,6 +83,8 @@ export function StoreBoard() {
   const [phone, setPhone] = useState("");
   const [coverImage, setCoverImage] = useState<string | null>(null);
   const [coverDirty, setCoverDirty] = useState(false);
+  const [taxText, setTaxText] = useState("0");
+  const [serviceText, setServiceText] = useState("0");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [savedMessage, setSavedMessage] = useState<string | null>(null);
 
@@ -104,6 +123,8 @@ export function StoreBoard() {
       setPhone(body.restaurant.phone ?? "");
       setCoverImage(body.restaurant.cover_image ?? null);
       setCoverDirty(false);
+      setTaxText(bpToPercent(body.restaurant.tax_rate_bp));
+      setServiceText(bpToPercent(body.restaurant.service_fee_bp));
       setErrorMessage(null);
     } catch {
       setErrorMessage("网络异常");
@@ -145,6 +166,13 @@ export function StoreBoard() {
       return;
     }
 
+    const taxRateBp = percentToBp(taxText);
+    const serviceFeeBp = percentToBp(serviceText);
+    if (taxRateBp === null || serviceFeeBp === null) {
+      setErrorMessage("税率和服务费请填 0–30 之间的数字（最多两位小数）");
+      return;
+    }
+
     try {
       const response = await fetch("/api/admin/restaurant", {
         method: "PATCH",
@@ -159,6 +187,8 @@ export function StoreBoard() {
           isOpen,
           phone: phone.trim() === "" ? null : phone.trim(),
           ...(coverDirty ? { coverImage } : {}),
+          taxRateBp,
+          serviceFeeBp,
         }),
       });
 
@@ -195,6 +225,8 @@ export function StoreBoard() {
       setPhone(body.restaurant.phone ?? "");
       setCoverImage(body.restaurant.cover_image ?? null);
       setCoverDirty(false);
+      setTaxText(bpToPercent(body.restaurant.tax_rate_bp));
+      setServiceText(bpToPercent(body.restaurant.service_fee_bp));
       setErrorMessage(null);
       setSavedMessage("已保存");
       window.setTimeout(() => setSavedMessage(null), 2000);
@@ -313,6 +345,31 @@ export function StoreBoard() {
               </button>
             ) : null}
           </div>
+        </div>
+        <div className="flex flex-wrap gap-4">
+          <label className="flex flex-col gap-1 text-sm text-zinc-300">
+            税率 %
+            <input
+              aria-label="税率 %"
+              inputMode="decimal"
+              value={taxText}
+              onChange={(event) => setTaxText(event.target.value)}
+              className="w-28 rounded border border-zinc-700 bg-zinc-900 px-3 py-2 text-zinc-50"
+            />
+          </label>
+          <label className="flex flex-col gap-1 text-sm text-zinc-300">
+            服务费 %
+            <input
+              aria-label="服务费 %"
+              inputMode="decimal"
+              value={serviceText}
+              onChange={(event) => setServiceText(event.target.value)}
+              className="w-28 rounded border border-zinc-700 bg-zinc-900 px-3 py-2 text-zinc-50"
+            />
+          </label>
+          <p className="basis-full text-xs text-zinc-500">
+            只影响之后确认的订单；已确认的订单金额不变。服务费按菜品小计算，税按（小计 + 服务费）算。
+          </p>
         </div>
         <label className="flex flex-col gap-1 text-sm text-zinc-300">
           营业时间（每行一条，如 mon-sun: 11:00-22:00）

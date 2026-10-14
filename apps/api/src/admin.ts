@@ -15,7 +15,15 @@ import { registerAdminReservationOnScope } from "./admin-reservations";
 import { registerAdminRestaurantRoutes } from "./admin-restaurant";
 import { registerAdminStatsRoutes } from "./admin-stats";
 import { registerAdminTableRoutes } from "./admin-tables";
-import { acceptOrder, advanceOrderProgress, listKitchenOrders } from "./order";
+import {
+  ADMIN_ORDER_STAGE_FILTERS,
+  acceptOrder,
+  advanceOrderProgress,
+  cancelOrderByStaff,
+  listAdminOrders,
+  listKitchenOrders,
+  type AdminOrderStageFilter,
+} from "./order";
 import { registerQrRoutes } from "./qr";
 import { registerAdminStaffRoutes } from "./staff";
 
@@ -469,7 +477,15 @@ export function registerAdminRoutes(app: FastifyInstance, options: AdminOptions)
       // C20d：商场信息与入驻商家
       registerAdminMallOnScope(scope, db);
 
-      scope.get<{ Querystring: { restaurantId?: string } }>(
+      scope.get<{
+        Querystring: {
+          restaurantId?: string;
+          status?: AdminOrderStageFilter;
+          q?: string;
+          page?: number;
+          pageSize?: number;
+        };
+      }>(
         "/orders",
         {
           schema: {
@@ -478,15 +494,26 @@ export function registerAdminRoutes(app: FastifyInstance, options: AdminOptions)
               additionalProperties: false,
               properties: {
                 restaurantId: { type: "string", format: "uuid" },
+                // C24d：筛选 / 搜索 / 分页（都不传时行为和以前一样）
+                status: { type: "string", enum: [...ADMIN_ORDER_STAGE_FILTERS] },
+                q: { type: "string", maxLength: 40 },
+                page: { type: "integer", minimum: 1, maximum: 100000 },
+                pageSize: { type: "integer", minimum: 1, maximum: 50 },
               },
             },
           },
         },
         async (request, reply) => {
-          const kitchenOrders = await listKitchenOrders(db, {
-            restaurantId: request.query.restaurantId,
-          });
-          reply.send({ orders: kitchenOrders });
+          const { restaurantId, status, q, page, pageSize } = request.query;
+
+          if (status === undefined && q === undefined && page === undefined && pageSize === undefined) {
+            const kitchenOrders = await listKitchenOrders(db, { restaurantId });
+            reply.send({ orders: kitchenOrders });
+            return;
+          }
+
+          const result = await listAdminOrders(db, { restaurantId, status, q, page, pageSize });
+          reply.send(result);
         },
       );
 
@@ -553,6 +580,17 @@ export function registerAdminRoutes(app: FastifyInstance, options: AdminOptions)
           },
         },
         async (request, reply) => {
+          // C24d：请求体必须为空（不接受任何字段）
+          const body = request.body as unknown;
+          if (
+            body !== undefined &&
+            body !== null &&
+            !(typeof body === "object" && !Array.isArray(body) && Object.keys(body as object).length === 0)
+          ) {
+            reply.code(400).send({ error: "invalid_request" });
+            return;
+          }
+
           const result = await acceptOrder(db, request.params.orderId);
 
           if (result.status === "order_not_found") {
@@ -566,6 +604,47 @@ export function registerAdminRoutes(app: FastifyInstance, options: AdminOptions)
           }
 
           reply.send({ order_id: result.order_id, accepted_at: result.accepted_at });
+        },
+      );
+
+      // C24d：店员取消（必须带原因；后台界面先二次确认才发请求；AI / 外部接口没有这个能力）
+      scope.post<{ Params: { orderId: string }; Body: { reason: string } }>(
+        "/orders/:orderId/cancel",
+        {
+          schema: {
+            params: {
+              type: "object",
+              required: ["orderId"],
+              additionalProperties: false,
+              properties: { orderId: { type: "string", format: "uuid" } },
+            },
+            body: {
+              type: "object",
+              required: ["reason"],
+              additionalProperties: false,
+              properties: { reason: { type: "string", minLength: 1, maxLength: 100 } },
+            },
+          },
+        },
+        async (request, reply) => {
+          if (request.body.reason.trim() === "") {
+            reply.code(400).send({ error: "invalid_request" });
+            return;
+          }
+
+          const result = await cancelOrderByStaff(db, request.params.orderId, request.body.reason);
+
+          if (result.status === "order_not_found") {
+            reply.code(404).send({ error: "order_not_found" });
+            return;
+          }
+
+          if (result.status !== "ok") {
+            reply.code(409).send({ error: result.status });
+            return;
+          }
+
+          reply.send({ order_id: result.order_id, cancelled_at: result.cancelled_at });
         },
       );
     },

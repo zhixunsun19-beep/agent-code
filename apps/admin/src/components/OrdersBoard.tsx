@@ -4,8 +4,12 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 
 import {
   ADMIN_TOKEN_KEY,
+  ORDERS_PAGE_SIZE,
   ORDERS_POLL_MS,
+  ORDER_FILTERS,
   clearStoredToken,
+  ordersListUrl,
+  type OrderFilterKey,
   formatSubmittedAt,
   formatYuan,
   readStoredToken,
@@ -19,6 +23,8 @@ type LoadState = "idle" | "loading" | "ready" | "error";
 export { ORDERS_POLL_MS, ADMIN_TOKEN_KEY };
 
 const KITCHEN_STATUS_LABEL: Record<string, string> = {
+  confirmed: "待确认（顾客还能改）",
+  cancelled: "已取消",
   submitted: "已提交",
   preparing: "制作中",
   ready: "可取餐",
@@ -36,6 +42,16 @@ export function OrdersBoard() {
   const [authNeeded, setAuthNeeded] = useState(true);
   const [resolvingId, setResolvingId] = useState<string | null>(null);
   const [progressingId, setProgressingId] = useState<string | null>(null);
+  /** C24d：筛选 / 搜索 / 分页 */
+  const [filter, setFilter] = useState<OrderFilterKey>("kitchen");
+  const [searchInput, setSearchInput] = useState("");
+  const [query, setQuery] = useState("");
+  const [page, setPage] = useState(1);
+  const [total, setTotal] = useState<number | null>(null);
+  /** C24d：取消二次确认 */
+  const [cancelTarget, setCancelTarget] = useState<KitchenOrder | null>(null);
+  const [cancelReason, setCancelReason] = useState("");
+  const listUrl = ordersListUrl(filter, query, page);
 
   const previousIdsRef = useRef<Set<string> | null>(null);
   const tokenRef = useRef<string | null>(null);
@@ -72,7 +88,7 @@ export function OrdersBoard() {
       try {
         const headers = { Authorization: `Bearer ${currentToken}` };
         const [ordersResponse, staffResponse] = await Promise.all([
-          fetch("/api/admin/orders", { headers }),
+          fetch(listUrl, { headers }),
           fetch("/api/admin/staff-requests", { headers }),
         ]);
 
@@ -100,7 +116,8 @@ export function OrdersBoard() {
           return;
         }
 
-        const ordersBody = (await ordersResponse.json()) as { orders?: KitchenOrder[] };
+        const ordersBody = (await ordersResponse.json()) as { orders?: KitchenOrder[]; total?: number };
+        setTotal(typeof ordersBody.total === "number" ? ordersBody.total : null);
         const staffBody = (await staffResponse.json()) as { requests?: StaffRequestRow[] };
         const nextOrders = Array.isArray(ordersBody.orders) ? ordersBody.orders : [];
         const nextStaff = Array.isArray(staffBody.requests) ? staffBody.requests : [];
@@ -142,7 +159,7 @@ export function OrdersBoard() {
         clearInterval(timer);
       }
     };
-  }, [token]);
+  }, [token, listUrl]);
 
   function handleSave(event: FormEvent) {
     event.preventDefault();
@@ -293,6 +310,50 @@ export function OrdersBoard() {
     }
   }
 
+  /** C24d：店员取消 —— 只有在确认框里点「确定取消」才发请求 */
+  async function submitCancel() {
+    const currentToken = tokenRef.current;
+    const target = cancelTarget;
+    const reason = cancelReason.trim();
+    if (!currentToken || !target) return;
+    if (!reason) {
+      setErrorMessage("请填写取消原因");
+      return;
+    }
+
+    setProgressingId(target.id);
+    try {
+      const response = await fetch(`/api/admin/orders/${target.id}/cancel`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${currentToken}`, "content-type": "application/json" },
+        body: JSON.stringify({ reason: reason.slice(0, 100) }),
+      });
+      if (response.status === 401) {
+        handleClear();
+        setErrorMessage("口令错误或已失效，请重新输入");
+        return;
+      }
+      if (!response.ok) {
+        setErrorMessage(response.status === 409 ? "这单已上菜或已取消，不能再取消" : "取消失败");
+        return;
+      }
+      setOrders((prev) =>
+        prev.map((row) =>
+          row.id === target.id
+            ? { ...row, status: "cancelled", stage: "cancelled", cancelled_by: "staff", staff_cancel_reason: reason }
+            : row,
+        ),
+      );
+      setCancelTarget(null);
+      setCancelReason("");
+      setErrorMessage(null);
+    } catch {
+      setErrorMessage("取消失败");
+    } finally {
+      setProgressingId(null);
+    }
+  }
+
   if (authNeeded || !token) {
     return (
       <main className="mx-auto flex min-h-screen max-w-lg flex-col justify-center gap-6 px-6 py-10">
@@ -324,8 +385,9 @@ export function OrdersBoard() {
     );
   }
 
-  const activeOrders = orders.filter((order) => order.status !== "served");
-  const servedOrders = orders.filter((order) => order.status === "served");
+  const activeOrders = orders.filter((order) => order.status !== "served" && order.status !== "cancelled");
+  const servedOrders = orders.filter((order) => order.status === "served" || order.status === "cancelled");
+  const totalPages = total === null ? null : Math.max(1, Math.ceil(total / ORDERS_PAGE_SIZE));
 
   return (
     <main className="mx-auto min-h-screen max-w-3xl px-6 py-8">
@@ -388,6 +450,116 @@ export function OrdersBoard() {
           订单
         </h2>
 
+        <div className="mb-4 flex flex-wrap gap-2" role="group" aria-label="订单筛选">
+          {ORDER_FILTERS.map((entry) => (
+            <button
+              key={entry.key}
+              type="button"
+              aria-pressed={filter === entry.key}
+              onClick={() => {
+                previousIdsRef.current = null;
+                setFilter(entry.key);
+                setPage(1);
+              }}
+              className={`rounded border px-2 py-1 text-xs ${
+                filter === entry.key ? "border-zinc-300 text-zinc-50" : "border-zinc-700 text-zinc-400"
+              }`}
+            >
+              {entry.label}
+            </button>
+          ))}
+        </div>
+        <form
+          className="mb-4 flex gap-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            previousIdsRef.current = null;
+            setQuery(searchInput.trim());
+            setPage(1);
+          }}
+        >
+          <input
+            aria-label="搜索桌号或单号"
+            placeholder="桌号或单号"
+            maxLength={40}
+            value={searchInput}
+            onChange={(event) => setSearchInput(event.target.value)}
+            className="flex-1 rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-sm text-zinc-50"
+          />
+          <button type="submit" className="rounded border border-zinc-600 px-3 py-1 text-sm text-zinc-200">
+            搜索
+          </button>
+        </form>
+        {totalPages !== null ? (
+          <div className="mb-4 flex items-center gap-3 text-sm text-zinc-300">
+            <button
+              type="button"
+              disabled={page <= 1}
+              onClick={() => setPage((prev) => Math.max(1, prev - 1))}
+              className="rounded border border-zinc-700 px-2 py-0.5 disabled:opacity-40"
+            >
+              上一页
+            </button>
+            <span>
+              第 {page} / {totalPages} 页（共 {total} 单）
+            </span>
+            <button
+              type="button"
+              disabled={page >= totalPages}
+              onClick={() => setPage((prev) => prev + 1)}
+              className="rounded border border-zinc-700 px-2 py-0.5 disabled:opacity-40"
+            >
+              下一页
+            </button>
+          </div>
+        ) : null}
+
+        {cancelTarget ? (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="确定取消吗"
+            className="mb-4 rounded border border-rose-700 bg-rose-950/40 p-4 text-sm text-zinc-100"
+          >
+            <p className="font-medium">
+              确定取消吗？（{cancelTarget.table_label ? `${cancelTarget.table_label} 号桌` : "未绑桌"} #
+              {cancelTarget.order_id_tail}）
+            </p>
+            <label className="mt-2 flex flex-col gap-1">
+              取消原因（必填，最多 100 字）
+              <input
+                aria-label="取消原因"
+                maxLength={100}
+                value={cancelReason}
+                onChange={(event) => setCancelReason(event.target.value)}
+                className="rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-zinc-50"
+              />
+            </label>
+            <div className="mt-3 flex gap-2">
+              <button
+                type="button"
+                disabled={progressingId === cancelTarget.id || cancelReason.trim() === ""}
+                onClick={() => {
+                  void submitCancel();
+                }}
+                className="rounded border border-rose-500 px-3 py-1 text-rose-200 disabled:opacity-50"
+              >
+                确定取消
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setCancelTarget(null);
+                  setCancelReason("");
+                }}
+                className="rounded border border-zinc-600 px-3 py-1"
+              >
+                再想想
+              </button>
+            </div>
+          </div>
+        ) : null}
+
         {loadState === "ready" && orders.length === 0 ? (
           <p className="text-sm text-zinc-400">暂无已提交订单</p>
         ) : null}
@@ -401,6 +573,10 @@ export function OrdersBoard() {
               busy={progressingId === order.id}
               onProgress={handleProgress}
               onAccept={handleAccept}
+              onCancel={(target) => {
+                setCancelTarget(target);
+                setCancelReason("");
+              }}
             />
           ))}
           {servedOrders.map((order) => (
@@ -443,6 +619,7 @@ function OrderCard({
   dimmed = false,
   onProgress,
   onAccept,
+  onCancel,
 }: {
   order: KitchenOrder;
   isNew: boolean;
@@ -450,8 +627,12 @@ function OrderCard({
   dimmed?: boolean;
   onProgress: (orderId: string, next: "preparing" | "ready" | "served") => void;
   onAccept?: (orderId: string) => void;
+  onCancel?: (order: KitchenOrder) => void;
 }) {
-  const needsAccept = order.status === "submitted" && order.accepted_at === null;
+  const needsAccept =
+    (order.status === "submitted" && order.accepted_at === null) || order.status === "confirmed";
+  const cancellable =
+    order.status === "confirmed" || order.status === "submitted" || order.status === "preparing";
   const next = needsAccept ? null : nextProgressStatus(order.status);
   const buttonLabel = progressButtonLabel(order.status);
 
@@ -463,7 +644,8 @@ function OrderCard({
         </span>
         <span className="font-mono text-sm text-zinc-400">#{order.order_id_tail}</span>
         <span className="text-sm text-zinc-300">
-          {needsAccept ? "待店员确认" : (KITCHEN_STATUS_LABEL[order.status] ?? order.status)}
+          {order.stage_label ??
+            (needsAccept ? "待店员确认" : (KITCHEN_STATUS_LABEL[order.status] ?? order.status))}
         </span>
         {isNew ? (
           <span className="text-xs font-semibold uppercase tracking-wide text-emerald-400">新</span>
@@ -472,6 +654,16 @@ function OrderCard({
       <p className="mt-1 text-sm text-zinc-400">
         提交时间：{formatSubmittedAt(order.submitted_at)} · 合计 {formatYuan(order.total_cents)} 元
       </p>
+      {(order.service_fee_cents ?? 0) > 0 || (order.tax_cents ?? 0) > 0 ? (
+        <p className="text-xs text-zinc-500">
+          菜品小计 {formatYuan(order.items_subtotal_cents ?? order.total_cents)} 元
+          {(order.service_fee_cents ?? 0) > 0 ? ` · 服务费 ${formatYuan(order.service_fee_cents ?? 0)} 元` : ""}
+          {(order.tax_cents ?? 0) > 0 ? ` · 税 ${formatYuan(order.tax_cents ?? 0)} 元` : ""}
+        </p>
+      ) : null}
+      {order.status === "cancelled" && order.staff_cancel_reason ? (
+        <p className="text-xs text-rose-300">取消原因：{order.staff_cancel_reason}</p>
+      ) : null}
       {needsAccept ? (
         <button
           type="button"
@@ -480,6 +672,16 @@ function OrderCard({
           className="mt-2 rounded border border-emerald-600 px-3 py-1 text-sm text-emerald-200 hover:border-emerald-400 disabled:opacity-50"
         >
           接单
+        </button>
+      ) : null}
+      {cancellable && onCancel ? (
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => onCancel(order)}
+          className="ml-2 mt-2 rounded border border-rose-700 px-3 py-1 text-sm text-rose-200 disabled:opacity-50"
+        >
+          取消
         </button>
       ) : null}
       {next && buttonLabel ? (

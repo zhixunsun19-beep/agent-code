@@ -104,9 +104,15 @@ export const restaurants = pgTable('restaurants', {
   phone: text('phone'),
   /** C24a/C24b：店铺头图（浏览器压缩后的 data URL，≤ 400000 字符） */
   coverImage: text('cover_image'),
+  /** C24d：税率（万分之一，600 = 6%），只在店铺一处配置 */
+  taxRateBp: integer('tax_rate_bp').notNull().default(0),
+  /** C24d：服务费率（万分之一） */
+  serviceFeeBp: integer('service_fee_bp').notNull().default(0),
   ...timestamps,
 }, (table) => [
   check('restaurants_cover_image_length_check', sql`${table.coverImage} IS NULL OR length(${table.coverImage}) <= 400000`),
+  check('restaurants_tax_rate_bp_check', sql`${table.taxRateBp} between 0 and 3000`),
+  check('restaurants_service_fee_bp_check', sql`${table.serviceFeeBp} between 0 and 3000`),
 ]);
 
 /** 桌位，(restaurant_id, label) 联合唯一 */
@@ -650,6 +656,15 @@ export const orders = pgTable(
     cancelledBy: text('cancelled_by'),
     /** C24c/C24d：店员取消原因（≤ 100 字） */
     staffCancelReason: text('staff_cancel_reason'),
+    /** C24d：菜品小计（分）；老单回填 = total_cents */
+    itemsSubtotalCents: integer('items_subtotal_cents'),
+    /** C24d：税（分），确认下单那一刻冻结 */
+    taxCents: integer('tax_cents').notNull().default(0),
+    /** C24d：服务费（分），确认下单那一刻冻结 */
+    serviceFeeCents: integer('service_fee_cents').notNull().default(0),
+    /** C24d：下单那一刻冻结的税率 / 服务费率（万分之一） */
+    taxRateBp: integer('tax_rate_bp').notNull().default(0),
+    serviceFeeBp: integer('service_fee_bp').notNull().default(0),
     ...timestamps,
   },
   (table) => [
@@ -666,6 +681,10 @@ export const orders = pgTable(
     check(
       'orders_staff_cancel_reason_length_check',
       sql`${table.staffCancelReason} IS NULL OR char_length(${table.staffCancelReason}) <= 100`,
+    ),
+    check(
+      'orders_pricing_nonneg_check',
+      sql`(${table.itemsSubtotalCents} IS NULL OR ${table.itemsSubtotalCents} >= 0) AND ${table.taxCents} >= 0 AND ${table.serviceFeeCents} >= 0 AND ${table.taxRateBp} >= 0 AND ${table.serviceFeeBp} >= 0`,
     ),
   ],
 );

@@ -135,11 +135,11 @@ export async function restoreMenuItem(
   await db.update(menuItems).set(snapshot).where(eq(menuItems.id, itemId));
 }
 
-/** 把店铺的电话 / 头图恢复成种子值 */
+/** 把店铺的电话 / 头图 / 税率 / 服务费恢复成种子值 */
 export async function restoreRestaurant(db: Db): Promise<void> {
   await db
     .update(restaurants)
-    .set({ phone: "028-8888-0000", coverImage: null })
+    .set({ phone: "028-8888-0000", coverImage: null, taxRateBp: 0, serviceFeeBp: 0 })
     .where(eq(restaurants.id, SEED.restaurantId));
 }
 

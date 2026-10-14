@@ -115,12 +115,13 @@ describe("C24c 状态流转", () => {
     expect((await statusGet(sessionId, orderId)).json().order).toMatchObject({ stage: "served", stage_label: "已上菜" });
   });
 
-  it("窗内 confirmed（顾客还能改）不能接单 → 409", async () => {
+  it("窗内 confirmed 被店员接单 → 立刻 submitted + 已接单（C24d 规则）", async () => {
     const sessionId = await kit.createSession();
     const orderId = await confirmedOrder(sessionId, new Date());
     const response = await admin("POST", `/api/admin/orders/${orderId}/accept`);
-    expect(response.statusCode).toBe(409);
-    expect(response.json().error).toBe("not_submitted");
+    expect(response.statusCode).toBe(200);
+    const view = (await statusGet(sessionId, orderId)).json().order;
+    expect(view).toMatchObject({ status: "submitted", stage: "accepted" });
   });
 });
 

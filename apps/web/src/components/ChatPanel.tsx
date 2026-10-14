@@ -88,7 +88,25 @@ export type DraftOrderCard = {
   /** C24c：顾客看到的阶段（待店员确认 / 已接单 / 制作中 / 已上菜 / 已取消），服务器算 */
   stage?: string;
   stage_label?: string;
+  /** C24d：只有服务费或税 > 0 时服务器才给（数字全来自服务器） */
+  items_subtotal_cents?: number;
+  service_fee_cents?: number;
+  tax_cents?: number;
 };
+
+/** C24d：小计 / 服务费 / 税（为 0 的项不显示） */
+function PriceBreakdown({ order }: { order: DraftOrderCard }) {
+  const fee = order.service_fee_cents ?? 0;
+  const tax = order.tax_cents ?? 0;
+  if (fee <= 0 && tax <= 0) return null;
+  return (
+    <div className="mt-1 text-xs text-neutral-600">
+      <p>菜品小计：{formatYuan(order.items_subtotal_cents ?? 0)} 元</p>
+      {fee > 0 ? <p>服务费：{formatYuan(fee)} 元</p> : null}
+      {tax > 0 ? <p>税：{formatYuan(tax)} 元</p> : null}
+    </div>
+  );
+}
 
 /** C24c：订单状态页地址 */
 export function orderStatusHref(codeId: string, orderId: string): string {
@@ -202,6 +220,7 @@ function SubmittedOrdersList({ orders, codeId }: { orders: DraftOrderCard[]; cod
                 );
               })}
             </ul>
+            <PriceBreakdown order={order} />
             <p className="mt-2">合计：{formatYuan(order.total_cents)} 元</p>
             <a href={orderStatusHref(codeId, order.id)} className="mt-1 inline-block text-xs text-sky-700 underline">
               查看订单状态
@@ -291,6 +310,7 @@ function DraftOrderCardView({
           })}
         </tbody>
       </table>
+      <PriceBreakdown order={draftOrder} />
       <p>合计：{formatYuan(draftOrder.total_cents)} 元</p>
       {draftOrder.status === "confirmed" &&
       typeof draftOrder.remaining_seconds === "number" &&

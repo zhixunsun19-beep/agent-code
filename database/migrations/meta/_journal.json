@@ -260,6 +260,13 @@
       "when": 1791580000000,
       "tag": "0036_order_staff_accept",
       "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1791590000000,
+      "tag": "0037_order_pricing",
+      "breakpoints": true
     }
   ]
 }
