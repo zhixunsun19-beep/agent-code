@@ -5,6 +5,8 @@ import { useEffect, useRef, useState } from "react";
 // 组件之间用相对路径：vitest 没有配 `@/` 别名解析，用别名测试会直接解析失败
 import { getOrCreateSessionId } from "../lib/session";
 import { ChatPanel, type ChatPanelHandle } from "./ChatPanel";
+import { MenuBrowser, type MenuPayload } from "./MenuBrowser";
+import { StoreHero } from "./StoreHero";
 
 /** 字段和 C04 返回的 ResolvedCode 一致；web 这边自己定义一份，不跨包引后端类型 */
 export type ResolvedCode = {
@@ -20,52 +22,13 @@ export type ResolvedCode = {
   table: { id: string; label: string } | null;
 };
 
-/** C23a：规格 / 加料（可选，老响应里没有也不影响） */
-type MenuItemVariant = { id: string; name: string; priceCents: number; isDefault: boolean };
-type MenuItemAddon = { id: string; name: string; priceCents: number };
-
-type MenuItem = {
-  id: string;
-  name: string;
-  description: string;
-  priceCents: number;
-  spicyLevel: number;
-  tags: string[];
-  variants?: MenuItemVariant[];
-  addons?: MenuItemAddon[];
-  /** 这道菜可选的辣度；空数组 / 不传 = 不能选 */
-  spiceChoices?: number[];
-  /** C23b：今天卖完了（变灰 + 标「今日售罄」） */
-  soldOut?: boolean;
-  /** C23b：今天还剩几份；不限量为 null */
-  remainingToday?: number | null;
+/** C24a：页面服务端顺手查到的店铺展示信息（电话、头图）；没查到就是 null */
+export type StoreDisplay = {
+  phone: string | null;
+  coverImage: string | null;
 };
 
-type MenuCategory = {
-  id: string;
-  name: string;
-  items: MenuItem[];
-};
-
-type MenuPayload = {
-  restaurant: { id: string; name: string };
-  currency: string;
-  categories: MenuCategory[];
-};
-
-function formatYuan(cents: number): string {
-  const yuan = cents / 100;
-  return Number.isInteger(yuan) ? String(yuan) : yuan.toFixed(2);
-}
-
-function spicyLabel(level: number): string {
-  if (level <= 0) return "不辣";
-  if (level === 1) return "微辣";
-  if (level === 2) return "中辣";
-  return "特辣";
-}
-
-export function LandingView({ code }: { code: ResolvedCode }) {
+export function LandingView({ code, store = null }: { code: ResolvedCode; store?: StoreDisplay | null }) {
   const [notice, setNotice] = useState<string | null>(null);
   const [calling, setCalling] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -189,17 +152,15 @@ export function LandingView({ code }: { code: ResolvedCode }) {
 
   return (
     <div className="flex h-dvh flex-col bg-neutral-50">
-      {/* 顶部：餐厅名 · 桌号 · 营业状态 */}
-      <header className="border-b border-neutral-200 bg-white px-4 py-3">
-        <h1 className="text-base font-semibold text-neutral-900">{code.restaurant.name}</h1>
-        <p className="mt-1 text-sm text-neutral-500">
-          {tableLabel ? <span>{tableLabel} 号桌</span> : null}
-          {tableLabel ? <span aria-hidden="true"> · </span> : null}
-          <span className={code.restaurant.isOpen ? "text-emerald-600" : "text-neutral-400"}>
-            {code.restaurant.isOpen ? "营业中" : "休息中"}
-          </span>
-        </p>
-      </header>
+      {/* 顶部：C24a 店铺头图区（店名 · 桌号 · 营业状态 · 电话 · 地址） */}
+      <StoreHero
+        name={code.restaurant.name}
+        address={code.restaurant.address}
+        phone={menu?.restaurant.phone ?? store?.phone ?? null}
+        coverImage={menu?.restaurant.coverImage ?? store?.coverImage ?? null}
+        tableLabel={tableLabel}
+        isOpen={code.restaurant.isOpen}
+      />
 
       {/* 中间：对话区（欢迎语 + 问答），占满中间并自己滚动 */}
       <ChatPanel ref={chatRef} codeId={code.code} greeting={greeting} />
@@ -238,98 +199,17 @@ export function LandingView({ code }: { code: ResolvedCode }) {
       </footer>
 
       {menuOpen ? (
-        <div
-          className="fixed inset-0 z-40 flex items-end justify-center bg-black/40 sm:items-center"
-          role="dialog"
-          aria-modal="true"
-          aria-label="菜单"
-        >
-          <div className="flex max-h-[85dvh] w-full max-w-lg flex-col rounded-t-2xl bg-white shadow-xl sm:rounded-2xl">
-            <div className="flex items-center justify-between border-b border-neutral-200 px-4 py-3">
-              <h2 className="text-base font-semibold text-neutral-900">菜单</h2>
-              <button
-                type="button"
-                onClick={() => setMenuOpen(false)}
-                className="rounded-lg px-2 py-1 text-sm text-neutral-600 hover:bg-neutral-100"
-              >
-                关闭
-              </button>
-            </div>
-            <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
-              {menuLoading ? <p className="text-sm text-neutral-500">加载中…</p> : null}
-              {menuError ? <p className="text-sm text-rose-600">{menuError}</p> : null}
-              {menu
-                ? menu.categories.map((category) => (
-                    <section key={category.id} className="mb-4">
-                      <h3 className="mb-2 text-sm font-medium text-neutral-800">{category.name}</h3>
-                      <ul className="space-y-3">
-                        {category.items.map((item) => (
-                          <li
-                            key={item.id}
-                            className={`border-b border-neutral-100 pb-3 last:border-0${
-                              item.soldOut ? " opacity-50" : ""
-                            }`}
-                          >
-                            <div className="flex items-baseline justify-between gap-2">
-                              <p
-                                className={`text-sm font-medium ${
-                                  item.soldOut ? "text-neutral-400 line-through" : "text-neutral-900"
-                                }`}
-                              >
-                                {item.name}
-                              </p>
-                              <p className="shrink-0 text-sm text-neutral-800">
-                                {formatYuan(item.priceCents)} 元
-                                {/* C23b：售罄变灰标「今日售罄」；份数不多时提示还剩几份 */}
-                                {item.soldOut ? (
-                                  <span className="ml-1 text-xs text-neutral-500">今日售罄</span>
-                                ) : item.remainingToday !== null && item.remainingToday !== undefined ? (
-                                  item.remainingToday <= 5 ? (
-                                    <span className="ml-1 text-xs text-amber-600">
-                                      今日仅剩 {item.remainingToday} 份
-                                    </span>
-                                  ) : null
-                                ) : null}
-                              </p>
-                            </div>
-                            <p className="mt-0.5 text-xs text-neutral-500">
-                              {spicyLabel(item.spicyLevel)}
-                              {item.description ? ` · ${item.description}` : ""}
-                            </p>
-                            {/* C23a：规格 / 可选辣度 / 加料，各一行小字 */}
-                            {item.variants && item.variants.length > 0 ? (
-                              <p className="mt-0.5 text-xs text-neutral-500">
-                                规格：
-                                {item.variants
-                                  .map((variant) => `${variant.name} ${formatYuan(variant.priceCents)} 元`)
-                                  .join(" / ")}
-                              </p>
-                            ) : null}
-                            {item.spiceChoices && item.spiceChoices.length > 0 ? (
-                              <p className="mt-0.5 text-xs text-neutral-500">
-                                辣度可选：{item.spiceChoices.map((level) => spicyLabel(level)).join(" / ")}
-                              </p>
-                            ) : null}
-                            {item.addons && item.addons.length > 0 ? (
-                              <p className="mt-0.5 text-xs text-neutral-500">
-                                加料：
-                                {item.addons
-                                  .map((addon) => `${addon.name} +${formatYuan(addon.priceCents)} 元`)
-                                  .join(" / ")}
-                              </p>
-                            ) : null}
-                          </li>
-                        ))}
-                      </ul>
-                    </section>
-                  ))
-                : null}
-            </div>
-            <p className="border-t border-neutral-200 px-4 py-3 text-center text-xs text-neutral-500">
-              想点哪个直接跟助手说
-            </p>
-          </div>
-        </div>
+        <MenuBrowser
+          codeId={code.code}
+          menu={menu}
+          loading={menuLoading}
+          error={menuError}
+          onClose={() => setMenuOpen(false)}
+          onDraftCreated={(order) => {
+            setMenuOpen(false);
+            chatRef.current?.showDraft(order);
+          }}
+        />
       ) : null}
     </div>
   );

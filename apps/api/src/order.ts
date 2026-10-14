@@ -353,13 +353,14 @@ type LineItemsResult =
   | { ok: true; priced: PricedLine[]; totalCents: number }
   | { ok: false; outcome: ToolOutcome };
 
-/** 清洗菜品备注：去掉控制字符和不可见格式字符，再 trim；空串 / undefined → null */
+/** 清洗菜品备注：去掉控制字符、不可见格式字符和 `<` `>`，再 trim；空串 / undefined → null */
 export function normalizeNote(raw: string | undefined): string | null {
   if (raw === undefined) {
     return null;
   }
 
-  const cleaned = raw.replace(NOTE_CONTROL_CHARS, "").trim();
+  // C24a：备注是商家/顾客写的文字，一律当数据 —— 去掉控制字符和尖括号（< >）
+  const cleaned = raw.replace(NOTE_CONTROL_CHARS, "").replace(/[<>]/g, "").trim();
   return cleaned === "" ? null : cleaned;
 }
 
@@ -2371,4 +2372,108 @@ export async function advanceOrderProgress(
       },
     };
   });
+}
+
+/** C24a：顾客页购物车下单的结果（HTTP 层再翻成状态码） */
+export type CartDraftResult =
+  | { status: "ok"; order: OrderView }
+  | { status: "order_locked" }
+  | { status: "invalid_request"; details?: unknown }
+  | { status: "item_unavailable"; item_ids?: string[]; details?: unknown }
+  | { status: "sold_out"; details?: unknown }
+  | { status: "not_enough_left"; details?: unknown };
+
+/** C24a：购物车每一行（**没有价格字段**；路由层 additionalProperties: false 挡住多余字段） */
+export type CartLineArg = DraftLineArg;
+
+/**
+ * C24a：顾客页「去下单」—— 用购物车**建草稿或整单替换草稿**，不是正式单。
+ *
+ * - 复用 `createDraftOrder` / `updateDraftOrder`（同一套校验与 `evaluateLineItems` 算价），金额只由服务器算；
+ * - 只能替换 **draft**：本桌已有已确认（含窗内）单 → `order_locked`（让顾客去聊天里改或找服务员）；
+ * - 顾客还得在草稿卡上点「确认下单」才算数。
+ */
+export async function replaceDraftFromCart(
+  db: Db,
+  context: ToolContext,
+  args: { items: CartLineArg[]; party_size?: number },
+  now: Date = new Date(),
+): Promise<CartDraftResult> {
+  await promoteExpiredConfirmed(db, { sessionId: context.sessionId }, now);
+
+  const [existing] = await db
+    .select({ id: orders.id, status: orders.status, partySize: orders.partySize })
+    .from(orders)
+    .where(
+      and(eq(orders.sessionId, context.sessionId), inArray(orders.status, ["draft", "confirmed"])),
+    )
+    .orderBy(asc(orders.createdAt))
+    .limit(2);
+
+  const [confirmedRow] = await db
+    .select({ id: orders.id })
+    .from(orders)
+    .where(and(eq(orders.sessionId, context.sessionId), eq(orders.status, "confirmed")))
+    .limit(1);
+
+  // 已确认（窗内也算）的单不许被购物车覆盖：改单要走聊天（会退回草稿重新确认）或找服务员
+  if (confirmedRow && existing?.status !== "draft") {
+    return { status: "order_locked" };
+  }
+
+  const hasDraft = existing?.status === "draft";
+  const outcome = hasDraft
+    ? await updateDraftOrder(db, context, { items: args.items }, now)
+    : await createDraftOrder(
+        db,
+        context,
+        { party_size: args.party_size ?? 1, items: args.items },
+        now,
+      );
+
+  if (outcome.kind === "ok") {
+    let view = outcome.data as OrderView;
+
+    // 已有草稿时顺手更新人数（人数不影响金额）
+    if (hasDraft && args.party_size !== undefined && existing && args.party_size !== existing.partySize) {
+      await db.update(orders).set({ partySize: args.party_size }).where(eq(orders.id, view.id));
+      const reloaded = await loadDraftOrder(db, context.sessionId);
+      if (reloaded) {
+        view = reloaded;
+      }
+    }
+
+    return { status: "ok", order: stripToolOnlyFields(view) };
+  }
+
+  const code = "errorCode" in outcome ? outcome.errorCode : undefined;
+  const details = "details" in outcome ? outcome.details : undefined;
+
+  if (outcome.kind === "bad_args" || code === "spice_not_allowed") {
+    return { status: "invalid_request", details };
+  }
+
+  if (code === "sold_out") {
+    return { status: "sold_out", details };
+  }
+
+  if (code === "not_enough_left") {
+    return { status: "not_enough_left", details };
+  }
+
+  if (code === "order_locked" || code === "confirm_pending" || code === "draft_exists") {
+    return { status: "order_locked" };
+  }
+
+  // item_not_found / option_not_found / item_not_available_now（C24b）都算「现在点不了」
+  return { status: "item_unavailable", details };
+}
+
+/** updateDraftOrder 在「窗内已确认单退回草稿」时会多带字段；购物车接口只回订单视图 */
+function stripToolOnlyFields(view: OrderView): OrderView {
+  const { reconfirm_required: _r, previous_total_cents: _p, ...rest } = view as OrderView & {
+    reconfirm_required?: unknown;
+    previous_total_cents?: unknown;
+  };
+  return rest as OrderView;
 }

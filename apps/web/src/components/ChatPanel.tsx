@@ -347,6 +347,8 @@ export type ChatPanelHandle = {
   fillAndFocus: (text: string) => void;
   /** 滚动到订单区；有草稿/确认卡或已提交订单返回 true */
   scrollToOrders: () => boolean;
+  /** C24a：购物车「去下单」后，把服务器建好的草稿显示成草稿卡（顾客还要点「确认下单」） */
+  showDraft: (order: DraftOrderCard) => void;
 };
 
 export const ChatPanel = forwardRef<ChatPanelHandle, { codeId: string; greeting: string }>(function ChatPanel({ codeId, greeting }, ref) {
@@ -891,6 +893,12 @@ export const ChatPanel = forwardRef<ChatPanelHandle, { codeId: string; greeting:
         scrollAreaRef.current.scrollTop = el.offsetTop;
       }
       return hasOrders;
+    },
+    showDraft(order: DraftOrderCard) {
+      setCancelPending(null);
+      setReconfirmNotice(null);
+      setDraftOrder({ ...order, status: "draft" });
+      setDraftAnchorKey(addBubble("assistant", "已按购物车生成草稿，请核对后点「确认下单」"));
     },
   }));
 

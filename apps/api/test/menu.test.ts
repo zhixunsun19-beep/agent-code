@@ -174,7 +174,14 @@ describe("GET /api/codes/:codeId/menu", () => {
     expect(response.statusCode).toBe(200);
 
     const body = response.json();
-    expect(body.restaurant).toEqual({ id: restaurantId, name: "川味小馆" });
+    // C24a：店铺信息新增 address / phone / coverImage（字段白名单改成新的精确列表）
+    expect(body.restaurant).toEqual({
+      id: restaurantId,
+      name: "川味小馆",
+      address: "上海市徐汇区示例路 88 号",
+      phone: "028-8888-0000",
+      coverImage: null,
+    });
     expect(body.currency).toBe("CNY");
     expect(body.categories.map((category: MenuSection) => category.name)).toEqual([
       "凉菜",
@@ -247,7 +254,7 @@ describe("GET /api/codes/:codeId/menu", () => {
     expect(byName.get("水煮鱼")?.priceCents).toBe(8800);
   });
 
-  it("菜品字段正好 11 个（C23a 规格/加料/辣度 + C23b 售罄/剩余），响应里没有内部字段", async () => {
+  it("菜品字段正好 13 个（C23a 规格/加料/辣度 + C23b 售罄/剩余 + C24a 图片/主色），响应里没有内部字段", async () => {
     const response = await requestMenuByCode("AC-T00001");
     const body = response.json();
 
@@ -256,6 +263,8 @@ describe("GET /api/codes/:codeId/menu", () => {
         "addons",
         "description",
         "id",
+        "image",
+        "imageColor",
         "name",
         "priceCents",
         "remainingToday",
@@ -365,7 +374,14 @@ describe("GET /api/codes/:codeId/menu", () => {
     // 先证明这个码本身是好的（此时助手还是 active）
     const before = await requestMenuByCode(TEMP_CODE_ID);
     expect(before.statusCode).toBe(200);
-    expect(before.json().restaurant).toEqual({ id: restaurantId, name: "川味小馆" });
+    // C24a：店铺信息多了 address / phone / coverImage（新的精确字段列表）
+    expect(before.json().restaurant).toEqual({
+      id: restaurantId,
+      name: "川味小馆",
+      address: "上海市徐汇区示例路 88 号",
+      phone: "028-8888-0000",
+      coverImage: null,
+    });
 
     // 只停用助手，码保持 active
     await db.update(agents).set({ status: "disabled" }).where(eq(agents.id, TEMP.agentId));

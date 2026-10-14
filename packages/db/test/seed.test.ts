@@ -137,6 +137,32 @@ describe("种子数据", () => {
     await expect(readCounts()).resolves.toEqual(expectedCounts);
   });
 
+  it("C24a：川味小馆有演示电话；种子菜和分类默认全部已发布、全天供应、没图", async () => {
+    const [restaurant] = await db
+      .select({ phone: restaurants.phone, coverImage: restaurants.coverImage })
+      .from(restaurants)
+      .where(eq(restaurants.id, "a0000000-0000-4000-8000-000000000002"));
+    expect(restaurant).toEqual({ phone: "028-8888-0000", coverImage: null });
+
+    const [unpublishedItems] = await db
+      .select({ value: sql<number>`count(*)::int` })
+      .from(menuItems)
+      .where(eq(menuItems.isPublished, false));
+    expect(unpublishedItems?.value ?? -1).toBe(0);
+
+    const [withImage] = await db
+      .select({ value: sql<number>`count(*)::int` })
+      .from(menuItems)
+      .where(sql`${menuItems.image} IS NOT NULL`);
+    expect(withImage?.value ?? -1).toBe(0);
+
+    const [limitedCategories] = await db
+      .select({ value: sql<number>`count(*)::int` })
+      .from(menuCategories)
+      .where(sql`${menuCategories.isPublished} = false OR ${menuCategories.availableFrom} IS NOT NULL`);
+    expect(limitedCategories?.value ?? -1).toBe(0);
+  });
+
   it("每道菜的 restaurant_id 都等于它所属分类的 restaurant_id", async () => {
     const [row] = await db
       .select({ value: sql<number>`count(*)::int` })

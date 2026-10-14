@@ -6,7 +6,7 @@ import {
   type Db,
   type MenuTag,
 } from "@agent-code/db";
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 
 import { loadItemOptions, type MenuOptionAddon, type MenuOptionVariant } from "./recommend";
@@ -40,6 +40,10 @@ export type MenuItemEntry = MenuEntry & {
   soldOut: boolean;
   /** C23b：今天还剩几份；不限量（没设份数）为 null */
   remainingToday: number | null;
+  /** C24a：菜品图（data URL）；没图或没要图（聊天工具）时为 null */
+  image: string | null;
+  /** C24a/C24b：图片主色 #rrggbb；没有为 null */
+  imageColor: string | null;
 };
 
 /** 一个分类，和它下面所有在售的菜 */
@@ -49,8 +53,17 @@ export type MenuSection = {
   items: MenuItemEntry[];
 };
 
+/** C24a：菜单里带的店铺信息（头图只在顾客菜单接口里给，聊天工具里是 null） */
+export type MenuRestaurantInfo = {
+  id: string;
+  name: string;
+  address: string;
+  phone: string | null;
+  coverImage: string | null;
+};
+
 export type RestaurantMenu = {
-  restaurant: { id: string; name: string };
+  restaurant: MenuRestaurantInfo;
   currency: "CNY";
   categories: MenuSection[];
 };
@@ -75,6 +88,11 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 export type GetRestaurantMenuOptions = {
   soldOut?: "include" | "exclude";
   now?: Date;
+  /**
+   * C24a：要不要带图片（菜品图、店铺头图）。默认不带（null）——
+   * 图片是几百 KB 的 data URL，只有顾客菜单接口需要，不能塞给模型。
+   */
+  withImages?: boolean;
 };
 
 /**
@@ -93,15 +111,30 @@ export async function getRestaurantMenu(
     return null;
   }
 
-  const [restaurant] = await db
-    .select({ id: restaurants.id, name: restaurants.name })
+  const withImages = options.withImages === true;
+  const [restaurantRow] = await db
+    .select({
+      id: restaurants.id,
+      name: restaurants.name,
+      address: restaurants.address,
+      phone: restaurants.phone,
+      coverImage: withImages ? restaurants.coverImage : sql<string | null>`null`,
+    })
     .from(restaurants)
     .where(eq(restaurants.id, restaurantId))
     .limit(1);
 
-  if (!restaurant) {
+  if (!restaurantRow) {
     return null;
   }
+
+  const restaurant: MenuRestaurantInfo = {
+    id: restaurantRow.id,
+    name: restaurantRow.name,
+    address: restaurantRow.address,
+    phone: restaurantRow.phone ?? null,
+    coverImage: restaurantRow.coverImage ?? null,
+  };
 
   // 排序全交给 SQL，不依赖插入顺序：先分类后菜，各自 sort_order 再 name
   const rows = await db
@@ -115,6 +148,8 @@ export async function getRestaurantMenu(
       spicyLevel: menuItems.spicyLevel,
       spiceChoices: menuItems.spiceChoices,
       tags: menuItems.tags,
+      image: withImages ? menuItems.image : sql<string | null>`null`,
+      imageColor: menuItems.imageColor,
     })
     .from(menuCategories)
     .innerJoin(
@@ -196,6 +231,8 @@ export async function getRestaurantMenu(
       spiceChoices: [...row.spiceChoices].sort((a, b) => a - b),
       soldOut,
       remainingToday: remainingOf(stock),
+      image: row.image ?? null,
+      imageColor: row.imageColor ?? null,
     });
   }
 
@@ -288,7 +325,7 @@ export function registerMenuRoutes(app: FastifyInstance, options: { db: Db }): v
       return;
     }
 
-    const menu = await getRestaurantMenu(db, result.data.restaurant.id);
+    const menu = await getRestaurantMenu(db, result.data.restaurant.id, { withImages: true });
 
     // 码有效但餐厅查不出菜单，理论上不会发生；真发生了也不对外暴露原因
     if (!menu) {
