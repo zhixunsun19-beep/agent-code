@@ -108,4 +108,27 @@ describe("OrderStatusView（C24c）", () => {
     expect(screen.getByTestId("stage-label").textContent).toBe("店里取消了这单");
     expect(screen.getByText("原因：食材用完")).toBeTruthy();
   });
+
+  it("C24e-3 备注 / 菜名里的脚本只当纯文字渲染，页面上没有 <script> / <img>", async () => {
+    const hostile = {
+      ...order("pending_staff", "待店员确认"),
+      items: [
+        {
+          item_id: "i1",
+          name: "<img src=x onerror=alert(1)>",
+          quantity: 1,
+          unit_price_cents: 1600,
+          subtotal_cents: 1600,
+          note: "<script>alert(1)</script>",
+        },
+      ],
+    };
+    vi.stubGlobal("fetch", vi.fn().mockImplementation(() => respond(200, { order: hostile })));
+    const { container } = render(<OrderStatusView codeId={CODE} orderId={ORDER_ID} />);
+    await flush();
+    expect(container.querySelector("script")).toBeNull();
+    expect(container.querySelector("img")).toBeNull();
+    expect(container.textContent).toContain("备注：<script>alert(1)</script>");
+    expect(container.textContent).toContain("<img src=x onerror=alert(1)>");
+  });
 });
