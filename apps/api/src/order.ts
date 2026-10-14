@@ -2681,6 +2681,7 @@ export type AcceptOrderResult =
 export async function acceptOrder(
   db: Db,
   orderId: string,
+  restaurantId: string,
   now: Date = new Date(),
 ): Promise<AcceptOrderResult> {
   if (!UUID_PATTERN.test(orderId)) {
@@ -2693,7 +2694,8 @@ export async function acceptOrder(
     const [row] = await tx
       .select({ id: orders.id, status: orders.status, acceptedAt: orders.acceptedAt })
       .from(orders)
-      .where(eq(orders.id, orderId))
+      // 只认本店的单：别家的单当作不存在（404）
+      .where(and(eq(orders.id, orderId), eq(orders.restaurantId, restaurantId)))
       .for("update")
       .limit(1);
 
@@ -2721,6 +2723,7 @@ export async function acceptOrder(
 export type StaffCancelResult =
   | { status: "ok"; order_id: string; cancelled_at: string }
   | { status: "order_not_found" }
+  | { status: "order_draft" }
   | { status: "order_cancelled" }
   | { status: "order_locked" };
 
@@ -2731,6 +2734,7 @@ export type StaffCancelResult =
 export async function cancelOrderByStaff(
   db: Db,
   orderId: string,
+  restaurantId: string,
   reason: string,
   now: Date = new Date(),
 ): Promise<StaffCancelResult> {
@@ -2749,18 +2753,21 @@ export async function cancelOrderByStaff(
         stockDate: orders.stockDate,
       })
       .from(orders)
-      .where(eq(orders.id, orderId))
+      // 只认本店的单：别家的单当作不存在（404）
+      .where(and(eq(orders.id, orderId), eq(orders.restaurantId, restaurantId)))
       .for("update")
       .limit(1);
 
     if (!row) return { status: "order_not_found" };
+    // 草稿还是顾客自己的购物车，店员不能取消
+    if (row.status === "draft") return { status: "order_draft" };
     if (row.status === "cancelled") return { status: "order_cancelled" };
     if (row.status === "ready" || row.status === "served") return { status: "order_locked" };
 
     const lines = await loadOrderLines(tx as unknown as Db, row.id);
 
-    // 草稿没占过份数；确认过的单按当初那一天退回
-    if (row.status !== "draft" && row.stockDate && lines.length > 0) {
+    // 确认过的单按当初那一天退回份数
+    if (row.stockDate && lines.length > 0) {
       await releaseStockForOrder(
         tx as unknown as Db,
         row.restaurantId,

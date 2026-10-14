@@ -591,7 +591,7 @@ export function registerAdminRoutes(app: FastifyInstance, options: AdminOptions)
             return;
           }
 
-          const result = await acceptOrder(db, request.params.orderId);
+          const result = await acceptOrder(db, request.params.orderId, DEFAULT_SEED_RESTAURANT_ID);
 
           if (result.status === "order_not_found") {
             reply.code(404).send({ error: "order_not_found" });
@@ -632,7 +632,12 @@ export function registerAdminRoutes(app: FastifyInstance, options: AdminOptions)
             return;
           }
 
-          const result = await cancelOrderByStaff(db, request.params.orderId, request.body.reason);
+          const result = await cancelOrderByStaff(
+            db,
+            request.params.orderId,
+            DEFAULT_SEED_RESTAURANT_ID,
+            request.body.reason,
+          );
 
           if (result.status === "order_not_found") {
             reply.code(404).send({ error: "order_not_found" });

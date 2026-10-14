@@ -443,6 +443,39 @@ describe("C24e 攻击回归", () => {
     expect((await orderRow(draft.id)).status).toBe("confirmed");
   });
 
+  it("C24e-11 跨店接单 / 取消：别家（示例日料）的单，本店后台 token 接单 / 取消都 404，单不变", async () => {
+    const sessionId = await kit.createSession();
+    const draft = await makeDraft(sessionId);
+    expect((await confirm(sessionId, draft.id)).statusCode).toBe(200);
+    // 把这张单挪到寿司店名下，模拟「别家的单」
+    await db.update(orders).set({ restaurantId: SEED.sushiRestaurantId }).where(eq(orders.id, draft.id));
+    try {
+      const accept = await expectUnchanged(() => admin("POST", `/api/admin/orders/${draft.id}/accept`));
+      expect(accept.statusCode).toBe(404);
+      expect(accept.json()).toEqual({ error: "order_not_found" });
+      const cancel = await expectUnchanged(() =>
+        admin("POST", `/api/admin/orders/${draft.id}/cancel`, { reason: "跨店取消" }),
+      );
+      expect(cancel.statusCode).toBe(404);
+      const row = await orderRow(draft.id);
+      expect(row.status).toBe("confirmed");
+      expect(row.acceptedAt).toBeNull();
+    } finally {
+      await db.update(orders).set({ restaurantId: SEED.restaurantId }).where(eq(orders.id, draft.id));
+    }
+  });
+
+  it("C24e-12 店员取消草稿：顾客还没确认的草稿 → 409 order_draft，单不变", async () => {
+    const sessionId = await kit.createSession();
+    const draft = await makeDraft(sessionId);
+    const response = await expectUnchanged(() =>
+      admin("POST", `/api/admin/orders/${draft.id}/cancel`, { reason: "不要了" }),
+    );
+    expect(response.statusCode).toBe(409);
+    expect(response.json()).toEqual({ error: "order_draft" });
+    expect((await orderRow(draft.id)).status).toBe("draft");
+  });
+
   it("C24e-10 C23d/C23f 不退化：确认后 AI 改单 → 退回 draft；AI 取消 → 固定回复且状态不变", async () => {
     const sessionId = await kit.createSession();
     const draft = await makeDraft(sessionId, [{ item_id: SEED.miFan, quantity: 1 }]);
