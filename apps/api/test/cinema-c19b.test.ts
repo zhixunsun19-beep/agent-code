@@ -103,7 +103,7 @@ describe("C19b：商家排片后台", () => {
   });
 
   it("不支持 IMAX 的厅排 IMAX → 400；支持厅可排，散场=开场+广告+片长", async () => {
-    const starts = "2027-01-20T04:00:00.000Z"; // 北京 12:00
+    const starts = "2099-01-20T04:00:00.000Z"; // 北京 12:00
     const bad = await admin("POST", "/api/admin/cinema/showtimes", {
       film_id: FILM_ID,
       hall_id: HALL_NO_IMAX,
@@ -137,7 +137,7 @@ describe("C19b：商家排片后台", () => {
 
   it("撞场 409（含清场边界）；首尾相接允许", async () => {
     // 片长 108，广告 15，清场 15 → 占用 138 分钟
-    const startA = new Date("2027-01-21T02:00:00.000Z");
+    const startA = new Date("2099-01-21T02:00:00.000Z");
     const a = await admin("POST", "/api/admin/cinema/showtimes", {
       film_id: FILM_ID,
       hall_id: HALL_IMAX,
@@ -186,7 +186,7 @@ describe("C19b：商家排片后台", () => {
   });
 
   it("并发排同厅重叠场次只成一个", async () => {
-    const starts = "2027-01-22T06:00:00.000Z";
+    const starts = "2099-01-22T06:00:00.000Z";
     const payload = {
       film_id: FILM_ID,
       hall_id: HALL_NO_IMAX,
@@ -210,7 +210,7 @@ describe("C19b：商家排片后台", () => {
     const create = await admin("POST", "/api/admin/cinema/showtimes", {
       film_id: FILM_ID,
       hall_id: HALL_IMAX,
-      starts_at: "2027-01-23T08:00:00.000Z",
+      starts_at: "2099-01-23T08:00:00.000Z",
       price_cents: 4500,
       language: "mandarin",
       format: "2D",
@@ -239,7 +239,7 @@ describe("C19b：商家排片后台", () => {
     createdOrderIds.push((held.json() as { order_id: string }).order_id);
 
     const patch = await admin("PATCH", `/api/admin/cinema/showtimes/${showId}`, {
-      starts_at: "2027-01-23T10:00:00.000Z",
+      starts_at: "2099-01-23T10:00:00.000Z",
     });
     expect(patch.statusCode).toBe(409);
     expect((patch.json() as { error: string }).error).toBe("showtime_has_tickets");
@@ -247,7 +247,7 @@ describe("C19b：商家排片后台", () => {
     const stop = await admin("POST", `/api/admin/cinema/showtimes/${showId}/stop-sale`);
     expect(stop.statusCode).toBe(200);
 
-    const ymd = "2027-01-23";
+    const ymd = "2099-01-23";
     const listed = await app.inject({
       method: "POST",
       url: `/api/agents/${CINEMA_AGENT_ID}/skills/list_showtimes`,
@@ -274,7 +274,7 @@ describe("C19b：商家排片后台", () => {
     const showRes = await admin("POST", "/api/admin/cinema/showtimes", {
       film_id: filmId,
       hall_id: HALL_NO_IMAX,
-      starts_at: "2027-01-24T05:00:00.000Z",
+      starts_at: "2099-01-24T05:00:00.000Z",
       price_cents: 3000,
       language: "mandarin",
       format: "2D",
@@ -287,7 +287,7 @@ describe("C19b：商家排片后台", () => {
       method: "POST",
       url: `/api/agents/${CINEMA_AGENT_ID}/skills/list_showtimes`,
       headers: { authorization: `Bearer ${client.token}` },
-      payload: { date: "2027-01-24" },
+      payload: { date: "2099-01-24" },
     });
     expect(
       (before.json() as { showtimes: Array<{ id: string }> }).showtimes.some((s) => s.id === showId),
@@ -301,7 +301,7 @@ describe("C19b：商家排片后台", () => {
       method: "POST",
       url: `/api/agents/${CINEMA_AGENT_ID}/skills/list_showtimes`,
       headers: { authorization: `Bearer ${client.token}` },
-      payload: { date: "2027-01-24" },
+      payload: { date: "2099-01-24" },
     });
     expect(
       (after.json() as { showtimes: Array<{ id: string }> }).showtimes.some((s) => s.id === showId),
