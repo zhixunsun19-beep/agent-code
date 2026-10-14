@@ -46,6 +46,7 @@ function TodayCards({ stats }: { stats: Stats }) {
       <div className="rounded border border-zinc-700 p-4" data-testid="card-revenue">
         <p className="text-xs text-zinc-400">今日营业额</p>
         <p className="mt-1 text-2xl font-semibold text-zinc-50">{formatYuan(stats.today_revenue_cents)} 元</p>
+        <p className="mt-1 text-xs text-zinc-500">只算已接单</p>
       </div>
       <div className="rounded border border-zinc-700 p-4" data-testid="card-orders">
         <p className="text-xs text-zinc-400">今日订单数</p>

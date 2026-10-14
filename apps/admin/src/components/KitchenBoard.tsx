@@ -314,7 +314,11 @@ function KitchenCard({
           {row.table_label ? `${row.table_label} 号桌` : "未绑桌"}
         </span>
         <span className="font-mono text-xs text-zinc-500">#{row.order_id_tail}</span>
-        <span className="text-xs text-zinc-400">{KITCHEN_ITEM_LABEL[row.kitchen_status]}</span>
+        {row.accepted === false ? (
+          <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-xs font-semibold text-amber-300">待接单</span>
+        ) : (
+          <span className="text-xs text-zinc-400">{KITCHEN_ITEM_LABEL[row.kitchen_status]}</span>
+        )}
       </div>
 
       <p className="mt-1 text-sm text-zinc-100">

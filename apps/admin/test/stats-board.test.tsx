@@ -51,6 +51,7 @@ describe("StatsBoard C24e", () => {
     });
 
     expect(screen.getByTestId("card-revenue").textContent).toContain("123.50 元");
+    expect(screen.getByTestId("card-revenue").textContent).toContain("只算已接单");
     expect(screen.getByTestId("card-orders").textContent).toContain("4");
     expect(screen.getByTestId("card-pending").textContent).toContain("2");
     expect(screen.getByTestId("card-top5").textContent).toContain("1. 米饭 × 6");

@@ -507,7 +507,7 @@ export function registerAdminRoutes(app: FastifyInstance, options: AdminOptions)
           const { restaurantId, status, q, page, pageSize } = request.query;
 
           if (status === undefined && q === undefined && page === undefined && pageSize === undefined) {
-            const kitchenOrders = await listKitchenOrders(db, { restaurantId });
+            const kitchenOrders = await listKitchenOrders(db, { restaurantId, includePendingStaff: true });
             reply.send({ orders: kitchenOrders });
             return;
           }

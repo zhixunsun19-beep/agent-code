@@ -2454,7 +2454,7 @@ function kitchenLineEntry(line: OrderLineRow): KitchenOrderItem {
 
 export type KitchenOrderRow = {
   id: string;
-  status: KitchenOrderStatus;
+  status: KitchenOrderStatus | "confirmed";
   submitted_at: string | null;
   total_cents: number;
   party_size: number;
@@ -2470,7 +2470,7 @@ export type KitchenOrderRow = {
 /** 厨房列表：先懒提升再返回已交厨房各进度态（含桌号与行项目） */
 export async function listKitchenOrders(
   db: Db,
-  options: { restaurantId?: string } = {},
+  options: { restaurantId?: string; includePendingStaff?: boolean } = {},
   now: Date = new Date(),
 ): Promise<KitchenOrderRow[]> {
   await promoteExpiredConfirmed(
@@ -2479,7 +2479,13 @@ export async function listKitchenOrders(
     now,
   );
 
-  const filters = [inArray(orders.status, [...KITCHEN_STATUSES])];
+  // C24 复审：后台默认视图也要看到「待确认」（窗内 confirmed）的单，店员才能及时接单
+  const filters = [
+    inArray(
+      orders.status,
+      options.includePendingStaff ? [...KITCHEN_STATUSES, "confirmed" as const] : [...KITCHEN_STATUSES],
+    ),
+  ];
 
   if (options.restaurantId) {
     filters.push(eq(orders.restaurantId, options.restaurantId));
