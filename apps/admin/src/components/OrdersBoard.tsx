@@ -265,7 +265,14 @@ export function OrdersBoard() {
 
       const body = (await response.json()) as { order?: KitchenOrder };
       if (body.order) {
-        setOrders((prev) => prev.map((row) => (row.id === orderId ? { ...row, ...body.order! } : row)));
+        // 推进接口不带 stage / stage_label：清掉旧的（如「已接单」），按新 status 显示（如「制作中」）
+        setOrders((prev) =>
+          prev.map((row) =>
+            row.id === orderId
+              ? { ...row, ...body.order!, stage: body.order!.stage, stage_label: body.order!.stage_label }
+              : row,
+          ),
+        );
       }
     } catch {
       setErrorMessage("推进进度失败");

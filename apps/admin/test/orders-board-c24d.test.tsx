@@ -111,6 +111,24 @@ describe("OrdersBoard C24d", () => {
     await waitFor(() => expect(screen.queryByText("#654321")).toBeNull());
   });
 
+  it("已接单的单点「制作中」后，卡片状态马上变成「制作中」，不再停在「已接单」", async () => {
+    const accepted = { ...ORDER, accepted_at: "2026-10-14T03:01:00.000Z", stage: "accepted", stage_label: "已接单" };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+        if (url.includes("/staff-requests")) return jsonResponse(200, { requests: [] });
+        if (init?.method === "POST") return jsonResponse(200, { order: { ...ORDER, accepted_at: accepted.accepted_at, status: "preparing" } });
+        return jsonResponse(200, { orders: [accepted] });
+      }),
+    );
+    render(<OrdersBoard />);
+    expect(await screen.findByText("已接单", { selector: "span" })).toBeTruthy();
+    const buttons = screen.getAllByRole("button", { name: "制作中" });
+    fireEvent.click(buttons[buttons.length - 1]!);
+    await waitFor(() => expect(screen.queryByText("已接单", { selector: "span" })).toBeNull());
+    expect(screen.getByText("制作中", { selector: "span" })).toBeTruthy();
+  });
+
   it("没接单的单显示「接单」，不显示推进按钮", async () => {
     vi.stubGlobal("fetch", boardFetch());
     render(<OrdersBoard />);
