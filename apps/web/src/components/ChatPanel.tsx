@@ -17,6 +17,8 @@ const RATES_CHANGED_REPLY = "店里刚调整了服务费或税率，金额已按
 const ORDER_CANCELLED_REPLY = "这份草稿已经取消了，需要的话请让助手重新下单";
 const RESTAURANT_CLOSED_REPLY = "餐厅现在休息中，暂时不能下单";
 const ORDER_ALREADY_CONFIRMED_REPLY = "请先点『提交给厨房』或取消当前确认单，再另开新单";
+/** 「提交给厨房」按钮下的说明（和后端一致：提交后不能再改 / 取消；不点的话确认 3 分钟后自动送厨房；店员接单后才开始做） */
+export const SUBMIT_CAPTION = "点了就马上送到后厨，之后不能再改单或取消；不点也行，确认 3 分钟后会自动送去。店员接单后开始做。";
 const ALREADY_SUBMITTED_REPLY = "这份订单已经提交给厨房了";
 /** C23d：复述对不上（草稿刚被改过） */
 const RECAP_STALE_REPLY = "订单刚有变动，请重新核对后再确认";
@@ -380,6 +382,11 @@ function DraftOrderCardView({
         >
           提交给厨房
         </button>
+      ) : null}
+      {draftOrder.status === "confirmed" ? (
+        <p className="mt-1 text-xs text-neutral-500" data-testid="submit-caption">
+          {SUBMIT_CAPTION}
+        </p>
       ) : null}
     </div>
   );

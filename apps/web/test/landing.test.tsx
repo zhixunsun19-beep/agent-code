@@ -403,6 +403,9 @@ describe("ChatPanel", () => {
 
     expect((await screen.findAllByText("已确认（还可改）")).length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText("提交给厨房")).toBeDefined();
+    // 按钮下有一句说明这个按钮做什么
+    expect(screen.getByTestId("submit-caption").textContent).toContain("马上送到后厨");
+    expect(screen.getByTestId("submit-caption").textContent).toContain("3 分钟后会自动送去");
     expect(screen.queryByText("确认下单")).toBeNull();
 
     const confirmCall = fetchSpy.mock.calls.find(
