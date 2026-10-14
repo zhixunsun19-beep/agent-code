@@ -383,13 +383,16 @@ describe("C24e 攻击回归", () => {
     expect(aView.payload).not.toContain(bDraft.id);
   });
 
-  it("C24e-7 伪造图片：svg 脚本 / javascript: / 超长 / 非 base64 → 400 invalid_image", async () => {
+  it("C24e-7 伪造图片：svg 脚本 / svg 冒充 jpg·webp / javascript: / 超长 / 非 base64 → 400 invalid_image", async () => {
     const bad = [
       `data:image/svg+xml;base64,${Buffer.from("<svg onload=alert(1)></svg>").toString("base64")}`,
       "javascript:alert(1)",
       `data:image/jpeg;base64,${"A".repeat(400_001)}`,
       "data:image/jpeg;base64,not base64!!",
       "data:text/html;base64,PHNjcmlwdD4=",
+      // svg 改了前缀冒充 jpg / webp：文件头（magic bytes）对不上
+      `data:image/jpeg;base64,${Buffer.from("<svg xmlns='http://www.w3.org/2000/svg' onload='alert(1)'></svg>").toString("base64")}`,
+      `data:image/webp;base64,${Buffer.from("<svg onload=alert(1)></svg>!!!").toString("base64")}`,
     ];
     for (const image of bad) {
       const item = await expectUnchanged(() => admin("PATCH", `/api/admin/menu/items/${SEED.maPoDouFu}`, { image }));

@@ -21,7 +21,20 @@ export function isValidImageDataUrl(value: string): boolean {
   }
 
   const body = value.slice(prefix.length);
-  return body.length > 0 && body.length % 4 === 0 && BASE64_BODY.test(body);
+  if (!(body.length > 0 && body.length % 4 === 0 && BASE64_BODY.test(body))) {
+    return false;
+  }
+
+  // 再看文件头（magic bytes）：防止把 svg / html 改个前缀冒充图片
+  const head = Buffer.from(body.slice(0, 24), "base64");
+  if (prefix === "data:image/jpeg;base64,") {
+    return head.length >= 3 && head[0] === 0xff && head[1] === 0xd8 && head[2] === 0xff;
+  }
+  return (
+    head.length >= 12 &&
+    head.toString("latin1", 0, 4) === "RIFF" &&
+    head.toString("latin1", 8, 12) === "WEBP"
+  );
 }
 
 /** 主色只认小写 `#rrggbb`（和数据库 CHECK 一致） */

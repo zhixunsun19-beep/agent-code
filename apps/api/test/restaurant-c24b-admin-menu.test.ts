@@ -24,7 +24,7 @@ const { app, db, admin } = kit;
 
 const HOT = "e0000000-0000-4000-8000-000000000002";
 const COLD = "e0000000-0000-4000-8000-000000000001";
-const TINY_JPEG = `data:image/jpeg;base64,${Buffer.from("fake-jpeg-bytes").toString("base64")}`;
+const TINY_JPEG = `data:image/jpeg;base64,${Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.from("fake-jpeg-bytes")]).toString("base64")}`;
 
 /** 北京时间 2026-10-14 HH:MM */
 function bj(hhmm: string, day = 14): Date {
