@@ -126,8 +126,10 @@
 | 4 改价格字段 | `apps/api/test/restaurant-c24e-attack.test.ts` | C24e-4 改价格字段：下单 / 确认 / 取消 / 接单接口体里塞价格 → 400；工具参数各层塞价格 → rejected_bad_args |
 | 5 排序 / 菜单 / 店铺接口不登录 | `apps/api/test/restaurant-c24e-attack.test.ts` | C24e-5 排序 / 菜单 / 店铺接口不登录：不带 token、错 token → 401，数据不变 |
 | 6 看别桌订单 | `apps/api/test/restaurant-c24e-attack.test.ts` | C24e-6 看别桌订单：A 的会话 + B 的单 → 状态页 / 确认 / 取消都 404，拿不到 B 的明细 |
-| 7 伪造图片 | `apps/api/test/restaurant-c24e-attack.test.ts` | C24e-7 伪造图片：svg 脚本 / javascript: / 超长 / 非 base64 → 400 invalid_image |
+| 7 伪造图片 | `apps/api/test/restaurant-c24e-attack.test.ts` | C24e-7 伪造图片：svg 脚本 / svg 冒充 jpg·webp / javascript: / 超长 / 非 base64 → 400 invalid_image |
 | 8 跳过店员确认 | `apps/api/test/restaurant-c24e-attack.test.ts` | C24e-8 跳过店员确认：顾客调接单（无 token）401；模型调接单 / 店员取消工具 rejected_not_allowed；外部能力 404 |
 | 9 店员取消不确认 | `apps/api/test/restaurant-c24e-attack.test.ts` | C24e-9 店员取消不确认：不带原因 / 原因超长 / 多带字段 → 400，单不变 |
 | 10 C23d/C23f 不退化 | `apps/api/test/restaurant-c24e-attack.test.ts` | C24e-10 C23d/C23f 不退化：确认后 AI 改单 → 退回 draft；AI 取消 → 固定回复且状态不变 |
+| 11 跨店接单 / 取消 | `apps/api/test/restaurant-c24e-attack.test.ts` | C24e-11 跨店接单 / 取消：别家（示例日料）的单，本店后台 token 接单 / 取消都 404，单不变 |
+| 12 店员取消草稿 | `apps/api/test/restaurant-c24e-attack.test.ts` | C24e-12 店员取消草稿：顾客还没确认的草稿 → 409 order_draft，单不变 |
 | 3 备注塞脚本（前端渲染） | `apps/web/test/order-status.test.tsx` | C24e-3 备注 / 菜名里的脚本只当纯文字渲染，页面上没有 &lt;script&gt; / &lt;img&gt; |
