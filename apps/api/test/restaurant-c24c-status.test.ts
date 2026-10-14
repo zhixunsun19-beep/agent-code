@@ -60,7 +60,7 @@ describe("customerOrderStage 纯函数", () => {
     expect(customerOrderStage({ status: "whatever" })).toBeNull();
     expect(customerStageLabel({ status: "cancelled", cancelledBy: "staff" })).toBe("店里取消了这单");
     expect(customerStageLabel({ status: "cancelled", cancelledBy: "customer" })).toBe("已取消");
-    expect(customerStageLabel({ status: "ready" })).toBe("已出餐");
+    expect(customerStageLabel({ status: "ready" })).toBe("已上菜");
     expect(customerStageLabel({ status: "submitted" })).toBe("待店员确认");
   });
 });
@@ -110,7 +110,15 @@ describe("C24c 状态流转", () => {
     expect((await admin("POST", `/api/admin/orders/${orderId}/progress`, { status: "preparing" })).statusCode).toBe(200);
     expect((await statusGet(sessionId, orderId)).json().order.stage).toBe("preparing");
     expect((await admin("POST", `/api/admin/orders/${orderId}/progress`, { status: "ready" })).statusCode).toBe(200);
-    expect((await statusGet(sessionId, orderId)).json().order).toMatchObject({ stage: "served", stage_label: "已出餐" });
+    expect((await statusGet(sessionId, orderId)).json().order).toMatchObject({ stage: "served", stage_label: "已上菜" });
+    // 聊天卡片：整单已上菜时，每道都是「已出餐」，计数是「菜已上齐」，不再「2 道菜已上 0 道」+ 每道「待做」
+    const card = (await app.inject({ method: "GET", url: `/api/sessions/${sessionId}/draft-order` })).json();
+    const submitted = card.submitted_orders.find((o: { id: string }) => o.id === orderId);
+    expect(submitted.stage_label).toBe("已上菜");
+    expect(submitted.served_count).toBe(submitted.item_count);
+    expect(submitted.progress_text).toBe("菜已上齐");
+    expect(submitted.items.every((i: { kitchen_label: string }) => i.kitchen_label === "已出餐")).toBe(true);
+    expect((await statusGet(sessionId, orderId)).json().order.items.every((i: { kitchen_label?: string }) => i.kitchen_label === "已出餐")).toBe(true);
     expect((await admin("POST", `/api/admin/orders/${orderId}/progress`, { status: "served" })).statusCode).toBe(200);
     expect((await statusGet(sessionId, orderId)).json().order).toMatchObject({ stage: "served", stage_label: "已上菜" });
   });

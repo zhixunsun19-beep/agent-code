@@ -330,7 +330,7 @@ export function customerOrderStage(order: {
   }
 }
 
-/** C24c：阶段文案；店员取消的单写「店里取消了这单」，ready 细写「已出餐」 */
+/** C24c：阶段文案；店员取消的单写「店里取消了这单」；ready / served 都写「已上菜」（和进度条一致） */
 export function customerStageLabel(order: {
   status: string;
   acceptedAt?: Date | string | null;
@@ -339,7 +339,6 @@ export function customerStageLabel(order: {
   const stage = customerOrderStage(order);
   if (!stage) return null;
   if (stage === "cancelled" && order.cancelledBy === "staff") return "店里取消了这单";
-  if (order.status === "ready") return "已出餐";
   return CUSTOMER_STAGE_LABEL_ZH[stage];
 }
 
@@ -813,8 +812,12 @@ export function toOrderView(
       line.kitchenStatus &&
       isKitchenItemStatus(line.kitchenStatus)
     ) {
-      item.kitchen_status = line.kitchenStatus;
-      item.kitchen_label = KITCHEN_ITEM_LABEL_ZH[line.kitchenStatus];
+      // C24 复审：整单已到 ready / served（可取餐 / 已上菜）时，每道菜都按「已出餐」算，
+      // 免得卡片写「已上菜」而每道还显示「待做」（老数据整单推进时没同步行状态）
+      const lineStatus: KitchenItemStatus =
+        order.status === "ready" || order.status === "served" ? "done" : line.kitchenStatus;
+      item.kitchen_status = lineStatus;
+      item.kitchen_label = KITCHEN_ITEM_LABEL_ZH[lineStatus];
     }
 
     return item;
@@ -2631,8 +2634,8 @@ export async function advanceOrderProgress(
       return { status: "invalid_transition" };
     }
 
-    // C23c：整单直接推到 served 时，把每道菜也标成已出餐，和逐道推进保持一致
-    if (targetStatus === "served") {
+    // C23c / C24 复审：整单推到 ready（可取餐）或 served 时，把每道菜也标成已出餐，和逐道推进保持一致
+    if (targetStatus === "ready" || targetStatus === "served") {
       await tx
         .update(orderItems)
         .set({ kitchenStatus: "done", kitchenUpdatedAt: new Date() })
