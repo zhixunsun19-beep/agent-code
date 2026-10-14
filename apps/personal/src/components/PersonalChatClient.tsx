@@ -22,6 +22,8 @@ type Profile = {
 type Bubble = { role: "user" | "assistant"; content: string };
 
 const HISTORY_KEY = "personal_chat_history_v1";
+/** 示例影城（种子 id a1000000-…-000000000001）；演示环境只有这一家影院 */
+const SEED_CINEMA_ID = "a1000000-0000-4000-8000-000000000001";
 /** 对话编号存在本机；刷新后用它去服务端取回聊天记录和方案卡片 */
 const CONVERSATION_KEY = "personal_chat_conversation_v1";
 
@@ -467,6 +469,9 @@ export function PersonalChatClient() {
           </a>
           <a className="underline" href="/wallet">
             虚拟钱包
+          </a>
+          <a className="underline" href={`/cinema/${SEED_CINEMA_ID}`}>
+            去影院
           </a>
           <button type="button" className="underline" onClick={newChat}>
             新开对话

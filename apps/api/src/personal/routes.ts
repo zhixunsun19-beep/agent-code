@@ -13,6 +13,8 @@ import type { FastifyInstance } from "fastify";
 
 import { registerAssistantPlanRoutes } from "../assistant/plan-routes";
 import { registerAssistantRoutes } from "../assistant/routes";
+import { getCinemaCard, listCinemaFilmsWithShowtimes } from "../cinema-browse";
+import { beijingYmd } from "../beijing-time";
 import { getConversationOptions } from "../planner/conversation-state";
 import { hydrateConversation, loadStoredConversation } from "../planner/conversation-store";
 import { buildAssistantHttpClient } from "../assistant/tools";
@@ -462,6 +464,68 @@ export function registerPersonalRoutes(app: FastifyInstance, options: PersonalRo
         pay_url: `${personalWeb}/pay/${opened.id}`,
         currency: "虚拟币",
       });
+    },
+  );
+
+  // ── C25a 顾客逛影院（只读）────────────────────────────────────────────
+  // 放在 personal 下、复用 requireClient：这样「我的票 / 付款页 / 钱包」是同一个人。
+  // 全部只读，不接受任何价格字段，不产生订单；聊天工具白名单里**不注册**（见 tools.ts）。
+
+  /** 影院名片：名字、地址、头图 */
+  app.get<{ Params: { cinemaId: string } }>(
+    "/api/personal/cinema/:cinemaId",
+    {
+      schema: {
+        params: {
+          type: "object",
+          required: ["cinemaId"],
+          properties: { cinemaId: { type: "string", format: "uuid" } },
+        },
+      },
+    },
+    async (request, reply) => {
+      const client = await requireClient(reply);
+      if (!client) return;
+      const result = await getCinemaCard(options.db, request.params.cinemaId);
+      if (result.status !== 200) {
+        reply.code(result.status).send(result.body);
+        return;
+      }
+      reply.send(result.body);
+    },
+  );
+
+  /** 上映影片 + 当天场次（含 sale_state、服务器算的起价、剩余座位） */
+  app.get<{ Params: { cinemaId: string }; Querystring: { date?: string } }>(
+    "/api/personal/cinema/:cinemaId/films",
+    {
+      schema: {
+        params: {
+          type: "object",
+          required: ["cinemaId"],
+          properties: { cinemaId: { type: "string", format: "uuid" } },
+        },
+        querystring: {
+          type: "object",
+          additionalProperties: false,
+          properties: { date: { type: "string", maxLength: 10 } },
+        },
+      },
+    },
+    async (request, reply) => {
+      const client = await requireClient(reply);
+      if (!client) return;
+      // date 缺省 = 今天（北京时间）；非法格式 → 400
+      const result = await listCinemaFilmsWithShowtimes(options.db, {
+        cinemaId: request.params.cinemaId,
+        date: request.query.date ?? beijingYmd(options.now?.() ?? new Date()),
+        now: options.now?.() ?? new Date(),
+      });
+      if (result.status !== 200) {
+        reply.code(result.status).send(result.body);
+        return;
+      }
+      reply.send(result.body);
     },
   );
 }

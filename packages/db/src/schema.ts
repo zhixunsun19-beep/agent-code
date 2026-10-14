@@ -159,6 +159,8 @@ export const cinemas = pgTable(
     stopSaleMinutesBefore: integer('stop_sale_minutes_before').notNull().default(15),
     /** 开场前多少分钟内可退/改（C19f），默认 30 */
     refundMinutesBefore: integer('refund_minutes_before').notNull().default(30),
+    /** C25a：影院头图（data URL）；为空时页面用纯 CSS 底色垫底 */
+    coverImage: text('cover_image'),
     ...timestamps,
   },
   (table) => [
@@ -166,6 +168,10 @@ export const cinemas = pgTable(
     check('cinemas_cleanup_minutes_check', sql`${table.cleanupMinutes} >= 0`),
     check('cinemas_stop_sale_minutes_before_check', sql`${table.stopSaleMinutesBefore} >= 0`),
     check('cinemas_refund_minutes_before_check', sql`${table.refundMinutesBefore} >= 0`),
+    check(
+      'cinemas_cover_image_length_check',
+      sql`${table.coverImage} IS NULL OR length(${table.coverImage}) <= 400000`,
+    ),
   ],
 );
 
@@ -185,10 +191,16 @@ export const films = pgTable('films', {
   ratingNote: text('rating_note').notNull().default(''),
   /** 是否上映中 */
   isShowing: boolean('is_showing').notNull().default(true),
+  /** C25a：影片海报（data URL）；为空时页面用片名首字色块垫底 */
+  posterImage: text('poster_image'),
   ...timestamps,
 },
 (table) => [
   check('films_duration_minutes_check', sql`${table.durationMinutes} > 0`),
+  check(
+    'films_poster_image_length_check',
+    sql`${table.posterImage} IS NULL OR length(${table.posterImage}) <= 400000`,
+  ),
 ]);
 
 /** 影厅规格：2D / 3D / IMAX（C19a） */

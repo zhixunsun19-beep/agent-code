@@ -911,10 +911,13 @@ function buildCinemaRows(now = new Date()) {
   ];
 
   // 每天每厅若干场（含晚上），三部影片轮换。
-  // 从「一周前」起 14 天：盖住冻结时钟测试日（如 2026-10-07）与今晚/近几天演示，避免跨日 CI 空场次。
+  // 从「30 天前」起 44 天：往前盖住固定冻结测试日（cinema-skills / c19a / c19c 都写死查
+  // 2026-10-07，滑动窗口太窄会让这些老测试随日期推移集体查不到场次而变红），
+  // 往后仍覆盖今晚与近几天的演示，避免跨日 CI 空场次。
   const slotTimes = ['10:30', '14:00', '19:00', '21:30'];
-  const SHOWTIME_DAY_COUNT = 14;
-  const startYmd = addBeijingDays(today, -7);
+  const SHOWTIME_DAY_COUNT = 44;
+  const SHOWTIME_DAY_OFFSET_BEFORE = -30;
+  const startYmd = addBeijingDays(today, SHOWTIME_DAY_OFFSET_BEFORE);
   const showtimeRows: Array<{
     id: string;
     filmId: string;

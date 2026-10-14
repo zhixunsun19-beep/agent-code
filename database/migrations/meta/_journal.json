@@ -267,6 +267,13 @@
       "when": 1791590000000,
       "tag": "0037_order_pricing",
       "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1791600000000,
+      "tag": "0038_cinema_poster",
+      "breakpoints": true
     }
   ]
 }
