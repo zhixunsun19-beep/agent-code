@@ -12,6 +12,7 @@ import type { FastifyInstance } from "fastify";
 
 import { DEFAULT_SEED_RESTAURANT_ID } from "./admin-menu";
 import { beijingDayUtcRange, beijingLastDaysUtcRange, beijingYmd } from "./beijing-time";
+import { loadSoldToday } from "./sold-today";
 
 const KITCHEN_STATUSES = ["submitted", "preparing", "ready", "served"] as const;
 
@@ -80,25 +81,14 @@ export async function computeTodayBoard(
       ),
     );
 
-  const top =
-    todayRows.length === 0
-      ? []
-      : await db
-          .select({
-            name: orderItems.name,
-            quantity: sql<number>`cast(sum(${orderItems.quantity}) as int)`,
-          })
-          .from(orderItems)
-          .where(inArray(orderItems.orderId, todayRows.map((row) => row.id)))
-          .groupBy(orderItems.name)
-          .orderBy(sql`sum(${orderItems.quantity}) desc`, orderItems.name)
-          .limit(5);
+  // 热销前 5：和后台菜单「今天已卖」共用 loadSoldToday
+  const top = (await loadSoldToday(db, restaurantId, now)).slice(0, 5);
 
   return {
     today_revenue_cents: todayRows.reduce((sum, row) => sum + row.totalCents, 0),
     today_order_count: todayRows.length,
     pending_staff_count: pendingRow?.count ?? 0,
-    top5_items: top.map((row) => ({ name: row.name, quantity: Number(row.quantity) })),
+    top5_items: top.map((row) => ({ name: row.name, quantity: row.quantity })),
   };
 }
 

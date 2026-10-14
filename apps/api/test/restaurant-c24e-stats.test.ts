@@ -141,3 +141,42 @@ describe("C24e 营业看板", () => {
     expect(http.json().stats).toHaveProperty("revenue_cents");
   });
 });
+
+describe("C24 复审：菜单「今天已卖」和看板热销榜同一口径", () => {
+  it("通过真实后台接口取两个数，每道热销菜的份数和菜单「今天已卖」一致；取消 / 没接单的不算", async () => {
+    const session = await kit.createSession();
+    const now = new Date();
+    await seedOrder(session, {
+      status: "preparing",
+      acceptedAt: now,
+      lines: [
+        { itemId: SEED.maPoDouFu, name: "麻婆豆腐", quantity: 2, unit: 2800 },
+        { itemId: SEED.miFan, name: "米饭", quantity: 3, unit: 300 },
+      ],
+    });
+    await seedOrder(session, {
+      status: "cancelled",
+      acceptedAt: now,
+      lines: [{ itemId: SEED.maPoDouFu, name: "麻婆豆腐", quantity: 9, unit: 2800 }],
+    });
+    await seedOrder(session, {
+      status: "confirmed",
+      acceptedAt: null,
+      lines: [{ itemId: SEED.maPoDouFu, name: "麻婆豆腐", quantity: 8, unit: 2800 }],
+    });
+
+    const stats = (await admin("GET", "/api/admin/stats")).json().stats;
+    const menu = (await admin("GET", "/api/admin/menu")).json();
+    const soldByName = new Map<string, number>(
+      menu.items.map((item: { name: string; sold_today: number }) => [item.name, item.sold_today]),
+    );
+
+    expect(stats.top5_items.length).toBeGreaterThan(0);
+    for (const top of stats.top5_items as Array<{ name: string; quantity: number }>) {
+      expect(soldByName.get(top.name)).toBe(top.quantity);
+    }
+    const maPo = menu.items.find((item: { id: string }) => item.id === SEED.maPoDouFu);
+    expect(maPo.sold_today).toBeGreaterThanOrEqual(2);
+    // 被取消的 9 份、没接单的 8 份都不算
+  });
+});

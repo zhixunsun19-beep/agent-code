@@ -20,6 +20,7 @@ import {
 } from "./menu-stock";
 import { isValidImageColor, isValidImageDataUrl } from "./image-data-url";
 import { isValidHhmm, isWithinServingWindow, toHhmm } from "./menu-serving";
+import { loadSoldToday, soldTodayMap } from "./sold-today";
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -182,6 +183,8 @@ export async function listAdminMenu(
   // C23b：今天的售卖情况（售罄 / 剩余 / 已卖）
   const businessDate = stockBusinessDate();
   const dailyStock = await loadDailyStock(db, restaurantId, itemIds, businessDate);
+  // 「今天已卖」和营业看板热销榜用同一个函数算（今天接单、没取消的单）
+  const soldToday = soldTodayMap(await loadSoldToday(db, restaurantId));
 
   const variantRows =
     itemIds.length > 0
@@ -270,7 +273,7 @@ export async function listAdminMenu(
       addons: addonsByItem.get(row.id) ?? [],
       sold_out_today: isSoldOutToday(dailyStock.get(row.id.toLowerCase())),
       remaining_today: remainingOf(dailyStock.get(row.id.toLowerCase())),
-      sold_today: dailyStock.get(row.id.toLowerCase())?.sold ?? 0,
+      sold_today: soldToday.get(row.id.toLowerCase()) ?? 0,
       image: row.image ?? null,
       image_color: row.imageColor ?? null,
       is_published: row.isPublished,
