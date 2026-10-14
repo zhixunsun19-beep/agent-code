@@ -241,6 +241,8 @@ export function StoreBoard() {
       const { dataUrl } = await compressImage(file, "cover");
       setCoverImage(dataUrl);
       setCoverDirty(true);
+      // 之前那张被拒的红字提示，换成成功的图后清掉
+      setErrorMessage(null);
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : "图片处理失败");
     }
