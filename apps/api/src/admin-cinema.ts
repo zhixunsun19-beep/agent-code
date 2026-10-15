@@ -11,7 +11,7 @@ import {
   ticketOrders,
   type Db,
 } from "@agent-code/db";
-import { and, asc, desc, eq, gte, lt } from "drizzle-orm";
+import { and, asc, desc, eq, gte, lt, sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 
 import { beijingDayUtcRange, beijingYmd, parseYmd } from "./beijing-time";
@@ -19,7 +19,9 @@ import { checkInByPickupCode, lookupTicketByPickupCode } from "./cinema-checkin"
 import { parsePricingConfig, type CinemaPricingConfig } from "./cinema-pricing";
 import { adminRefundIssuedTicket } from "./cinema-refund-exchange";
 import {
+  computeHallOccupiedUntil,
   computeShowEndsAt,
+  DEFAULT_CLEANUP_MINUTES,
   DEFAULT_TRAILER_MINUTES,
   isShowtimeFormat,
   isShowtimeLanguage,
@@ -47,15 +49,27 @@ export async function listShowtimesForAdmin(
   cinemaId: string,
   ymd: string,
   now: Date = new Date(),
+  /** C25d：按影厅筛选；不传返回全部厅 */
+  hallId?: string,
 ): Promise<Array<Record<string, unknown>>> {
   await expirePendingTicketOrders(db, { cinemaId }, now);
   const { start, end } = beijingDayUtcRange(ymd);
+
+  const conditions = [
+    eq(halls.cinemaId, cinemaId),
+    gte(showtimes.startsAt, start),
+    lt(showtimes.startsAt, end),
+  ];
+  if (hallId) {
+    conditions.push(eq(halls.id, hallId));
+  }
 
   const rows = await db
     .select({
       id: showtimes.id,
       filmTitle: films.title,
       durationMinutes: films.durationMinutes,
+      hallId: halls.id,
       hallName: halls.name,
       startsAt: showtimes.startsAt,
       priceCents: showtimes.priceCents,
@@ -66,18 +80,13 @@ export async function listShowtimesForAdmin(
       seatsPerRow: halls.seatsPerRow,
       blockedSeats: halls.blockedSeats,
       trailerMinutes: cinemas.trailerMinutes,
+      cleanupMinutes: cinemas.cleanupMinutes,
     })
     .from(showtimes)
     .innerJoin(films, eq(films.id, showtimes.filmId))
     .innerJoin(halls, eq(halls.id, showtimes.hallId))
     .innerJoin(cinemas, eq(cinemas.id, halls.cinemaId))
-    .where(
-      and(
-        eq(halls.cinemaId, cinemaId),
-        gte(showtimes.startsAt, start),
-        lt(showtimes.startsAt, end),
-      ),
-    )
+    .where(and(...conditions))
     .orderBy(asc(showtimes.startsAt));
 
   const result: Array<Record<string, unknown>> = [];
@@ -93,23 +102,115 @@ export async function listShowtimesForAdmin(
       row.durationMinutes,
       row.trailerMinutes ?? DEFAULT_TRAILER_MINUTES,
     );
+    // C25d：营业额只算「已出票且没退」的票；已退票的钱不算进当日票房
+    const revenueCents = await sumIssuedRevenue(db, row.id);
     result.push({
       id: row.id,
       film_title: row.filmTitle,
+      // C25d：排片一览要按厅分组
+      hall_id: row.hallId,
       hall_name: row.hallName,
       language: row.language,
       format: row.format,
       starts_at: row.startsAt.toISOString(),
       ends_at: endsAt.toISOString(),
+      // C25d：时间轴块宽 = 散场 + 清场（撞场判断用的就是这个区间）
+      occupies_until: computeHallOccupiedUntil(row.startsAt, row.durationMinutes, {
+        trailerMinutes: row.trailerMinutes ?? DEFAULT_TRAILER_MINUTES,
+        cleanupMinutes: row.cleanupMinutes ?? DEFAULT_CLEANUP_MINUTES,
+      }).toISOString(),
       price_cents: row.priceCents,
       is_on_sale: row.isOnSale,
       sold,
       held,
       remaining,
       capacity,
+      // C25d：可售座位 = 总座 − 不可售（block 不该计入分母）
+      sellable_seats: capacity,
+      // 上座率 = 已出票 / 可售；null 表示可售为 0，避免除零
+      occupancy_rate: capacity > 0 ? round4(sold / capacity) : null,
+      revenue_cents: revenueCents,
     });
   }
   return result;
+}
+
+/** 保留 4 位小数（比例显示用） */
+function round4(value: number): number {
+  return Math.round(value * 10000) / 10000;
+}
+
+/**
+ * C25d：某场次已出票且未退的营业额（分）。
+ *
+ *口径：只算 `status = 'issued'`（已出票），`refunded` / `cancelled` / `expired`
+ * 的票**不计**。枚举比较带 `::text`（同事务内用新枚举字面量会 unsafe use of new value）。
+ */
+export async function sumIssuedRevenue(db: Db, showtimeId: string): Promise<number> {
+  const [row] = await db
+    .select({ total: sql<string>`coalesce(sum(${ticketOrders.totalCents}), 0)` })
+    .from(ticketOrders)
+    .where(
+      and(
+        eq(ticketOrders.showtimeId, showtimeId),
+        sql`${ticketOrders.status}::text = 'issued'`,
+      ),
+    );
+  return Number(row?.total ?? 0);
+}
+
+/**
+ * C25d：今日三张卡片的数。
+ *
+ * 口径写在接口返回的 `basis` 里，页面照着显示：
+ * - `sold_tickets` / `revenue_cents`：按**出票日期** `confirmed_at` 落在北京时间当天，
+ *   且只算 `status = 'issued'`（**已退票的不计**，pending_confirm 不算已售出）
+ * - `checked_in`：按**检票时间** `checked_in_at` 落在北京时间当天
+ *
+ * 枚举比较带 `::text`（0036 起的铁律：同事务内用新枚举字面量会 unsafe use of new value）。
+ */
+export async function computeCinemaStats(
+  db: Db,
+  cinemaId: string,
+  ymd: string,
+): Promise<{
+  sold_tickets: number;
+  revenue_cents: number;
+  checked_in: number;
+}> {
+  const { start, end } = beijingDayUtcRange(ymd);
+
+  const [sold] = await db
+    .select({
+      count: sql<string>`count(*)::int`,
+      revenue: sql<string>`coalesce(sum(${ticketOrders.totalCents}), 0)`,
+    })
+    .from(ticketOrders)
+    .where(
+      and(
+        eq(ticketOrders.cinemaId, cinemaId),
+        sql`${ticketOrders.status}::text = 'issued'`,
+        gte(ticketOrders.confirmedAt, start),
+        lt(ticketOrders.confirmedAt, end),
+      ),
+    );
+
+  const [checked] = await db
+    .select({ count: sql<string>`count(*)::int` })
+    .from(ticketOrders)
+    .where(
+      and(
+        eq(ticketOrders.cinemaId, cinemaId),
+        gte(ticketOrders.checkedInAt, start),
+        lt(ticketOrders.checkedInAt, end),
+      ),
+    );
+
+  return {
+    sold_tickets: Number(sold?.count ?? 0),
+    revenue_cents: Number(sold?.revenue ?? 0),
+    checked_in: Number(checked?.count ?? 0),
+  };
 }
 
 export async function listTicketOrdersForAdmin(
@@ -202,7 +303,7 @@ function serializeFilm(row: typeof films.$inferSelect): Record<string, unknown> 
 export function registerAdminCinemaOnScope(scope: FastifyInstance, db: Db): void {
   const cinemaId = DEFAULT_SEED_CINEMA_ID;
 
-  scope.get<{ Querystring: { date?: string } }>(
+  scope.get<{ Querystring: { date?: string; hall_id?: string } }>(
     "/cinema/showtimes",
     {
       schema: {
@@ -211,6 +312,8 @@ export function registerAdminCinemaOnScope(scope: FastifyInstance, db: Db): void
           additionalProperties: false,
           properties: {
             date: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" },
+            // C25d：按影厅筛选（只加查询参数，不改已有行为）
+            hall_id: { type: "string", format: "uuid" },
           },
         },
       },
@@ -222,13 +325,47 @@ export function registerAdminCinemaOnScope(scope: FastifyInstance, db: Db): void
         .from(cinemas)
         .where(eq(cinemas.id, cinemaId))
         .limit(1);
-      const rows = await listShowtimesForAdmin(db, cinemaId, ymd);
+      const rows = await listShowtimesForAdmin(db, cinemaId, ymd, new Date(), request.query.hall_id);
       return {
         date: ymd,
         timezone: "UTC+8",
         cinema_id: cinema?.id ?? cinemaId,
         cinema_name: cinema?.name ?? null,
         showtimes: rows,
+      };
+    },
+  );
+
+  /**
+   * C25d：今日三张数字卡片。
+   *
+   * 口径（卡片下方会写明）：
+   * - 售票数 / 票房：按**出票日期** `confirmed_at` 落在北京时间当天，且**已出票未退**
+   *   （`status = 'issued'`；退款票不计入，pending_confirm 不算已售出）
+   * - 检票数：按**检票时间** `checked_in_at` 落在北京时间当天
+   */
+  scope.get<{ Querystring: { date?: string } }>(
+    "/cinema/stats",
+    {
+      schema: {
+        querystring: {
+          type: "object",
+          additionalProperties: false,
+          properties: { date: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" } },
+        },
+      },
+    },
+    async (request) => {
+      const ymd = parseYmd(request.query.date ?? "") ?? beijingYmd();
+      const stats = await computeCinemaStats(db, cinemaId, ymd);
+      return {
+        date: ymd,
+        timezone: "UTC+8",
+        basis: {
+          sales: "按出票日期 confirmed_at（北京时间当天），只算已出票且未退",
+          checkin: "按检票时间 checked_in_at（北京时间当天）",
+        },
+        ...stats,
       };
     },
   );

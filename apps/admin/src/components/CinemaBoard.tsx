@@ -8,16 +8,34 @@ type ShowtimeRow = {
   id: string;
   film_title: string;
   hall_name: string;
+  /** C25d：排片一览按厅分组 */
+  hall_id?: string;
   language?: string;
   format?: string;
   starts_at: string;
   ends_at?: string;
+  /** C25d：占用区间结束（散场+清场），时间轴块宽用 */
+  occupies_until?: string;
   price_cents: number;
   is_on_sale: boolean;
   sold: number;
   held: number;
   remaining: number;
   capacity: number;
+  /** C25d：可售座位（总座 − 不可售） */
+  sellable_seats?: number;
+  /** C25d：上座率 0–1；可售为 0 时为 null */
+  occupancy_rate?: number | null;
+  /** C25d：营业额（已出票且未退，单位分） */
+  revenue_cents?: number;
+};
+
+/** C25d：今日三张卡片的数 + 口径说明（口径由服务器给，页面照抄） */
+type CinemaStats = {
+  sold_tickets: number;
+  revenue_cents: number;
+  checked_in: number;
+  basis?: { sales: string; checkin: string };
 };
 
 type TicketOrderRow = {
@@ -63,6 +81,10 @@ export function CinemaBoard() {
   const [token, setToken] = useState<string | null>(null);
   const [authNeeded, setAuthNeeded] = useState(true);
   const [date, setDate] = useState(todayYmdUtc8);
+  /** C25d：影厅筛选，空串 = 全部 */
+  const [hallFilter, setHallFilter] = useState("");
+  /** C25d：今日三张卡片（口径由服务器给） */
+  const [stats, setStats] = useState<CinemaStats | null>(null);
   const [showtimes, setShowtimes] = useState<ShowtimeRow[]>([]);
   const [orders, setOrders] = useState<TicketOrderRow[]>([]);
   const [films, setFilms] = useState<FilmRow[]>([]);
@@ -93,10 +115,13 @@ export function CinemaBoard() {
     }
   }, []);
 
-  const load = useCallback(async (currentToken: string, ymd: string) => {
+  const load = useCallback(
+    async (currentToken: string, ymd: string, hallFilter?: string) => {
     try {
-      const [showsRes, ordersRes, filmsRes, hallsRes] = await Promise.all([
-        fetch(`/api/admin/cinema/showtimes?date=${encodeURIComponent(ymd)}`, {
+      // C25d：按影厅筛选（后端只加 hall_id 查询参数）
+      const hallQuery = hallFilter ? `&hall_id=${encodeURIComponent(hallFilter)}` : "";
+      const [showsRes, ordersRes, filmsRes, hallsRes, statsRes] = await Promise.all([
+        fetch(`/api/admin/cinema/showtimes?date=${encodeURIComponent(ymd)}${hallQuery}`, {
           headers: { Authorization: `Bearer ${currentToken}` },
         }),
         fetch(`/api/admin/cinema/ticket-orders?date=${encodeURIComponent(ymd)}`, {
@@ -108,13 +133,18 @@ export function CinemaBoard() {
         fetch(`/api/admin/cinema/halls`, {
           headers: { Authorization: `Bearer ${currentToken}` },
         }),
+        // C25d：今日三张卡片
+        fetch(`/api/admin/cinema/stats?date=${encodeURIComponent(ymd)}`, {
+          headers: { Authorization: `Bearer ${currentToken}` },
+        }),
       ]);
 
       if (
         showsRes.status === 401 ||
         ordersRes.status === 401 ||
         filmsRes.status === 401 ||
-        hallsRes.status === 401
+        hallsRes.status === 401 ||
+        statsRes.status === 401
       ) {
         clearStoredToken();
         setToken(null);
@@ -134,6 +164,9 @@ export function CinemaBoard() {
       const ordersBody = (await ordersRes.json()) as { ticket_orders?: TicketOrderRow[] };
       const filmsBody = (await filmsRes.json()) as { films?: FilmRow[] };
       const hallsBody = (await hallsRes.json()) as { halls?: HallRow[] };
+      const statsBody = statsRes.ok
+        ? ((await statsRes.json()) as CinemaStats)
+        : null;
 
       setCinemaName(showsBody.cinema_name ?? null);
       setShowtimes(Array.isArray(showsBody.showtimes) ? showsBody.showtimes : []);
@@ -144,18 +177,22 @@ export function CinemaBoard() {
       setHalls(hallRows);
       setShowFilmId((prev) => prev || filmRows[0]?.id || "");
       setShowHallId((prev) => prev || hallRows[0]?.id || "");
+      setStats(statsBody);
       setErrorMessage(null);
     } catch {
       setErrorMessage("网络异常");
     }
-  }, []);
+  },
+    [],
+  );
 
   useEffect(() => {
     if (!token) {
       return;
     }
-    void load(token, date);
-  }, [token, date, load]);
+    // C25d：影厅筛选变化时重新拉（后端按 hall_id 过滤）
+    void load(token, date, hallFilter || undefined);
+  }, [token, date, hallFilter, load]);
 
   function handleSave(event: FormEvent) {
     event.preventDefault();
@@ -178,7 +215,7 @@ export function CinemaBoard() {
       headers: { Authorization: `Bearer ${token}` },
     });
     if (response.ok) {
-      await load(token, date);
+      await load(token, date, hallFilter || undefined);
     }
   }
 
@@ -190,7 +227,7 @@ export function CinemaBoard() {
     });
     if (response.ok) {
       setInfoMessage("已退票（座位释放）");
-      await load(token, date);
+      await load(token, date, hallFilter || undefined);
     } else {
       const body = (await response.json()) as { error?: string };
       setErrorMessage(body.error ?? "退票失败");
@@ -219,7 +256,7 @@ export function CinemaBoard() {
     }
     setNewFilmTitle("");
     setInfoMessage("影片已新增");
-    await load(token, date);
+    await load(token, date, hallFilter || undefined);
   }
 
   async function delistFilm(id: string) {
@@ -230,7 +267,7 @@ export function CinemaBoard() {
     });
     if (response.ok) {
       setInfoMessage("影片已下架（未真删）");
-      await load(token, date);
+      await load(token, date, hallFilter || undefined);
     }
   }
 
@@ -268,7 +305,7 @@ export function CinemaBoard() {
     setInfoMessage(
       body.ends_at ? `排片成功，散场 ${new Date(body.ends_at).toLocaleString()}` : "排片成功",
     );
-    await load(token, date);
+    await load(token, date, hallFilter || undefined);
   }
 
   async function lookupCheckin(event: FormEvent) {
@@ -305,7 +342,7 @@ export function CinemaBoard() {
     }
     setInfoMessage(`核销成功 ${String(body.checked_in_at ?? "")}`);
     setCheckinView(null);
-    await load(token, date);
+    await load(token, date, hallFilter || undefined);
   }
 
   async function stopSale(id: string) {
@@ -316,7 +353,7 @@ export function CinemaBoard() {
     });
     if (response.ok) {
       setInfoMessage("已停售");
-      await load(token, date);
+      await load(token, date, hallFilter || undefined);
     } else {
       const body = (await response.json()) as { message?: string; error?: string };
       setErrorMessage(body.message ?? body.error ?? "停售失败");
@@ -499,8 +536,51 @@ export function CinemaBoard() {
         </form>
       </section>
 
+      {/* C25d：数字卡片（口径由服务器给，页面照抄显示） */}
+      <section className="space-y-2">
+        <div className="grid grid-cols-3 gap-2">
+          <div className="rounded border border-zinc-800 p-3">
+            <p className="text-xs text-zinc-400">今日售票</p>
+            <p className="text-2xl font-semibold">{stats?.sold_tickets ?? "—"}</p>
+          </div>
+          <div className="rounded border border-zinc-800 p-3">
+            <p className="text-xs text-zinc-400">今日票房</p>
+            <p className="text-2xl font-semibold">
+              {stats ? `¥${(stats.revenue_cents / 100).toFixed(0)}` : "—"}
+            </p>
+          </div>
+          <div className="rounded border border-zinc-800 p-3">
+            <p className="text-xs text-zinc-400">今日检票</p>
+            <p className="text-2xl font-semibold">{stats?.checked_in ?? "—"}</p>
+          </div>
+        </div>
+        <p className="text-xs text-zinc-500">
+          口径：{stats?.basis?.sales ?? "按出票日期，已出票且未退"}
+          ；{stats?.basis?.checkin ?? "按检票时间"}
+          （北京时间当天）
+        </p>
+      </section>
+
       <section className="space-y-3">
-        <h2 className="text-lg">场次（售出 / 锁定 / 剩余）</h2>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-lg">场次（售出 / 锁定 / 剩余）</h2>
+          {/* C25d：按影厅筛选 */}
+          <label className="text-xs text-zinc-400">
+            影厅{" "}
+            <select
+              className="ml-1 rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-sm"
+              value={hallFilter}
+              onChange={(e) => setHallFilter(e.target.value)}
+            >
+              <option value="">全部</option>
+              {halls.map((h) => (
+                <option key={h.id} value={h.id}>
+                  {h.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
         <table className="w-full text-left text-sm">
           <thead className="text-zinc-400">
             <tr>
@@ -512,6 +592,9 @@ export function CinemaBoard() {
               <th>售出</th>
               <th>锁定</th>
               <th>剩余</th>
+              {/* C25d：上座率与营业额 */}
+              <th>上座率</th>
+              <th>营业额</th>
               <th />
             </tr>
           </thead>
@@ -533,6 +616,17 @@ export function CinemaBoard() {
                 <td>{row.sold}</td>
                 <td>{row.held}</td>
                 <td>{row.remaining}</td>
+                {/* 可售为 0 时服务器给 null，这里显示「—」而不是 0% */}
+                <td>
+                  {row.occupancy_rate === null || row.occupancy_rate === undefined
+                    ? "—"
+                    : `${(row.occupancy_rate * 100).toFixed(0)}%`}
+                </td>
+                <td>
+                  {row.revenue_cents === undefined
+                    ? "—"
+                    : `¥${(row.revenue_cents / 100).toFixed(0)}`}
+                </td>
                 <td>
                   {row.is_on_sale ? (
                     <button
@@ -548,7 +642,7 @@ export function CinemaBoard() {
             ))}
             {showtimes.length === 0 ? (
               <tr>
-                <td colSpan={9} className="py-3 text-zinc-500">
+                <td colSpan={11} className="py-3 text-zinc-500">
                   当日无场次
                 </td>
               </tr>
@@ -556,6 +650,9 @@ export function CinemaBoard() {
           </tbody>
         </table>
       </section>
+
+      {/* C25d：排片一览（按厅横排的时间轴，纯 CSS 绝对定位） */}
+      <CinemaTimeline showtimes={showtimes} />
 
       <section className="space-y-3">
         <h2 className="text-lg">检票</h2>
@@ -671,5 +768,112 @@ export function CinemaBoard() {
         </table>
       </section>
     </div>
+  );
+}
+
+/**
+ * C25d：排片一览 —— 按厅横排的时间轴。
+ *
+ * 纯 CSS 绝对定位（不引图表库）：横轴 = 当天 10:00–24:00，
+ * 块宽 = 散场 + 清场（服务器给的 occupies_until，与撞场判断同一个区间）。
+ *
+ * 重叠的块标红 —— **只是显示**：撞场真正挡住的地方是 cinema-scheduling.ts，
+ * 前端不重新实现一遍撞场规则。
+ */
+function CinemaTimeline({ showtimes }: { showtimes: ShowtimeRow[] }) {
+  const DAY_START_HOUR = 10;
+  const DAY_END_HOUR = 24;
+  const totalMinutes = (DAY_END_HOUR - DAY_START_HOUR) * 60;
+
+  // 北京时间当天第几分钟（与 server 端 beijing 时间口径一致）
+  function minuteOfDay(iso: string): number {
+    const d = new Date(new Date(iso).getTime() + 8 * 60 * 60 * 1000);
+    return d.getUTCHours() * 60 + d.getUTCMinutes();
+  }
+
+  const byHall = new Map<string, ShowtimeRow[]>();
+  for (const row of showtimes) {
+    const key = row.hall_id ?? row.hall_name;
+    const arr = byHall.get(key) ?? [];
+    arr.push(row);
+    byHall.set(key, arr);
+  }
+  if (byHall.size === 0) {
+    return null;
+  }
+
+  return (
+    <section className="space-y-3">
+      <h2 className="text-lg">排片一览</h2>
+      <p className="text-xs text-zinc-500">
+        横轴 {DAY_START_HOUR}:00–{DAY_END_HOUR}:00，块宽含映前广告与清场；红色表示时段重叠
+        （撞场由服务器挡，这里只显示）
+      </p>
+      {[...byHall.entries()].map(([hallKey, rows]) => {
+        // 同一厅内两两判断区间是否重叠（半开区间：首尾相接不算撞）
+        const overlapping = new Set<string>();
+        for (let i = 0; i < rows.length; i += 1) {
+          for (let j = i + 1; j < rows.length; j += 1) {
+            const a = rows[i]!;
+            const b = rows[j]!;
+            const aEnd = new Date(a.occupies_until ?? a.ends_at ?? a.starts_at).getTime();
+            const bStart = new Date(b.starts_at).getTime();
+            const bEnd = new Date(b.occupies_until ?? b.ends_at ?? b.starts_at).getTime();
+            const aStart = new Date(a.starts_at).getTime();
+            if (aStart < bEnd && bStart < aEnd) {
+              overlapping.add(a.id);
+              overlapping.add(b.id);
+            }
+          }
+        }
+        return (
+          <div key={hallKey}>
+            <p className="mb-1 text-xs text-zinc-400">{rows[0]?.hall_name ?? hallKey}</p>
+            <div className="relative h-9 rounded border border-zinc-800">
+              {/* 整点刻度 */}
+              {Array.from({ length: DAY_END_HOUR - DAY_START_HOUR + 1 }, (_, i) => {
+                const hour = DAY_START_HOUR + i;
+                if (hour > DAY_END_HOUR) return null;
+                return (
+                  <span
+                    key={hour}
+                    className="absolute top-0 bottom-0 border-l border-zinc-800 text-[10px] text-zinc-600"
+                    style={{ left: `${((hour - DAY_START_HOUR) * 60 / totalMinutes) * 100}%` }}
+                  >
+                    <span className="pl-0.5">{hour}:00</span>
+                  </span>
+                );
+              })}
+              {rows.map((row) => {
+                const startMin = Math.max(0, minuteOfDay(row.starts_at) - DAY_START_HOUR * 60);
+                const endIso = row.occupies_until ?? row.ends_at ?? row.starts_at;
+                const endMin = Math.min(
+                  totalMinutes,
+                  Math.max(startMin + 30, minuteOfDay(endIso) - DAY_START_HOUR * 60),
+                );
+                const widthPct = ((endMin - startMin) / totalMinutes) * 100;
+                const isBad = overlapping.has(row.id);
+                return (
+                  <span
+                    key={row.id}
+                    title={`${row.film_title} · ${row.hall_name}`}
+                    className={`absolute top-1 bottom-1 overflow-hidden rounded px-1 text-[10px] leading-tight ${
+                      isBad
+                        ? "bg-red-500/80 text-white"
+                        : row.is_on_sale
+                          ? "bg-zinc-700 text-zinc-100"
+                          : "bg-zinc-800 text-zinc-400"
+                    }`}
+                    style={{ left: `${(startMin / totalMinutes) * 100}%`, width: `${widthPct}%` }}
+                  >
+                    {row.film_title}
+                  </span>
+                );
+              })}
+            </div>
+          </div>
+        );
+      })}
+    </section>
   );
 }
