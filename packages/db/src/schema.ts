@@ -159,6 +159,8 @@ export const cinemas = pgTable(
     stopSaleMinutesBefore: integer('stop_sale_minutes_before').notNull().default(15),
     /** 开场前多少分钟内可退/改（C19f），默认 30 */
     refundMinutesBefore: integer('refund_minutes_before').notNull().default(30),
+    /** C25a：影院头图（data URL）；为空时页面用纯 CSS 底色垫底 */
+    coverImage: text('cover_image'),
     ...timestamps,
   },
   (table) => [
@@ -166,6 +168,10 @@ export const cinemas = pgTable(
     check('cinemas_cleanup_minutes_check', sql`${table.cleanupMinutes} >= 0`),
     check('cinemas_stop_sale_minutes_before_check', sql`${table.stopSaleMinutesBefore} >= 0`),
     check('cinemas_refund_minutes_before_check', sql`${table.refundMinutesBefore} >= 0`),
+    check(
+      'cinemas_cover_image_length_check',
+      sql`${table.coverImage} IS NULL OR length(${table.coverImage}) <= 400000`,
+    ),
   ],
 );
 
@@ -185,10 +191,16 @@ export const films = pgTable('films', {
   ratingNote: text('rating_note').notNull().default(''),
   /** 是否上映中 */
   isShowing: boolean('is_showing').notNull().default(true),
+  /** C25a：影片海报（data URL）；为空时页面用片名首字色块垫底 */
+  posterImage: text('poster_image'),
   ...timestamps,
 },
 (table) => [
   check('films_duration_minutes_check', sql`${table.durationMinutes} > 0`),
+  check(
+    'films_poster_image_length_check',
+    sql`${table.posterImage} IS NULL OR length(${table.posterImage}) <= 400000`,
+  ),
 ]);
 
 /** 影厅规格：2D / 3D / IMAX（C19a） */
@@ -1036,6 +1048,42 @@ export const ticketOrders = pgTable(
 
 export type TicketOrder = typeof ticketOrders.$inferSelect;
 export type NewTicketOrder = typeof ticketOrders.$inferInsert;
+
+/**
+ * C25b：占座明细（数据库兜底一座一票）。
+ *
+ * ticket_orders.seats 是数组，数据库挡不住并发双卖。这里一行一座，并用
+ * **部分唯一索引** 保证同一场次同一座位只有一条 active 行：
+ *   `ticket_seats_showtime_seat_active_uidx ON (showtime_id, seat) WHERE active`
+ * 订单变 cancelled / expired / refunded 时由代码在同一事务里置 active=false，
+ * 座位即可再次被锁。撞唯一约束（23505）→ 接口返回 409 seat_taken，不 500。
+ */
+export const ticketSeats = pgTable(
+  'ticket_seats',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    ticketOrderId: uuid('ticket_order_id')
+      .notNull()
+      .references(() => ticketOrders.id, { onDelete: 'cascade' }),
+    showtimeId: uuid('showtime_id')
+      .notNull()
+      .references(() => showtimes.id, { onDelete: 'restrict' }),
+    /** 座位标签，如 "A3" */
+    seat: text('seat').notNull(),
+    /** true = 仍占座；false = 已释放（可再锁） */
+    active: boolean('active').notNull().default(true),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    // 部分唯一索引：一座一票的最终防线。where active 只约束仍占座的行。
+    uniqueIndex('ticket_seats_showtime_seat_active_uidx')
+      .on(table.showtimeId, table.seat)
+      .where(sql`${table.active}`),
+    index('ticket_seats_ticket_order_id_idx').on(table.ticketOrderId),
+  ],
+);
+
+export type TicketSeat = typeof ticketSeats.$inferSelect;
 
 /** 私人助理约会方案状态（C21c） */
 export const assistantPlanStatusEnum = pgEnum('assistant_plan_status', [

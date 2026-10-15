@@ -115,3 +115,56 @@ export function planHeadline(d: PlanHeadlineInput): {
   }
   return { text: "处理中，详情见下方。", tone: "info" };
 }
+
+// ── C25c 影院票状态中文 ────────────────────────────────────────────────
+
+/**
+ * 影票状态的中文说法。
+ *
+ * 比通用 STATUS_ZH 更细：已出票的票还要看「检票了没」「付了没」，
+ * 所以单独一张表（ticketStatusToZh），不混进 STATUS_ZH。
+ */
+export function ticketStatusToZh(
+  status: string,
+  extra?: { checked_in_at?: string | null; payment_status?: string | null },
+): string {
+  const checkedIn = Boolean(extra?.checked_in_at);
+  const paid = extra?.payment_status === "paid_virtual";
+
+  switch (status) {
+    case "pending_confirm":
+      return "待付款";
+    case "issued":
+      if (checkedIn) return "已检票";
+      return paid ? "待使用" : "待付款";
+    case "cancelled":
+      return "已取消";
+    case "expired":
+      return "已过期";
+    case "refunded":
+      return "已退票";
+    default:
+      return status;
+  }
+}
+
+/** 影票状态对应的提示色（页面画标签用） */
+export function ticketStatusTone(
+  status: string,
+  extra?: { checked_in_at?: string | null; payment_status?: string | null },
+): "ok" | "info" | "warn" | "done" {
+  const checkedIn = Boolean(extra?.checked_in_at);
+  switch (status) {
+    case "issued":
+      if (checkedIn) return "done";
+      return extra?.payment_status === "paid_virtual" ? "ok" : "warn";
+    case "pending_confirm":
+      return "warn";
+    case "refunded":
+    case "cancelled":
+    case "expired":
+      return "info";
+    default:
+      return "info";
+  }
+}

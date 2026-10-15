@@ -199,8 +199,10 @@ describe("C19e：检票与取票二维码", () => {
   });
 
   it("时间窗口正反例；重复核销；退票后拒绝", async () => {
-    // 开场定在「基准」2026-10-25 12:00 北京 = UTC 04:00
-    const startsAt = new Date("2026-10-25T04:00:00.000Z");
+    // 开场定在 2099-10-25 12:00 北京 = UTC 04:00。
+    // 用远期年份避开种子场次窗口（本卡自建场次，撞场会被服务器 409 挡掉），
+    // 做法与 cinema-c19b.test.ts 一致。
+    const startsAt = new Date("2099-10-25T04:00:00.000Z");
     const { pickupCode, orderId } = await issueTicketNear(startsAt);
 
     // 太早：开场前 2 小时
@@ -233,7 +235,7 @@ describe("C19e：检票与取票二维码", () => {
     expect((again.body as { error: string }).error).toBe("already_checked_in");
 
     // 另开一场测散场后 + 退票后
-    const starts2 = new Date("2026-10-26T04:00:00.000Z");
+    const starts2 = new Date("2099-10-26T04:00:00.000Z");
     const second = await issueTicketNear(starts2);
     const afterEnd = await checkInByPickupCode(
       db,

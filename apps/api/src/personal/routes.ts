@@ -13,6 +13,16 @@ import type { FastifyInstance } from "fastify";
 
 import { registerAssistantPlanRoutes } from "../assistant/plan-routes";
 import { registerAssistantRoutes } from "../assistant/routes";
+import {
+  getCinemaCard,
+  getMyTicketOrder,
+  getShowtimeSeatMapForCustomer,
+  holdSeatsForCustomer,
+  listCinemaFilmsWithShowtimes,
+  listMyTicketOrders,
+  requestRefundForCustomer,
+} from "../cinema-browse";
+import { beijingYmd } from "../beijing-time";
 import { getConversationOptions } from "../planner/conversation-state";
 import { hydrateConversation, loadStoredConversation } from "../planner/conversation-store";
 import { buildAssistantHttpClient } from "../assistant/tools";
@@ -462,6 +472,249 @@ export function registerPersonalRoutes(app: FastifyInstance, options: PersonalRo
         pay_url: `${personalWeb}/pay/${opened.id}`,
         currency: "虚拟币",
       });
+    },
+  );
+
+  // ── C25a 顾客逛影院（只读）────────────────────────────────────────────
+  // 放在 personal 下、复用 requireClient：这样「我的票 / 付款页 / 钱包」是同一个人。
+  // 全部只读，不接受任何价格字段，不产生订单；聊天工具白名单里**不注册**（见 tools.ts）。
+
+  /** 影院名片：名字、地址、头图 */
+  app.get<{ Params: { cinemaId: string } }>(
+    "/api/personal/cinema/:cinemaId",
+    {
+      schema: {
+        params: {
+          type: "object",
+          required: ["cinemaId"],
+          properties: { cinemaId: { type: "string", format: "uuid" } },
+        },
+      },
+    },
+    async (request, reply) => {
+      const client = await requireClient(reply);
+      if (!client) return;
+      const result = await getCinemaCard(options.db, request.params.cinemaId);
+      if (result.status !== 200) {
+        reply.code(result.status).send(result.body);
+        return;
+      }
+      reply.send(result.body);
+    },
+  );
+
+  /** 上映影片 + 当天场次（含 sale_state、服务器算的起价、剩余座位） */
+  app.get<{ Params: { cinemaId: string }; Querystring: { date?: string } }>(
+    "/api/personal/cinema/:cinemaId/films",
+    {
+      schema: {
+        params: {
+          type: "object",
+          required: ["cinemaId"],
+          properties: { cinemaId: { type: "string", format: "uuid" } },
+        },
+        querystring: {
+          type: "object",
+          additionalProperties: false,
+          properties: { date: { type: "string", maxLength: 10 } },
+        },
+      },
+    },
+    async (request, reply) => {
+      const client = await requireClient(reply);
+      if (!client) return;
+      // date 缺省 = 今天（北京时间）；非法格式 → 400
+      const result = await listCinemaFilmsWithShowtimes(options.db, {
+        cinemaId: request.params.cinemaId,
+        date: request.query.date ?? beijingYmd(options.now?.() ?? new Date()),
+        now: options.now?.() ?? new Date(),
+      });
+      if (result.status !== 200) {
+        reply.code(result.status).send(result.body);
+        return;
+      }
+      reply.send(result.body);
+    },
+  );
+
+  // ── C25b 看座位图 + 锁座 ─────────────────────────────────────────────
+
+  /** 场次座位图：可选/已售/别人锁着/我锁着/情侣/无障碍/不可售 + 图例 + 售卖状态 */
+  app.get<{ Params: { showtimeId: string } }>(
+    "/api/personal/cinema/showtimes/:showtimeId/seats",
+    {
+      schema: {
+        params: {
+          type: "object",
+          required: ["showtimeId"],
+          properties: { showtimeId: { type: "string", format: "uuid" } },
+        },
+      },
+    },
+    async (request, reply) => {
+      const client = await requireClient(reply);
+      if (!client) return;
+      const result = await getShowtimeSeatMapForCustomer(options.db, {
+        showtimeId: request.params.showtimeId,
+        clientId: client.id,
+        now: options.now?.() ?? new Date(),
+      });
+      if (result.status !== 200) {
+        reply.code(result.status).send(result.body);
+        return;
+      }
+      reply.send(result.body);
+    },
+  );
+
+  /**
+   * 锁座。
+   *
+   * 安全底线：
+   * - body `additionalProperties: false` 且只允许 seats / ticket_types
+   *   → **带任何价格字段（total_cents / price_cents / unit_price_cents…）一律 400**，
+   *   就算攻击者绕过前端直接打接口也一样。
+   * - 总价只由 cinema-tickets.holdSeats 里的计价函数算，绝不采用请求里的价格。
+   * - 情侣座成对 / 不留孤座 / 已开场 / 已停售 全部由服务器拒，返回中文原因。
+   * - 并发撞座：数据库部分唯一索引（ticket_seats）兜底 → 409 seat_taken，不是 500。
+   */
+  app.post<{ Params: { showtimeId: string }; Body: { seats?: string[]; ticket_types?: string[] } }>(
+    "/api/personal/cinema/showtimes/:showtimeId/hold",
+    {
+      schema: {
+        params: {
+          type: "object",
+          required: ["showtimeId"],
+          properties: { showtimeId: { type: "string", format: "uuid" } },
+        },
+        body: {
+          type: "object",
+          required: ["seats"],
+          // 关键：多余字段（含价格）一律 400，不静默丢弃
+          additionalProperties: false,
+          properties: {
+            seats: {
+              type: "array",
+              minItems: 1,
+              maxItems: 6,
+              items: { type: "string", pattern: "^[A-Za-z]{1,2}[0-9]{1,2}$" },
+            },
+            ticket_types: {
+              type: "array",
+              minItems: 1,
+              maxItems: 6,
+              items: { type: "string", enum: ["adult", "student", "child"] },
+            },
+          },
+        },
+      },
+    },
+    async (request, reply) => {
+      const client = await requireClient(reply);
+      if (!client) return;
+
+      const now = options.now?.() ?? new Date();
+
+      // 联系方式取个人资料，不额外收顾客输入（holdSeats 要求非空）
+      const profile = await loadProfile(options.db, client.id);
+      const contactName = profile.display_name?.trim();
+      const contactPhone = profile.phone?.trim();
+      if (!contactName || !contactPhone) {
+        reply.code(409).send({
+          error: "profile_incomplete",
+          message: "请先在「我的资料」里填好姓名和手机号再选座",
+        });
+        return;
+      }
+
+      const result = await holdSeatsForCustomer(options.db, {
+        showtimeId: request.params.showtimeId,
+        clientId: client.id,
+        seats: (request.body.seats ?? []).map((s) => String(s)),
+        ticketTypes: request.body.ticket_types,
+        contactName,
+        contactPhone,
+        webBaseUrl: options.webBaseUrl ?? "http://localhost:3000",
+        now,
+      });
+
+      reply.code(result.status).send(result.body);
+    },
+  );
+
+  // ── C25c 我的电影票（只读）─────────────────────────────────────────
+  // 归属靠 source_client_id；别人的票一律 404（不暴露存在与否）。
+
+  /** 我的票列表：影片、场次时间、厅、座位、取票码、状态、能不能退 */
+  app.get("/api/personal/cinema/tickets", async (_request, reply) => {
+    const client = await requireClient(reply);
+    if (!client) return;
+    const result = await listMyTicketOrders(options.db, {
+      clientId: client.id,
+      now: options.now?.() ?? new Date(),
+    });
+    if (result.status !== 200) {
+      reply.code(result.status).send(result.body);
+      return;
+    }
+    reply.send(result.body);
+  });
+
+  /** 单张票详情；别人的票 → 404 */
+  app.get<{ Params: { id: string } }>(
+    "/api/personal/cinema/tickets/:id",
+    {
+      schema: {
+        params: {
+          type: "object",
+          required: ["id"],
+          properties: { id: { type: "string", format: "uuid" } },
+        },
+      },
+    },
+    async (request, reply) => {
+      const client = await requireClient(reply);
+      if (!client) return;
+      const result = await getMyTicketOrder(options.db, {
+        orderId: request.params.id,
+        clientId: client.id,
+        now: options.now?.() ?? new Date(),
+      });
+      if (result.status !== 200) {
+        reply.code(result.status).send(result.body);
+        return;
+      }
+      reply.send(result.body);
+    },
+  );
+
+  /**
+   * C25c：申请退票。
+   *
+   * **不直接退** —— 只是发起：服务器写入 pending_action + 真人确认令牌，
+   * 顾客还要去确认页点一下才生效（复用 C19f 的既有行为与规则，未改任何手续费/截止时间逻辑）。
+   */
+  app.post<{ Params: { id: string } }>(
+    "/api/personal/cinema/tickets/:id/refund",
+    {
+      schema: {
+        params: {
+          type: "object",
+          required: ["id"],
+          properties: { id: { type: "string", format: "uuid" } },
+        },
+      },
+    },
+    async (request, reply) => {
+      const client = await requireClient(reply);
+      if (!client) return;
+      const result = await requestRefundForCustomer(options.db, {
+        orderId: request.params.id,
+        clientId: client.id,
+        webBaseUrl: options.webBaseUrl ?? "http://localhost:3000",
+        now: options.now?.() ?? new Date(),
+      });
+      reply.code(result.status).send(result.body);
     },
   );
 }
