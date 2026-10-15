@@ -15,9 +15,12 @@ import { registerAssistantPlanRoutes } from "../assistant/plan-routes";
 import { registerAssistantRoutes } from "../assistant/routes";
 import {
   getCinemaCard,
+  getMyTicketOrder,
   getShowtimeSeatMapForCustomer,
   holdSeatsForCustomer,
   listCinemaFilmsWithShowtimes,
+  listMyTicketOrders,
+  requestRefundForCustomer,
 } from "../cinema-browse";
 import { beijingYmd } from "../beijing-time";
 import { getConversationOptions } from "../planner/conversation-state";
@@ -635,6 +638,82 @@ export function registerPersonalRoutes(app: FastifyInstance, options: PersonalRo
         now,
       });
 
+      reply.code(result.status).send(result.body);
+    },
+  );
+
+  // ── C25c 我的电影票（只读）─────────────────────────────────────────
+  // 归属靠 source_client_id；别人的票一律 404（不暴露存在与否）。
+
+  /** 我的票列表：影片、场次时间、厅、座位、取票码、状态、能不能退 */
+  app.get("/api/personal/cinema/tickets", async (_request, reply) => {
+    const client = await requireClient(reply);
+    if (!client) return;
+    const result = await listMyTicketOrders(options.db, {
+      clientId: client.id,
+      now: options.now?.() ?? new Date(),
+    });
+    if (result.status !== 200) {
+      reply.code(result.status).send(result.body);
+      return;
+    }
+    reply.send(result.body);
+  });
+
+  /** 单张票详情；别人的票 → 404 */
+  app.get<{ Params: { id: string } }>(
+    "/api/personal/cinema/tickets/:id",
+    {
+      schema: {
+        params: {
+          type: "object",
+          required: ["id"],
+          properties: { id: { type: "string", format: "uuid" } },
+        },
+      },
+    },
+    async (request, reply) => {
+      const client = await requireClient(reply);
+      if (!client) return;
+      const result = await getMyTicketOrder(options.db, {
+        orderId: request.params.id,
+        clientId: client.id,
+        now: options.now?.() ?? new Date(),
+      });
+      if (result.status !== 200) {
+        reply.code(result.status).send(result.body);
+        return;
+      }
+      reply.send(result.body);
+    },
+  );
+
+  /**
+   * C25c：申请退票。
+   *
+   * **不直接退** —— 只是发起：服务器写入 pending_action + 真人确认令牌，
+   * 顾客还要去确认页点一下才生效（复用 C19f 的既有行为与规则，未改任何手续费/截止时间逻辑）。
+   */
+  app.post<{ Params: { id: string } }>(
+    "/api/personal/cinema/tickets/:id/refund",
+    {
+      schema: {
+        params: {
+          type: "object",
+          required: ["id"],
+          properties: { id: { type: "string", format: "uuid" } },
+        },
+      },
+    },
+    async (request, reply) => {
+      const client = await requireClient(reply);
+      if (!client) return;
+      const result = await requestRefundForCustomer(options.db, {
+        orderId: request.params.id,
+        clientId: client.id,
+        webBaseUrl: options.webBaseUrl ?? "http://localhost:3000",
+        now: options.now?.() ?? new Date(),
+      });
       reply.code(result.status).send(result.body);
     },
   );

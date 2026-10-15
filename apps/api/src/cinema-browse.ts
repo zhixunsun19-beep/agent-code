@@ -24,7 +24,8 @@ import { parsePricingConfig, pricesByTicketType } from "./cinema-pricing";
 import { computeShowEndsAt, DEFAULT_TRAILER_MINUTES } from "./cinema-schedule";
 import { isStopSale } from "./cinema-seat-rules";
 import { buildSeatMap, countAvailableSeats } from "./cinema-seats";
-import { holdSeats } from "./cinema-tickets";
+import { expirePendingTicketOrders, holdSeats } from "./cinema-tickets";
+import { requestRefund } from "./cinema-refund-exchange";
 import { TICKET_PENDING_TTL_MS } from "./human-confirm";
 
 /**
@@ -440,5 +441,175 @@ export async function holdSeatsForCustomer(
     contactPhone: input.contactPhone,
     webBaseUrl: input.webBaseUrl,
     now,
+  });
+}
+
+// ── C25c 我的电影票 ────────────────────────────────────────────────────
+
+/**
+ * C25c：当前顾客的票列表。
+ *
+ * 归属过滤靠 `source_client_id = 当前顾客`（票据归属本来就是这个字段，
+ * 个人 Agent 买票和顾客页面买票都写它）。别人的票**永远不会**出现在这里。
+ *
+ * `refund_deadline_at` / `refundable` / `refund_preview_cents` 全部由服务器算：
+ * - 截止时间 = 开场时间 − cinemas.refund_minutes_before（与 C19f 的校验同一公式）
+ * - 退票金额 = 已付金额（C19f 是**全额退，没有手续费规则**）
+ * 页面只负责显示，不自己算。
+ */
+export async function listMyTicketOrders(
+  db: Db,
+  input: { clientId: string; now?: Date },
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  const now = input.now ?? new Date();
+  // 先做懒过期：过期的 pending_confirm 应显示为「已过期」而不是一直挂着
+  await expirePendingTicketOrders(db, undefined, now);
+
+  const rows = await db
+    .select({
+      order: ticketOrders,
+      startsAt: showtimes.startsAt,
+      hallName: halls.name,
+      filmTitle: films.title,
+      cinemaName: cinemas.name,
+      refundMinutesBefore: cinemas.refundMinutesBefore,
+    })
+    .from(ticketOrders)
+    .innerJoin(showtimes, eq(showtimes.id, ticketOrders.showtimeId))
+    .innerJoin(halls, eq(halls.id, showtimes.hallId))
+    .innerJoin(films, eq(films.id, showtimes.filmId))
+    .innerJoin(cinemas, eq(cinemas.id, ticketOrders.cinemaId))
+    // 关键：只看自己的票
+    .where(eq(ticketOrders.sourceClientId, input.clientId))
+    .orderBy(showtimes.startsAt);
+
+  const list = rows.map((row) => decorateTicketOrder(row, now));
+
+  return {
+    status: 200,
+    body: {
+      timezone: "UTC+8",
+      now: now.toISOString(),
+      tickets: list,
+    },
+  };
+}
+
+/**
+ * C25c：单张票详情。**别人的票一律 404**（不暴露这张票是否存在）。
+ */
+export async function getMyTicketOrder(
+  db: Db,
+  input: { orderId: string; clientId: string; now?: Date },
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  const now = input.now ?? new Date();
+  await expirePendingTicketOrders(db, { orderId: input.orderId }, now);
+
+  const [row] = await db
+    .select({
+      order: ticketOrders,
+      startsAt: showtimes.startsAt,
+      hallName: halls.name,
+      filmTitle: films.title,
+      cinemaName: cinemas.name,
+      refundMinutesBefore: cinemas.refundMinutesBefore,
+    })
+    .from(ticketOrders)
+    .innerJoin(showtimes, eq(showtimes.id, ticketOrders.showtimeId))
+    .innerJoin(halls, eq(halls.id, showtimes.hallId))
+    .innerJoin(films, eq(films.id, showtimes.filmId))
+    .innerJoin(cinemas, eq(cinemas.id, ticketOrders.cinemaId))
+    .where(eq(ticketOrders.id, input.orderId))
+    .limit(1);
+
+  // 归属不符 → 404（和「不存在」同一个错误，不泄露别人有没有票）
+  if (!row || row.order.sourceClientId !== input.clientId) {
+    return { status: 404, body: { error: "ticket_order_not_found" } };
+  }
+
+  return { status: 200, body: decorateTicketOrder(row, now) };
+}
+
+/**
+ * 把订单整形成页面直接能用的形状。
+ *
+ * 退票相关字段按 C19f 的同一套规则算：已出票、未检票、且没过截止时间才能退。
+ * 全额退（无手续费），所以 refund_preview_cents 就等于已付金额。
+ */
+function decorateTicketOrder(
+  row: {
+    order: typeof ticketOrders.$inferSelect;
+    startsAt: Date;
+    hallName: string;
+    filmTitle: string;
+    cinemaName: string;
+    refundMinutesBefore: number | null;
+  },
+  now: Date,
+): Record<string, unknown> {
+  const order = row.order;
+  const minutes = row.refundMinutesBefore ?? 30;
+  const deadline = new Date(row.startsAt.getTime() - minutes * 60 * 1000);
+  const paid = order.paymentStatus === "paid_virtual";
+
+  // 与 C19f loadIssuedOwnedOrder 的判断保持一致
+  const refundable =
+    order.status === "issued" && !order.checkedInAt && now.getTime() <= deadline.getTime();
+
+  return {
+    order_id: order.id,
+    status: order.status,
+    film_title: row.filmTitle,
+    cinema_name: row.cinemaName,
+    hall_name: row.hallName,
+    starts_at: row.startsAt.toISOString(),
+    seats: order.seats,
+    seat_count: order.seatCount,
+    total_cents: order.totalCents,
+    line_items: order.lineItems ?? [],
+    /** 取票码：已出票才有 */
+    pickup_code: order.status === "issued" ? order.pickupCode : null,
+    checked_in_at: order.checkedInAt?.toISOString() ?? null,
+    confirmed_at: order.confirmedAt?.toISOString() ?? null,
+    cancelled_at: order.cancelledAt?.toISOString() ?? null,
+    expired_at: order.expiredAt?.toISOString() ?? null,
+    payment_status: order.paymentStatus,
+    paid_cents: paid ? order.totalCents : 0,
+    refund_cents: order.status === "refunded" && paid ? order.totalCents : 0,
+    pending_action: order.pendingAction,
+    /** 退票截止时间（服务器算，页面只显示） */
+    refund_deadline_at: deadline.toISOString(),
+    /** 现在能不能退 */
+    refundable,
+    /** 退多少（全额退，无手续费）；不能退时为 null */
+    refund_preview_cents: refundable && paid ? order.totalCents : null,
+    /** 改签也要同一套资格判断 */
+    exchangeable: refundable,
+  };
+}
+
+/**
+ * C25c：顾客申请退票（转调 C19f 的 requestRefund）。
+ *
+ * 和 holdSeatsForCustomer 同样的理由：personal 层不直接 import cinema-refund-exchange
+ * （仓库既有分层约束），顾客侧的一切影院读写都从本模块过。
+ *
+ * **不做一键退**：requestRefund 只写入 pending_action + 真人确认令牌，
+ * 顾客还要去确认页点一下才真正退票（与 C19f 行为一致）。
+ */
+export async function requestRefundForCustomer(
+  db: Db,
+  input: {
+    orderId: string;
+    clientId: string;
+    webBaseUrl: string;
+    now?: Date;
+  },
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  return requestRefund(db, {
+    orderId: input.orderId,
+    clientId: input.clientId,
+    webBaseUrl: input.webBaseUrl,
+    now: input.now ?? new Date(),
   });
 }
