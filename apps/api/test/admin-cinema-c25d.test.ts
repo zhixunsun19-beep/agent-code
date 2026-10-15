@@ -259,7 +259,7 @@ describe("C25d 后台统计", () => {
       `/api/admin/cinema/showtimes?date=${showtimeYmd}&hall_id=${HALL_TWO}`,
     );
     expect(res.statusCode).toBe(200);
-    const body = res.json() as { showtimes: Array<{ hall_id?: string }> };
+    const body = res.json() as { showtimes: Array<{ id: string; hall_id?: string }> };
     // 只返回 2 号厅
     expect(body.showtimes.every((s) => s.hall_id === HALL_TWO)).toBe(true);
     expect(body.showtimes.some((s) => s.id === showtimeId)).toBe(false);

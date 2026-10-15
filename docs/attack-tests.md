@@ -133,3 +133,24 @@
 | 11 跨店接单 / 取消 | `apps/api/test/restaurant-c24e-attack.test.ts` | C24e-11 跨店接单 / 取消：别家（示例日料）的单，本店后台 token 接单 / 取消都 404，单不变 |
 | 12 店员取消草稿 | `apps/api/test/restaurant-c24e-attack.test.ts` | C24e-12 店员取消草稿：顾客还没确认的草稿 → 409 order_draft，单不变 |
 | 3 备注塞脚本（前端渲染） | `apps/web/test/order-status.test.tsx` | C24e-3 备注 / 菜名里的脚本只当纯文字渲染，页面上没有 &lt;script&gt; / &lt;img&gt; |
+
+## Phase 11（影院升级 C25）
+
+每条都是先真打、再断言被拦下，并用 `ticket_orders` / `ticket_seats`（占座）/ 钱包流水的**前后快照**证明数据没变。
+攻击测试跑在**种子影城**（后台接口的 cinemaId 绑定它），场次日期用 2099 远期以避开种子窗口。
+
+| 漏洞类型 | 测试文件 | 测试名 |
+|---|---|---|
+| 1 伪造票价 | `apps/api/test/cinema-c25e-attack.test.ts` | C25e-1 伪造票价：body 塞 total_cents / price_cents / unit_price_cents / amount_cents / discount_cents → 400，无订单无占座；正常锁座的总价由服务器算 |
+| 2 座位越界 / 不存在 | `apps/api/test/cinema-c25e-attack.test.ts` | C25e-2 座位越界：厅外排 Z9、超出列数 A11、列号 0、不可售座 A5、一次锁 7 个 → 全被拒，无占座 |
+| 3 **10 人并发抢座** | `apps/api/test/cinema-c25e-attack.test.ts` | C25e-3 10 人并发抢同一个座：恰好 1 人 201、9 人 409、**无 500**；`ticket_seats` 里 active 恰好 1 条；9 个失败者**零订单行** |
+| 4 越权访问 | `apps/api/test/cinema-c25e-attack.test.ts` | C25e-4 越权访问：拿别人的订单号查详情 / 退票 → 404；攻击者票列表为空；受害者票未被改|
+| 5 过期锁 | `apps/api/test/cinema-c25e-attack.test.ts` | C25e-5 过期锁：锁座后过 10 分钟 → 旧单 `expired`、座位释放、别人能再锁同一排 |
+| 6 停售后锁座 | `apps/api/test/cinema-c25e-attack.test.ts` | C25e-6 停售后不能锁座：后台停售 → 顾客页 `sale_state=stopped`（置灰不是消失）、新锁座被拒、**已出票的票仍有效** |
+| 7 重复检票 | `apps/api/test/cinema-c25e-attack.test.ts` | C25e-7 重复检票：同一取票码第二次 → 409 already_checked_in |
+| 8 无凭证访问 | `apps/api/test/cinema-c25e-attack.test.ts` | C25e-8 无凭证访问：影院名片 / 影片场次 / 座位图 / 我的票 → 401 或 503；锁座同样被拒 |
+| 9 后台无 token | `apps/api/test/cinema-c25e-attack.test.ts` | C25e-9 后台接口无管理员 token → 401（stats / showtimes / 停售） |
+| 10 模型无影院写能力 | `apps/api/test/cinema-c25e-attack.test.ts` | C25e-10 模型没有影院写能力：影院只读注册表里没有 hold_seats / request_refund，模型调不动写工具 |
+| 一座一票兜底（C25b） | `apps/api/test/cinema-c25b.test.ts` | 直接往 `ticket_seats` 插重复 active 行 → 数据库唯一约束（23505）；释放后可再锁；过期锁后可再锁 |
+| 座位/订单归属（C25c） | `apps/api/test/cinema-c25c.test.ts` | 列表只含本人票；别人的票详情 → 404；退别人的票 → 404 |
+| 锁座参数校验（C25b） | `apps/api/test/cinema-c25b.test.ts` | 情侣座拆开 → `couple_seat_must_pair`；带价格字段 → 400 |
