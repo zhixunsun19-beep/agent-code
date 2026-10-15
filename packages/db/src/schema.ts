@@ -1049,6 +1049,42 @@ export const ticketOrders = pgTable(
 export type TicketOrder = typeof ticketOrders.$inferSelect;
 export type NewTicketOrder = typeof ticketOrders.$inferInsert;
 
+/**
+ * C25b：占座明细（数据库兜底一座一票）。
+ *
+ * ticket_orders.seats 是数组，数据库挡不住并发双卖。这里一行一座，并用
+ * **部分唯一索引** 保证同一场次同一座位只有一条 active 行：
+ *   `ticket_seats_showtime_seat_active_uidx ON (showtime_id, seat) WHERE active`
+ * 订单变 cancelled / expired / refunded 时由代码在同一事务里置 active=false，
+ * 座位即可再次被锁。撞唯一约束（23505）→ 接口返回 409 seat_taken，不 500。
+ */
+export const ticketSeats = pgTable(
+  'ticket_seats',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    ticketOrderId: uuid('ticket_order_id')
+      .notNull()
+      .references(() => ticketOrders.id, { onDelete: 'cascade' }),
+    showtimeId: uuid('showtime_id')
+      .notNull()
+      .references(() => showtimes.id, { onDelete: 'restrict' }),
+    /** 座位标签，如 "A3" */
+    seat: text('seat').notNull(),
+    /** true = 仍占座；false = 已释放（可再锁） */
+    active: boolean('active').notNull().default(true),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    // 部分唯一索引：一座一票的最终防线。where active 只约束仍占座的行。
+    uniqueIndex('ticket_seats_showtime_seat_active_uidx')
+      .on(table.showtimeId, table.seat)
+      .where(sql`${table.active}`),
+    index('ticket_seats_ticket_order_id_idx').on(table.ticketOrderId),
+  ],
+);
+
+export type TicketSeat = typeof ticketSeats.$inferSelect;
+
 /** 私人助理约会方案状态（C21c） */
 export const assistantPlanStatusEnum = pgEnum('assistant_plan_status', [
   'draft',

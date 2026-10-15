@@ -1,7 +1,7 @@
 /**
- * C25a：顾客逛影院（personal 3002）的只读查询。
+ * C25a/C25b：顾客逛影院 + 看座位图（personal 3002）。
  *
- * 只读，不接受任何价格字段，不产生订单。
+ * C25a 部分只读，不接受任何价格字段，不产生订单。
  * 计价、座位数、停售判定全部复用现有模块，不复制逻辑：
  * - 计价：cinema-pricing.ts（parsePricingConfig / pricesByTicketType）
  * - 座位：cinema-seats.ts（buildSeatMap 的 available_count）
@@ -11,16 +11,21 @@
  * 与 cinema-skills.ts 的 handleListShowtimes 的区别：那里把「已开场 / 已停售 /
  * is_on_sale=false」的场次**直接过滤掉**（给聊天模型用，只列能买的）；
  * 顾客页面要**照实返回并标记 sale_state**，让页面置灰、点不动。
+ *
+ * C25b 部分：座位图给顾客看。**锁座本身不写在这里**，仍然走 cinema-tickets.ts 的
+ * holdSeats（同一个函数、同一套座位规则和计价），这里只负责读。
  */
 
-import { cinemas, films, halls, showtimes, type Db } from "@agent-code/db";
+import { cinemas, films, halls, showtimes, ticketOrders, type Db } from "@agent-code/db";
 import { and, eq, gte, lt } from "drizzle-orm";
 
 import { beijingDayUtcRange, parseYmd } from "./beijing-time";
 import { parsePricingConfig, pricesByTicketType } from "./cinema-pricing";
 import { computeShowEndsAt, DEFAULT_TRAILER_MINUTES } from "./cinema-schedule";
 import { isStopSale } from "./cinema-seat-rules";
-import { countAvailableSeats } from "./cinema-seats";
+import { buildSeatMap, countAvailableSeats } from "./cinema-seats";
+import { holdSeats } from "./cinema-tickets";
+import { TICKET_PENDING_TTL_MS } from "./human-confirm";
 
 /**
  * 场次售卖状态：
@@ -244,4 +249,196 @@ export async function listCinemaFilmsWithShowtimes(
       films: [...filmMap.values()],
     },
   };
+}
+
+/**
+ * C25b：某场次的座位图（顾客视角）。
+ *
+ * 座位状态与图例全部由服务器给出：
+ * - status：available / sold / held / blocked（复用 buildSeatMap，不复制规则）
+ * - kind：standard / couple / accessible / blocked（情侣座、无障碍座）
+ * - sale_state：这场还能不能锁（复用 C25a 的判定）
+ * - locked_by_me：当前顾客自己锁着的座位（页面高亮，和「别人锁着」区分开）
+ * - expires_in_seconds：锁座有效期（10 分钟），页面据此显示倒计时
+ */
+export async function getShowtimeSeatMapForCustomer(
+  db: Db,
+  input: { showtimeId: string; clientId: string; now?: Date },
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  const now = input.now ?? new Date();
+
+  const [show] = await db
+    .select({
+      id: showtimes.id,
+      cinemaId: halls.cinemaId,
+      filmTitle: films.title,
+      durationMinutes: films.durationMinutes,
+      hallId: halls.id,
+      hallName: halls.name,
+      startsAt: showtimes.startsAt,
+      priceCents: showtimes.priceCents,
+      isOnSale: showtimes.isOnSale,
+      pricingConfig: cinemas.pricingConfig,
+      stopSaleMinutesBefore: cinemas.stopSaleMinutesBefore,
+      trailerMinutes: cinemas.trailerMinutes,
+    })
+    .from(showtimes)
+    .innerJoin(films, eq(films.id, showtimes.filmId))
+    .innerJoin(halls, eq(halls.id, showtimes.hallId))
+    .innerJoin(cinemas, eq(cinemas.id, halls.cinemaId))
+    .where(eq(showtimes.id, input.showtimeId))
+    .limit(1);
+
+  if (!show) {
+    return { status: 404, body: { error: "showtime_not_found" } };
+  }
+
+  const sale = resolveShowtimeSaleState({
+    startsAt: show.startsAt,
+    isOnSale: show.isOnSale,
+    stopSaleMinutesBefore: show.stopSaleMinutesBefore,
+    now,
+  });
+
+  // 座位图复用 cinema-seats.buildSeatMap：情侣座/不可售/孤座规则都不复制
+  const map = await buildSeatMap(db, input.showtimeId, now);
+  if (map.status !== 200) {
+    return { status: map.status, body: map.body };
+  }
+
+  // 当前顾客自己锁着的座位：从该顾客未过期的 pending_confirm 订单里取
+  const myHeld = await loadMyHeldSeats(db, input.showtimeId, input.clientId, now);
+
+  const seats = (map.body.seats as Array<Record<string, unknown>>).map((cell) => {
+    const label = String(cell.label);
+    const isMine = myHeld.has(label);
+    return {
+      row: cell.row,
+      col: cell.col,
+      label,
+      status: cell.status,
+      kind: cell.kind,
+      locked_by_me: isMine,
+    };
+  });
+
+  const pricing = parsePricingConfig(show.pricingConfig);
+  const prices = pricesByTicketType(show.priceCents, show.startsAt, pricing);
+
+  return {
+    status: 200,
+    body: {
+      showtime_id: show.id,
+      cinema_id: show.cinemaId,
+      film_title: show.filmTitle,
+      hall_name: show.hallName,
+      hall_id: show.hallId,
+      starts_at: show.startsAt.toISOString(),
+      ends_at: computeShowEndsAt(
+        show.startsAt,
+        show.durationMinutes,
+        show.trailerMinutes ?? DEFAULT_TRAILER_MINUTES,
+      ).toISOString(),
+      row_count: map.body.row_count,
+      seats_per_row: map.body.seats_per_row,
+      available_count: map.body.available_count,
+      prices_by_ticket_type: prices,
+      from_price_cents: Math.min(...Object.values(prices)),
+      /** 页面据此显示倒计时；到点后座位会自动回到可选 */
+      expires_in_seconds: Math.floor(TICKET_PENDING_TTL_MS / 1000),
+      sale_state: sale.sale_state,
+      sale_reason: sale.sale_reason,
+      seats,
+    },
+  };
+}
+
+/**
+ * C25b：当前顾客在这场锁着但还没付款的座位。
+ *
+ * 只认 `source_client_id = 本人` 且仍未过期（pending_confirm）的订单 ——
+ * 这样页面才能把「我锁着的」和「别人锁着的」显示成两种颜色。
+ */
+async function loadMyHeldSeats(
+  db: Db,
+  showtimeId: string,
+  clientId: string,
+  now: Date,
+): Promise<Set<string>> {
+  const cutoff = new Date(now.getTime() - TICKET_PENDING_TTL_MS);
+  const rows = await db
+    .select({ seats: ticketOrders.seats, createdAt: ticketOrders.createdAt })
+    .from(ticketOrders)
+    .where(
+      and(
+        eq(ticketOrders.showtimeId, showtimeId),
+        eq(ticketOrders.sourceClientId, clientId),
+        eq(ticketOrders.status, "pending_confirm"),
+      ),
+    );
+  const mine = new Set<string>();
+  for (const row of rows) {
+    // 顺手做懒过期判断：超过 10 分钟的不算「我锁着」
+    if (row.createdAt.getTime() < cutoff.getTime()) continue;
+    for (const seat of row.seats ?? []) {
+      mine.add(seat.toUpperCase());
+    }
+  }
+  return mine;
+}
+
+/**
+ * C25b：顾客锁座（personal 层调用的入口）。
+ *
+ * 为什么包一层：personal 路由**不允许**直接 import cinema-tickets
+ * （仓库既有的分层约束，由 personal-c22a / c22e 两条测试用静态检查锁住），
+ * 顾客侧的一切影院读写都要从本模块过。
+ *
+ * 锁座本身仍然是 cinema-tickets.holdSeats —— **同一个函数、同一套座位规则和计价**，
+ * 个人 Agent 方案页买票走的也是它，只是自动多了 ticket_seats 一座一票兜底。
+ *
+ * 安全：
+ * - 总价只由服务器算（holdSeats 内部的 buildLineItems），本函数不接受任何价格入参。
+ * - 情侣座成对 / 不留孤座 / 已开场 / 已停售 由服务器拒，返回中文 message。
+ * - 并发撞座 → 数据库唯一索引 23505 → 409 seat_taken（不是 500）。
+ */
+export async function holdSeatsForCustomer(
+  db: Db,
+  input: {
+    showtimeId: string;
+    clientId: string;
+    seats: string[];
+    ticketTypes?: string[];
+    contactName: string;
+    contactPhone: string;
+    webBaseUrl: string;
+    now?: Date;
+  },
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  const now = input.now ?? new Date();
+
+  // 先取场次的 cinema_id：holdSeats 要 cinemaId 做归属校验。
+  // 顺便验证场次存在；不存在直接 404，不查库做无谓的事。
+  const [show] = await db
+    .select({ cinemaId: halls.cinemaId })
+    .from(showtimes)
+    .innerJoin(halls, eq(halls.id, showtimes.hallId))
+    .where(eq(showtimes.id, input.showtimeId))
+    .limit(1);
+
+  if (!show) {
+    return { status: 404, body: { error: "showtime_not_found" } };
+  }
+
+  return holdSeats(db, {
+    cinemaId: show.cinemaId,
+    clientId: input.clientId,
+    showtimeId: input.showtimeId,
+    seats: input.seats,
+    ticketTypes: input.ticketTypes,
+    contactName: input.contactName,
+    contactPhone: input.contactPhone,
+    webBaseUrl: input.webBaseUrl,
+    now,
+  });
 }

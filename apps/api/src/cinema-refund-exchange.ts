@@ -9,7 +9,9 @@ import {
   halls,
   showtimes,
   ticketOrders,
+  ticketSeats,
   type Db,
+  type TicketOrder,
 } from "@agent-code/db";
 import { and, eq, inArray, sql } from "drizzle-orm";
 
@@ -141,19 +143,28 @@ export async function applyRefundByActionToken(
     return { status: 409, body: { error: "invalid_status" } };
   }
 
-  const [updated] = await db
-    .update(ticketOrders)
-    .set({
-      status: "refunded",
-      pickupCode: null,
-      pendingAction: null,
-      // 令牌留着：确认后再打开同一链接能看到「已退票」，而不是「链接无效」。
-      // 动作已清空，令牌再也触发不了任何操作。
-      cancelledAt: now,
-      updatedAt: now,
-    })
-    .where(and(eq(ticketOrders.id, row.id), eq(ticketOrders.status, "issued")))
-    .returning();
+  // C25b：退票释放座位，与改状态同一事务
+  const updated = await db.transaction(async (tx): Promise<TicketOrder | null> => {
+    const [row2] = await tx
+      .update(ticketOrders)
+      .set({
+        status: "refunded",
+        pickupCode: null,
+        pendingAction: null,
+        // 令牌留着：确认后再打开同一链接能看到「已退票」，而不是「链接无效」。
+        // 动作已清空，令牌再也触发不了任何操作。
+        cancelledAt: now,
+        updatedAt: now,
+      })
+      .where(and(eq(ticketOrders.id, row.id), eq(ticketOrders.status, "issued")))
+      .returning();
+    if (!row2) return null;
+    await tx
+      .update(ticketSeats)
+      .set({ active: false })
+      .where(and(eq(ticketSeats.ticketOrderId, row.id), eq(ticketSeats.active, true)));
+    return row2;
+  });
 
   return {
     status: 200,
@@ -174,19 +185,28 @@ export async function adminRefundIssuedTicket(
   if (row.status !== "issued") {
     return { status: 409, body: { error: "invalid_status" } };
   }
-  const [updated] = await db
-    .update(ticketOrders)
-    .set({
-      status: "refunded",
-      pickupCode: null,
-      pendingAction: null,
-      actionTokenHash: null,
-      exchangeToOrderId: null,
-      cancelledAt: now,
-      updatedAt: now,
-    })
-    .where(and(eq(ticketOrders.id, orderId), eq(ticketOrders.status, "issued")))
-    .returning();
+  // C25b：退票释放座位，与改状态同一事务
+  const updated = await db.transaction(async (tx): Promise<TicketOrder | null> => {
+    const [row2] = await tx
+      .update(ticketOrders)
+      .set({
+        status: "refunded",
+        pickupCode: null,
+        pendingAction: null,
+        actionTokenHash: null,
+        exchangeToOrderId: null,
+        cancelledAt: now,
+        updatedAt: now,
+      })
+      .where(and(eq(ticketOrders.id, orderId), eq(ticketOrders.status, "issued")))
+      .returning();
+    if (!row2) return null;
+    await tx
+      .update(ticketSeats)
+      .set({ active: false })
+      .where(and(eq(ticketSeats.ticketOrderId, orderId), eq(ticketSeats.active, true)));
+    return row2;
+  });
   return { status: 200, body: { id: updated?.id ?? orderId, status: "refunded" } };
 }
 
@@ -335,6 +355,16 @@ export async function requestExchange(
         })
         .returning();
 
+      // C25b：改签的新单同样要写占座明细，走的是同一个部分唯一索引
+      await tx.insert(ticketSeats).values(
+        seats.map((seat) => ({
+          ticketOrderId: newOrder!.id,
+          showtimeId: input.newShowtimeId,
+          seat,
+          active: true,
+        })),
+      );
+
       const [orig] = await tx
         .update(ticketOrders)
         .set({
@@ -455,6 +485,12 @@ export async function applyExchangeByActionToken(
         throw new Error("exchange_refund_failed");
       }
 
+      // C25b：改签确认后旧票 refunded → 释放旧座位（新票的 active 行保持不变）
+      await tx
+        .update(ticketSeats)
+        .set({ active: false })
+        .where(and(eq(ticketSeats.ticketOrderId, freshOrig.id), eq(ticketSeats.active, true)));
+
       return { ok: true as const, issued, refunded };
     });
 
@@ -543,15 +579,27 @@ export async function cancelPendingActionByToken(
     return { status: 404, body: { error: "ticket_order_not_found" } };
   }
   if (row.pendingAction === "exchange" && row.exchangeToOrderId) {
-    await db
-      .update(ticketOrders)
-      .set({ status: "cancelled", cancelledAt: now, updatedAt: now })
-      .where(
-        and(
-          eq(ticketOrders.id, row.exchangeToOrderId),
-          eq(ticketOrders.status, "pending_confirm"),
-        ),
-      );
+    // C25b：撤回改签 → 新单 cancelled → 释放它占的座位
+    await db.transaction(async (tx): Promise<void> => {
+      await tx
+        .update(ticketOrders)
+        .set({ status: "cancelled", cancelledAt: now, updatedAt: now })
+        .where(
+          and(
+            eq(ticketOrders.id, row.exchangeToOrderId!),
+            eq(ticketOrders.status, "pending_confirm"),
+          ),
+        );
+      await tx
+        .update(ticketSeats)
+        .set({ active: false })
+        .where(
+          and(
+            eq(ticketSeats.ticketOrderId, row.exchangeToOrderId!),
+            eq(ticketSeats.active, true),
+          ),
+        );
+    });
   }
   await db
     .update(ticketOrders)

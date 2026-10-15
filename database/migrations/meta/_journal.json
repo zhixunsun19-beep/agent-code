@@ -274,6 +274,13 @@
       "when": 1791600000000,
       "tag": "0038_cinema_poster",
       "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1791610000000,
+      "tag": "0039_ticket_seats",
+      "breakpoints": true
     }
   ]
 }

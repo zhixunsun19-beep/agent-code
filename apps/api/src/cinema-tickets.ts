@@ -12,8 +12,10 @@ import {
   halls,
   showtimes,
   ticketOrders,
+  ticketSeats,
   type Db,
   type TicketLineItem,
+  type TicketOrder,
 } from "@agent-code/db";
 import { and, eq, inArray, lt, sql } from "drizzle-orm";
 
@@ -104,6 +106,13 @@ export async function expirePendingTicketOrders(
 
   // 改签锁座过期：清掉原票上的 pending_action，原票不变
   for (const row of expired) {
+    // C25b：座位跟着状态一起释放，否则过期锁会一直占着座位
+    await db
+      .update(ticketSeats)
+      .set({ active: false })
+      .where(
+        and(eq(ticketSeats.ticketOrderId, row.id), eq(ticketSeats.active, true)),
+      );
     if (row.exchangeFromOrderId) {
       await db
         .update(ticketOrders)
@@ -382,6 +391,18 @@ export async function holdSeats(
         })
         .returning();
 
+      // C25b：同一事务里写占座明细。数据库用部分唯一索引兜底一座一票，
+      // 撞了 23505 说明并发下有人刚好抢到同一个座 —— 交给外层转成 409 seat_taken。
+      // 上面的 FOR UPDATE + 重叠检查保留（给出友好报错），唯一索引是最后防线。
+      await tx.insert(ticketSeats).values(
+        seats.map((seat) => ({
+          ticketOrderId: row!.id,
+          showtimeId: input.showtimeId,
+          seat,
+          active: true,
+        })),
+      );
+
       return { ok: true as const, row: row!, deduped: false as const };
     });
 
@@ -450,8 +471,53 @@ export async function holdSeats(
       },
     };
   } catch (error) {
+    // C25b：撞部分唯一索引（23505）= 并发下这个座位刚被别人锁走 → 409，不是 500。
+    if (isUniqueViolation(error)) {
+      return {
+        status: 409,
+        body: { error: "seat_taken", message: "这个座刚被别人锁了，请重新选座" },
+      };
+    }
     throw error;
   }
+}
+
+/**
+ * C25b：识别 Postgres 唯一约束冲突（SQLSTATE 23505）。
+ *
+ * 为什么要专门判：锁座事务里 `ticket_seats` 撞唯一索引时，
+ * 这是**正常的并发结果**（有人刚好抢到同一个座），应该回 409 让顾客重选；
+ * 不识别就会冒成 500。
+ */
+export function isUniqueViolation(error: unknown): boolean {
+  let candidate: unknown = error;
+  // postgres.js 把原始错误挂在 cause / 原对象上
+  for (let i = 0; i < 3 && candidate && typeof candidate === "object"; i += 1) {
+    const obj = candidate as { code?: unknown; cause?: unknown; constraint_name?: unknown };
+    if (obj.code === "23505") {
+      return true;
+    }
+    candidate = obj.cause;
+  }
+  return false;
+}
+
+/**
+ * C25b：释放某订单占用的座位（置 active=false），让座位可以再次被锁。
+ *
+ * 必须和改订单状态在**同一个事务**里调用，避免「状态已变但座位还占着」。
+ * 已经释放过是幂等的。
+ */
+export async function releaseTicketSeats(
+  db: Db,
+  ticketOrderId: string,
+): Promise<number> {
+  const released = await db
+    .update(ticketSeats)
+    .set({ active: false })
+    .where(and(eq(ticketSeats.ticketOrderId, ticketOrderId), eq(ticketSeats.active, true)))
+    .returning({ id: ticketSeats.id });
+  return released.length;
 }
 
 export async function getTicketStatusForClient(
@@ -757,12 +823,21 @@ export async function cancelTicketOrderByToken(
     // 仅待确认可取消（已出票不通过确认页退票）
     cancellableStatuses: ["pending_confirm"],
     apply: async (row) => {
-      const [updated] = await db
-        .update(ticketOrders)
-        .set({ status: "cancelled", cancelledAt: now, updatedAt: now })
-        .where(and(eq(ticketOrders.id, row.id), eq(ticketOrders.status, "pending_confirm")))
-        .returning();
-      return updated ?? null;
+      // C25b：改状态和释放座位同一事务，避免「状态已取消但座位还占着」
+      const updated = await db.transaction(async (tx): Promise<TicketOrder | null> => {
+        const [row2] = await tx
+          .update(ticketOrders)
+          .set({ status: "cancelled", cancelledAt: now, updatedAt: now })
+          .where(and(eq(ticketOrders.id, row.id), eq(ticketOrders.status, "pending_confirm")))
+          .returning();
+        if (!row2) return null;
+        await tx
+          .update(ticketSeats)
+          .set({ active: false })
+          .where(and(eq(ticketSeats.ticketOrderId, row.id), eq(ticketSeats.active, true)));
+        return row2;
+      });
+      return updated;
     },
     buildSuccessBody: (row) => ({ order_id: row.id, status: "cancelled" }),
   });
@@ -790,16 +865,25 @@ export async function adminCancelIssuedTicket(
     return { status: 409, body: { error: "invalid_status" } };
   }
 
-  const [updated] = await db
-    .update(ticketOrders)
-    .set({
-      status: "cancelled",
-      cancelledAt: now,
-      updatedAt: now,
-      pickupCode: null,
-    })
-    .where(and(eq(ticketOrders.id, orderId), eq(ticketOrders.status, "issued")))
-    .returning();
+  // C25b：改状态和释放座位同一事务
+  const updated = await db.transaction(async (tx): Promise<TicketOrder | null> => {
+    const [row2] = await tx
+      .update(ticketOrders)
+      .set({
+        status: "cancelled",
+        cancelledAt: now,
+        updatedAt: now,
+        pickupCode: null,
+      })
+      .where(and(eq(ticketOrders.id, orderId), eq(ticketOrders.status, "issued")))
+      .returning();
+    if (!row2) return null;
+    await tx
+      .update(ticketSeats)
+      .set({ active: false })
+      .where(and(eq(ticketSeats.ticketOrderId, orderId), eq(ticketSeats.active, true)));
+    return row2;
+  });
 
   return {
     status: 200,

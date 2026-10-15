@@ -13,7 +13,12 @@ import type { FastifyInstance } from "fastify";
 
 import { registerAssistantPlanRoutes } from "../assistant/plan-routes";
 import { registerAssistantRoutes } from "../assistant/routes";
-import { getCinemaCard, listCinemaFilmsWithShowtimes } from "../cinema-browse";
+import {
+  getCinemaCard,
+  getShowtimeSeatMapForCustomer,
+  holdSeatsForCustomer,
+  listCinemaFilmsWithShowtimes,
+} from "../cinema-browse";
 import { beijingYmd } from "../beijing-time";
 import { getConversationOptions } from "../planner/conversation-state";
 import { hydrateConversation, loadStoredConversation } from "../planner/conversation-store";
@@ -526,6 +531,111 @@ export function registerPersonalRoutes(app: FastifyInstance, options: PersonalRo
         return;
       }
       reply.send(result.body);
+    },
+  );
+
+  // ── C25b 看座位图 + 锁座 ─────────────────────────────────────────────
+
+  /** 场次座位图：可选/已售/别人锁着/我锁着/情侣/无障碍/不可售 + 图例 + 售卖状态 */
+  app.get<{ Params: { showtimeId: string } }>(
+    "/api/personal/cinema/showtimes/:showtimeId/seats",
+    {
+      schema: {
+        params: {
+          type: "object",
+          required: ["showtimeId"],
+          properties: { showtimeId: { type: "string", format: "uuid" } },
+        },
+      },
+    },
+    async (request, reply) => {
+      const client = await requireClient(reply);
+      if (!client) return;
+      const result = await getShowtimeSeatMapForCustomer(options.db, {
+        showtimeId: request.params.showtimeId,
+        clientId: client.id,
+        now: options.now?.() ?? new Date(),
+      });
+      if (result.status !== 200) {
+        reply.code(result.status).send(result.body);
+        return;
+      }
+      reply.send(result.body);
+    },
+  );
+
+  /**
+   * 锁座。
+   *
+   * 安全底线：
+   * - body `additionalProperties: false` 且只允许 seats / ticket_types
+   *   → **带任何价格字段（total_cents / price_cents / unit_price_cents…）一律 400**，
+   *   就算攻击者绕过前端直接打接口也一样。
+   * - 总价只由 cinema-tickets.holdSeats 里的计价函数算，绝不采用请求里的价格。
+   * - 情侣座成对 / 不留孤座 / 已开场 / 已停售 全部由服务器拒，返回中文原因。
+   * - 并发撞座：数据库部分唯一索引（ticket_seats）兜底 → 409 seat_taken，不是 500。
+   */
+  app.post<{ Params: { showtimeId: string }; Body: { seats?: string[]; ticket_types?: string[] } }>(
+    "/api/personal/cinema/showtimes/:showtimeId/hold",
+    {
+      schema: {
+        params: {
+          type: "object",
+          required: ["showtimeId"],
+          properties: { showtimeId: { type: "string", format: "uuid" } },
+        },
+        body: {
+          type: "object",
+          required: ["seats"],
+          // 关键：多余字段（含价格）一律 400，不静默丢弃
+          additionalProperties: false,
+          properties: {
+            seats: {
+              type: "array",
+              minItems: 1,
+              maxItems: 6,
+              items: { type: "string", pattern: "^[A-Za-z]{1,2}[0-9]{1,2}$" },
+            },
+            ticket_types: {
+              type: "array",
+              minItems: 1,
+              maxItems: 6,
+              items: { type: "string", enum: ["adult", "student", "child"] },
+            },
+          },
+        },
+      },
+    },
+    async (request, reply) => {
+      const client = await requireClient(reply);
+      if (!client) return;
+
+      const now = options.now?.() ?? new Date();
+
+      // 联系方式取个人资料，不额外收顾客输入（holdSeats 要求非空）
+      const profile = await loadProfile(options.db, client.id);
+      const contactName = profile.display_name?.trim();
+      const contactPhone = profile.phone?.trim();
+      if (!contactName || !contactPhone) {
+        reply.code(409).send({
+          error: "profile_incomplete",
+          message: "请先在「我的资料」里填好姓名和手机号再选座",
+        });
+        return;
+      }
+
+      const result = await holdSeatsForCustomer(options.db, {
+        showtimeId: request.params.showtimeId,
+        clientId: client.id,
+        seats: (request.body.seats ?? []).map((s) => String(s)),
+        ticketTypes: request.body.ticket_types,
+        contactName,
+        contactPhone,
+        webBaseUrl: options.webBaseUrl ?? "http://localhost:3000",
+        now,
+      });
+
+      reply.code(result.status).send(result.body);
     },
   );
 }
