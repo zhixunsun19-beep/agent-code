@@ -4,6 +4,7 @@ import type { FastifyInstance } from "fastify";
 
 import {
   listExternalSkillsForCard,
+  SKILL_DEFINITIONS_BY_TYPE,
   type BusinessType,
 } from "./external-skills";
 
@@ -452,6 +453,33 @@ export async function buildAgentCard(
   };
 }
 
+
+/** C27e：轻量可发现 skills 清单（对齐 Card，零新依赖） */
+export function listDiscoverableSkills(businessType: BusinessType): Array<{
+  name: string;
+  description: string;
+  input: string;
+  readonly: true;
+}> {
+  return SKILL_DEFINITIONS_BY_TYPE[businessType].map((skill) => {
+    const props = (skill.inputSchema as { properties?: Record<string, unknown> }).properties ?? {};
+    const required = (skill.inputSchema as { required?: string[] }).required ?? [];
+    const keys = Object.keys(props);
+    const input =
+      keys.length === 0
+        ? "无参数"
+        : keys
+            .map((k) => (required.includes(k) ? `${k}（必填）` : `${k}（可选）`))
+            .join("，");
+    return {
+      name: skill.name,
+      description: skill.description,
+      input,
+      readonly: true as const,
+    };
+  });
+}
+
 export function registerAgentCardRoutes(app: FastifyInstance, options: AgentCardOptions): void {
   const { db, apiBaseUrl } = options;
   const base = apiBaseUrl.replace(/\/$/, "");
@@ -556,6 +584,37 @@ export function registerAgentCardRoutes(app: FastifyInstance, options: AgentCard
       }
 
       return card;
+    },
+  );
+
+  /**
+   * C27e：能力可发现清单（轻量 JSON）。
+   * 公开元数据，与 Card.skills 一致；每项带 input 摘要与 readonly:true。
+   */
+  app.get<{ Params: { agentId: string } }>(
+    "/api/agents/:agentId/skills",
+    {
+      schema: {
+        params: {
+          type: "object",
+          required: ["agentId"],
+          additionalProperties: false,
+          properties: { agentId: { type: "string", format: "uuid" } },
+        },
+      },
+    },
+    async (request, reply) => {
+      const row = await loadVenueAgent(db, request.params.agentId);
+      if (!row || row.agentKind !== "venue" || row.agentStatus !== "active") {
+        reply.code(404).send({ error: "agent_not_found" });
+        return;
+      }
+      const skills = listDiscoverableSkills(row.businessType);
+      reply.header("cache-control", "no-store").send({
+        agent_id: row.agentId,
+        business_type: row.businessType,
+        skills,
+      });
     },
   );
 }
