@@ -259,7 +259,7 @@ GET /api/agents/:agentId/skills
 
 ### 与 MCP / A2A / 微信 SKILL 的对照表（本包实现范围）
 
-依据：开源侦察 [`Phase13-开源侦察-C27e对照-2026-10-16.md`](/workspace/agentcode/Phase13-开源侦察-C27e对照-2026-10-16.md) + 逆向 [`Phase13-逆向-微信SKILL与Agentverse-2026-10-16.md`](/workspace/agentcode/Phase13-逆向-微信SKILL与Agentverse-2026-10-16.md) §5。证据目录：`evidence-phase13-2026-10-16/`。
+依据：开源侦察报告 `Phase13-开源侦察-C27e对照-2026-10-16.md` + 逆向报告 `Phase13-逆向-微信SKILL与Agentverse-2026-10-16.md` §5（均在 agentcode 工作区）。证据目录：`evidence-phase13-2026-10-16/`。
 
 | # | 外部形状 | 我们本包对齐 | 备注 |
 |---|---|---|---|

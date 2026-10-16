@@ -169,3 +169,22 @@
 | 6 前端上传校验 | `apps/admin/test/mall-board-c26a.test.tsx` | svg 类型 / 声明 png 内容不是 png / 超过 5MB 都在浏览器里就被拒 |
 | 7 空库迁移 | PR 描述 | 一次性空库 `db:migrate` → `db:seed` → 测试，结果见 PR |
 | 8 伪造 X-Forwarded-For 绕限速 | `apps/api/test/agent-avatar-review1.test.ts` | 默认（未开信任）伪造该头绕不过限速；信任本机转发时伪造前缀 / 非回环直连带头也无效；两个真实 IP 额度互不挤占 |
+
+
+## Phase 13（连接优先 C27b–C27f）
+
+| 场景 | 测试文件 | 测试名 / 说明 |
+|---|---|---|
+| 外链 javascript: / data: 拒绝 | `apps/api/test/generic-c27b.test.ts` / `connect-attack-c27f.test.ts` | 只允许 http/https |
+| generic 冒充餐厅写能力 → 404 | 同上 | create_reservation_request 等 |
+| 商场越权写 hold_seats | `connect-attack-c27f.test.ts` | 403 或 404 |
+| 超长 ask → 400 | `mall-ask-c27c.test.ts` / `connect-attack-c27f.test.ts` | >200 字 |
+| ask 拒下单付款 | `mall-ask-c27c.test.ts` | 关键词直接拒绝 |
+| 假模型调写工具被拒 | `mall-skills.test.ts` / `mall-ask-c27c.test.ts` | rejected_tools |
+| skills 与 Card / 注册表不一致 | `skills-list-c27e.test.ts` / `connect-attack-c27f.test.ts` | 自动化对比 |
+| 无凭证调 ask → 401；公开 skills 可读 | `connect-attack-c27f.test.ts` | 元数据公开、调用需凭证 |
+| demo:connect 假模型跑通 | `demo-connect.test.ts` | 不下单不付款 |
+
+| 脚本 | 测试 |
+|---|---|
+| `pnpm demo:connect` | `apps/api/test/demo-connect.test.ts` |

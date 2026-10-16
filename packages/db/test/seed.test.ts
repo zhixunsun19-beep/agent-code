@@ -13,6 +13,7 @@ import {
   createDb,
   films,
   halls,
+  genericMerchants,
   malls,
   menuCategories,
   menuItemAddons,
@@ -42,6 +43,7 @@ const db = createDb(databaseUrl);
 
 const expectedCounts = {
   malls: 1,
+  genericMerchants: 2,
   restaurants: 2,
   cinemas: 1,
   films: 3,
@@ -49,7 +51,7 @@ const expectedCounts = {
   // 44 天 × 2 厅 × 4 场（窗口从「30 天前」起，见 database/seeds/seed.ts）
   showtimes: 352,
   tables: 14,
-  agents: 18,
+  agents: 20,
   agentCodes: 15,
   activeCodes: 14,
   disabledCodes: 1,
@@ -103,6 +105,7 @@ async function countAvailableTagged(tag: MenuTag): Promise<number> {
 async function readCounts() {
   return {
     malls: await countRows(malls),
+    genericMerchants: await countRows(genericMerchants),
     restaurants: await countRows(restaurants),
     cinemas: await countRows(cinemas),
     films: await countRows(films),
