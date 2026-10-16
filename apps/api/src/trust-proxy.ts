@@ -26,6 +26,12 @@ function isValidEntry(entry: string): boolean {
   return Number(prefix) <= (family === 4 ? 32 : 128);
 }
 
+/** 前缀长度为 0 的网段（0.0.0.0/0、::/0）覆盖全部地址，等于信任任何来源 */
+function isMatchAll(entry: string): boolean {
+  const [, prefix] = entry.split("/");
+  return prefix !== undefined && Number(prefix) === 0;
+}
+
 export function resolveTrustProxy(raw: string | undefined): false | string[] {
   const value = (raw ?? "loopback").trim().toLowerCase();
   if (OFF.has(value)) return false;
@@ -36,6 +42,13 @@ export function resolveTrustProxy(raw: string | undefined): false | string[] {
     );
   }
   const entries = value.split(",").map((part) => part.trim());
+  const matchAll = entries.filter((entry) => isValidEntry(entry) && isMatchAll(entry));
+  if (matchAll.length > 0) {
+    throw new TrustProxyConfigError(
+      `API_TRUST_PROXY 里的 ${matchAll.map((m) => JSON.stringify(m)).join("、")} 覆盖所有地址，等于信任任何来源的 X-Forwarded-For，` +
+        `限速会被伪造的头绕过，已拒绝。请只填受信代理的具体地址或较小的网段。`,
+    );
+  }
   const bad = entries.filter((entry) => !isValidEntry(entry));
   if (bad.length > 0) {
     throw new TrustProxyConfigError(

@@ -22,6 +22,14 @@ describe("resolveTrustProxy", () => {
       expect(() => resolveTrustProxy(v)).toThrow(/信任任何来源/);
     }
   });
+  it("前缀为 0 的网段（等于信任所有来源）拒绝", () => {
+    for (const v of ["0.0.0.0/0", "::/0", "loopback,0.0.0.0/0", "10.0.0.0/8,::/0", "1.2.3.4/0"]) {
+      expect(() => resolveTrustProxy(v), v).toThrow(TrustProxyConfigError);
+      expect(() => resolveTrustProxy(v), v).toThrow(/信任任何来源/);
+    }
+    expect(resolveTrustProxy("10.0.0.0/8")).toEqual(["10.0.0.0/8"]);
+    expect(resolveTrustProxy("0.0.0.0/1")).toEqual(["0.0.0.0/1"]);
+  });
   it("看不懂的写法拒绝", () => {
     for (const v of ["loopback,,", "10.0.0.0/33", "300.1.1.1", "foo", "10.0.0.0/8/1", "loopback;off"]) {
       expect(() => resolveTrustProxy(v), v).toThrow(TrustProxyConfigError);
