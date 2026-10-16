@@ -255,7 +255,7 @@ GET /api/agents/:agentId/skills
 
 - 列表与 Agent Card 内 `skills[]` **同名同序**（自动化对比）。
 - 公开只读元数据：无凭证也可拉；不暴露私有实现、凭证或订单。
-- `readonly: true` 是我们白名单语义（商场聊天里不写库、不下单）。
+- `readonly`：商场 / generic **全部** `true`；餐厅 / 影院按真实能力标（订位、锁座、付款、退改等为 `false`）。商场聊天里仍不写库、不下单。
 
 ### 与 MCP / A2A / 微信 SKILL 的对照表（本包实现范围）
 

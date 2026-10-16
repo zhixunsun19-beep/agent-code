@@ -79,7 +79,11 @@ export function MerchantCardClient({ agentId }: { agentId: string }) {
       ) : null}
       {card.skills && card.skills.length > 0 ? (
         <div>
-          <h2 className="text-sm font-medium">会什么（只读）</h2>
+          <h2 className="text-sm font-medium">
+            {card.business_type === "mall" || card.business_type === "generic"
+              ? "会什么（只读）"
+              : "会什么"}
+          </h2>
           <ul className="mt-1 list-inside list-disc text-sm text-neutral-600">
             {card.skills.map((s) => (
               <li key={s.name}>

@@ -454,12 +454,37 @@ export async function buildAgentCard(
 }
 
 
+/**
+ * C27e：能力是否只读（发现清单上的 readonly 标记）。
+ * 商场 / generic：全部只读。
+ * 餐厅 / 影院：会改状态或发起确认流的能力标 false（订位、锁座、付款、退改等）。
+ */
+export function isExternalSkillReadonly(businessType: BusinessType, skillName: string): boolean {
+  if (businessType === "mall" || businessType === "generic") {
+    return true;
+  }
+  if (businessType === "restaurant") {
+    return (
+      skillName !== "create_reservation_request" && skillName !== "request_reservation_cancel"
+    );
+  }
+  if (businessType === "cinema") {
+    return (
+      skillName !== "hold_seats" &&
+      skillName !== "submit_virtual_payment" &&
+      skillName !== "request_refund" &&
+      skillName !== "request_exchange"
+    );
+  }
+  return true;
+}
+
 /** C27e：轻量可发现 skills 清单（对齐 Card，零新依赖） */
 export function listDiscoverableSkills(businessType: BusinessType): Array<{
   name: string;
   description: string;
   input: string;
-  readonly: true;
+  readonly: boolean;
 }> {
   return SKILL_DEFINITIONS_BY_TYPE[businessType].map((skill) => {
     const props = (skill.inputSchema as { properties?: Record<string, unknown> }).properties ?? {};
@@ -475,7 +500,7 @@ export function listDiscoverableSkills(businessType: BusinessType): Array<{
       name: skill.name,
       description: skill.description,
       input,
-      readonly: true as const,
+      readonly: isExternalSkillReadonly(businessType, skill.name),
     };
   });
 }
@@ -589,7 +614,7 @@ export function registerAgentCardRoutes(app: FastifyInstance, options: AgentCard
 
   /**
    * C27e：能力可发现清单（轻量 JSON）。
-   * 公开元数据，与 Card.skills 一致；每项带 input 摘要与 readonly:true。
+   * 公开元数据，与 Card.skills 一致；每项带 input 摘要与 readonly（商场/generic 全 true；餐厅/影院按真实写能力标 false）。
    */
   app.get<{ Params: { agentId: string } }>(
     "/api/agents/:agentId/skills",
