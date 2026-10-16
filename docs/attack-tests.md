@@ -154,3 +154,17 @@
 | 一座一票兜底（C25b） | `apps/api/test/cinema-c25b.test.ts` | 直接往 `ticket_seats` 插重复 active 行 → 数据库唯一约束（23505）；释放后可再锁；过期锁后可再锁 |
 | 座位/订单归属（C25c） | `apps/api/test/cinema-c25c.test.ts` | 列表只含本人票；别人的票详情 → 404；退别人的票 → 404 |
 | 锁座参数校验（C25b） | `apps/api/test/cinema-c25b.test.ts` | 情侣座拆开 → `couple_seat_must_pair`；带价格字段 → 400 |
+
+## Phase 12（店铺 Agent 动态头像 C26）
+
+后台只有一个 `ADMIN_TOKEN`（没有按商家区分的账号），所以「别家改不了这家」写成：没带 / 错 token → 401；改 A 店头像只影响 A 店、B 店不变；URL 里的店铺不存在、或是桌位 / 商场 Agent → 404。
+
+| 漏洞类型 | 测试文件 | 测试名 |
+|---|---|---|
+| 1 后台权限 | `apps/api/test/agent-avatar-attack.test.ts` | C26d-1 没带 / 错 token 改头像（PATCH / PUT / DELETE）→ 401，库不变；改 A 店不影响 B 店；不存在的店 / 桌位 Agent / 商场 Agent → 404 |
+| 2 Logo 校验 | `apps/api/test/agent-avatar-attack.test.ts` | C26d-2 svg / javascript: / 外链 / 伪装（声明 png 内容是 html·svg·文本）/ 超大 / base64 非法 → 400 invalid_image；合法 png·jpg·webp 通过 |
+| 3 路径安全 | `apps/api/test/agent-avatar-attack.test.ts` | C26d-3 Logo 只存数据库文本列、不落盘：响应和库里都没有用户可控的文件名 / 路径；`../` 注入的 agentId 无效 |
+| 4 状态接口不泄露 | `apps/api/test/agent-avatar-attack.test.ts` | C26d-4 不带凭证可访问但字段白名单只有 `agent_id` / `state`；批量超 50 → 400；限速 429 且窗口过后恢复；非法 / 不存在 / 不在商场里的 id 返回体完全一样（不泄露存在与否）；响应里没有订单 / 顾客 / 电话 / 凭证 / 参数字样 |
+| 5 前端 Logo 兜底 | `apps/admin/test/agent-avatar-c26b.test.tsx` | 非 `data:image/` 的 avatarUrl（外链、javascript:）被忽略，回退到图标 |
+| 6 前端上传校验 | `apps/admin/test/mall-board-c26a.test.tsx` | svg 类型 / 声明 png 内容不是 png / 超过 5MB 都在浏览器里就被拒 |
+| 7 空库迁移 | PR 描述 | 一次性空库 `db:migrate` → `db:seed` → 测试，结果见 PR |
