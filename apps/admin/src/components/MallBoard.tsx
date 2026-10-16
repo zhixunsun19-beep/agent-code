@@ -1,7 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 
+import { AgentAvatar } from "./AgentAvatar";
+import { LOGO_ACCEPT, compressLogo } from "../lib/image-compress";
+import { useAgentStatuses } from "../lib/useAgentStatuses";
 import { clearStoredToken, readStoredToken, writeStoredToken } from "../lib/orders";
 
 type Mall = {
@@ -26,7 +29,12 @@ type Merchant = {
   unit_number: string | null;
   tags: string[];
   discoverable_in_mall: boolean;
+  category: string;
+  avatar_icon: string | null;
+  avatar_url: string | null;
 };
+
+const AVATAR_OPTIONS = ["餐厅", "影院", "商场", "其他"] as const;
 
 function hoursToText(hours: Record<string, string> | null): string {
   if (!hours) {
@@ -91,6 +99,21 @@ export function MallBoard() {
       }
     >
   >({});
+
+  const merchantIds = useMemo(() => merchants.map((m) => m.agent_id), [merchants]);
+  // 列表里几十个头像共用一个请求，每 5 秒问一次
+  const avatarStates = useAgentStatuses(merchantIds);
+
+  // Logo 上传 / 删除失败的提示：显示在该店「上传 Logo」按钮旁边（不是页面最底下）
+  const [logoErrors, setLogoErrors] = useState<Record<string, string>>({});
+  function setLogoError(agentId: string, message: string | null) {
+    setLogoErrors((prev) => {
+      const next = { ...prev };
+      if (message === null) delete next[agentId];
+      else next[agentId] = message;
+      return next;
+    });
+  }
 
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [savedMessage, setSavedMessage] = useState<string | null>(null);
@@ -253,6 +276,107 @@ export function MallBoard() {
       window.setTimeout(() => setSavedMessage(null), 2000);
     } catch {
       setErrorMessage("保存失败");
+    }
+  }
+
+  function replaceMerchant(next: Merchant) {
+    setMerchants((prev) => prev.map((row) => (row.agent_id === next.agent_id ? next : row)));
+  }
+
+  /** C26a：品类 / 图标改了就直接存（和「保存商家」分开） */
+  async function handleAvatarField(
+    agentId: string,
+    patch: { category?: string; avatar_icon?: string | null },
+  ) {
+    if (!token) {
+      return;
+    }
+    try {
+      const response = await fetch(`/api/admin/mall/merchants/${agentId}`, {
+        method: "PATCH",
+        headers: { Authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify(patch),
+      });
+      if (response.status === 401) {
+        clearStoredToken();
+        setToken(null);
+        setAuthNeeded(true);
+        setErrorMessage("口令错误或已失效，请重新输入");
+        return;
+      }
+      if (!response.ok) {
+        setErrorMessage("保存头像设置失败");
+        return;
+      }
+      const body = (await response.json()) as { merchant: Merchant };
+      replaceMerchant(body.merchant);
+      setErrorMessage(null);
+    } catch {
+      setErrorMessage("保存头像设置失败");
+    }
+  }
+
+  async function handleLogoUpload(agentId: string, file: File | undefined) {
+    if (!token || !file) {
+      return;
+    }
+    // 先在浏览器里挡一道：类型、文件头、大小；通过后才发给服务器
+    let dataUrl: string;
+    try {
+      ({ dataUrl } = await compressLogo(file));
+    } catch (error) {
+      setLogoError(agentId, error instanceof Error ? error.message : "图片处理失败");
+      return;
+    }
+    try {
+      const response = await fetch(`/api/admin/mall/merchants/${agentId}/avatar`, {
+        method: "PUT",
+        headers: { Authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify({ avatar_url: dataUrl }),
+      });
+      if (response.status === 401) {
+        clearStoredToken();
+        setToken(null);
+        setAuthNeeded(true);
+        setErrorMessage("口令错误或已失效，请重新输入");
+        return;
+      }
+      if (response.status === 400) {
+        setLogoError(agentId, "Logo 不符合要求（只收 PNG / JPG / WebP，不能太大）");
+        return;
+      }
+      if (!response.ok) {
+        setLogoError(agentId, "上传 Logo 失败");
+        return;
+      }
+      const body = (await response.json()) as { merchant: Merchant };
+      replaceMerchant(body.merchant);
+      setLogoError(agentId, null);
+      setSavedMessage(`${body.merchant.shop_name} 的 Logo 已更新`);
+      window.setTimeout(() => setSavedMessage(null), 2000);
+    } catch {
+      setLogoError(agentId, "上传 Logo 失败");
+    }
+  }
+
+  async function handleLogoDelete(agentId: string) {
+    if (!token) {
+      return;
+    }
+    try {
+      const response = await fetch(`/api/admin/mall/merchants/${agentId}/avatar`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!response.ok) {
+        setLogoError(agentId, "删除 Logo 失败");
+        return;
+      }
+      const body = (await response.json()) as { merchant: Merchant };
+      replaceMerchant(body.merchant);
+      setLogoError(agentId, null);
+    } catch {
+      setLogoError(agentId, "删除 Logo 失败");
     }
   }
 
@@ -454,8 +578,8 @@ export function MallBoard() {
       <section className="mt-8">
         <h2 className="text-lg font-medium text-zinc-50">入驻商家</h2>
         <p className="mt-1 text-sm text-zinc-400">
-          餐厅与影院门店 Agent。商场 id 留空表示未入驻
-          {mallId ? `（当前商场 ${mallId.slice(0, 8)}…）` : ""}
+          餐厅与影院的店铺助手。「所在商场」选「未入驻」表示不在商场里
+          {mallId && name ? `（当前商场：${name}）` : ""}
         </p>
 
         <ul className="mt-4 space-y-6">
@@ -469,17 +593,30 @@ export function MallBoard() {
                 key={merchant.agent_id}
                 className="space-y-3 border-b border-zinc-800 pb-6 last:border-b-0"
               >
-                <div className="flex flex-wrap items-baseline gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <AgentAvatar
+                    category={merchant.category}
+                    avatarIcon={merchant.avatar_icon}
+                    avatarUrl={merchant.avatar_url}
+                    state={avatarStates[merchant.agent_id] ?? "idle"}
+                    size={36}
+                    label={merchant.shop_name}
+                  />
                   <span className="font-medium text-zinc-50">{merchant.shop_name}</span>
                   <span className="text-xs text-zinc-500">
-                    {merchant.business_type === "cinema" ? "影院" : "餐厅"} ·{" "}
-                    {merchant.agent_id.slice(0, 8)}…
+                    {merchant.business_type === "cinema" ? "影院" : "餐厅"}
                   </span>
+                  {avatarStates[merchant.agent_id] === "offline" ? (
+                    <span className="text-xs text-amber-400">
+                      当前离线：店铺休息中，或现在不在营业时间内（头像灰色）
+                    </span>
+                  ) : null}
                 </div>
                 <div className="grid gap-3 sm:grid-cols-2">
                   <label className="flex flex-col gap-1 text-sm text-zinc-300">
-                    商场 id（可空）
-                    <input
+                    所在商场
+                    <select
+                      aria-label={`所在商场 ${merchant.shop_name}`}
                       value={draft.mall_id}
                       onChange={(event) =>
                         setDrafts((prev) => ({
@@ -487,9 +624,14 @@ export function MallBoard() {
                           [merchant.agent_id]: { ...draft, mall_id: event.target.value },
                         }))
                       }
-                      placeholder={mallId ?? ""}
-                      className="rounded border border-zinc-700 bg-zinc-900 px-3 py-2 font-mono text-xs text-zinc-50"
-                    />
+                      className="rounded border border-zinc-700 bg-zinc-900 px-3 py-2 text-zinc-50"
+                    >
+                      <option value="">未入驻</option>
+                      {mallId ? <option value={mallId}>{name || "本商场"}</option> : null}
+                      {draft.mall_id && draft.mall_id !== mallId ? (
+                        <option value={draft.mall_id}>其他商场</option>
+                      ) : null}
+                    </select>
                   </label>
                   <label className="flex flex-col gap-1 text-sm text-zinc-300">
                     楼层
@@ -530,6 +672,72 @@ export function MallBoard() {
                       className="rounded border border-zinc-700 bg-zinc-900 px-3 py-2 text-zinc-50"
                     />
                   </label>
+                </div>
+                <div className="flex flex-wrap items-end gap-3 text-sm text-zinc-300">
+                  <label className="flex flex-col gap-1">
+                    品类
+                    <select
+                      aria-label={`品类 ${merchant.shop_name}`}
+                      value={merchant.category}
+                      onChange={(event) =>
+                        void handleAvatarField(merchant.agent_id, { category: event.target.value })
+                      }
+                      className="rounded border border-zinc-700 bg-zinc-900 px-2 py-2 text-zinc-50"
+                    >
+                      {AVATAR_OPTIONS.map((option) => (
+                        <option key={option} value={option}>
+                          {option}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="flex flex-col gap-1">
+                    图标
+                    <select
+                      aria-label={`图标 ${merchant.shop_name}`}
+                      value={merchant.avatar_icon ?? ""}
+                      onChange={(event) =>
+                        void handleAvatarField(merchant.agent_id, {
+                          avatar_icon: event.target.value === "" ? null : event.target.value,
+                        })
+                      }
+                      className="rounded border border-zinc-700 bg-zinc-900 px-2 py-2 text-zinc-50"
+                    >
+                      <option value="">跟随品类</option>
+                      {AVATAR_OPTIONS.map((option) => (
+                        <option key={option} value={option}>
+                          {option}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="cursor-pointer rounded border border-zinc-700 px-3 py-2">
+                    上传 Logo
+                    <input
+                      type="file"
+                      accept={LOGO_ACCEPT}
+                      aria-label={`上传 Logo ${merchant.shop_name}`}
+                      className="sr-only"
+                      onChange={(event) => {
+                        const input = event.target;
+                        void handleLogoUpload(merchant.agent_id, input.files?.[0]);
+                        input.value = "";
+                      }}
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    disabled={!merchant.avatar_url}
+                    onClick={() => void handleLogoDelete(merchant.agent_id)}
+                    className="rounded border border-zinc-700 px-3 py-2 disabled:opacity-40"
+                  >
+                    删除 Logo
+                  </button>
+                  {logoErrors[merchant.agent_id] ? (
+                    <p role="alert" className="basis-full text-sm text-rose-400">
+                      {logoErrors[merchant.agent_id]}
+                    </p>
+                  ) : null}
                 </div>
                 <label className="flex items-center gap-2 text-sm text-zinc-300">
                   <input

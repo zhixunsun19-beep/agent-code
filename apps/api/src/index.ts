@@ -9,6 +9,7 @@ import { createDb } from "@agent-code/db";
 import { config } from "dotenv";
 
 import { buildApp } from "./app";
+import { TrustProxyConfigError, resolveTrustProxy } from "./trust-proxy";
 
 // `pnpm --filter @agent-code/api dev` 的 cwd 是 apps/api，仓库根在它上两级
 config({ path: path.resolve(process.cwd(), "../..", ".env") });
@@ -43,12 +44,26 @@ function loadChatModel(): ChatModel {
 const chatModel = loadChatModel();
 
 const db = createDb(databaseUrl);
+/** 限速按真实客户端 IP 分桶；写错了就启动时退出并说清原因（见 trust-proxy.ts） */
+function loadTrustProxy(): false | string[] {
+  try {
+    return resolveTrustProxy(process.env.API_TRUST_PROXY);
+  } catch (error) {
+    if (error instanceof TrustProxyConfigError) {
+      console.error(error.message);
+      process.exit(1);
+    }
+    throw error;
+  }
+}
+
 const app = buildApp({
   db,
   adminToken: process.env.ADMIN_TOKEN ?? "",
   webBaseUrl: process.env.WEB_BASE_URL,
   apiBaseUrl: process.env.API_BASE_URL,
   chatModel,
+  trustProxy: loadTrustProxy(),
 });
 
 const start = async () => {

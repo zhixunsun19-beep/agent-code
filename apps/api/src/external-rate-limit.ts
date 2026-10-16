@@ -24,6 +24,8 @@ export type RateLimiter = {
   tryConsume: (key: string) => boolean;
   /** 测试用：清空计数 */
   reset: () => void;
+  /** 当前还记着多少个 key（用来确认过期的 key 会被清掉） */
+  size: () => number;
 };
 
 export function createRateLimiter(options: RateLimitOptions = {}): RateLimiter {
@@ -31,10 +33,26 @@ export function createRateLimiter(options: RateLimitOptions = {}): RateLimiter {
   const windowMs = options.windowMs ?? 60_000;
   const now = options.now ?? (() => Date.now());
   const buckets = new Map<string, Bucket>();
+  // 过期 key 的清理：按真实 IP 分桶后 key 会越来越多，不清就是内存只增不减。
+  // 每过一个窗口，顺手把已过期的桶删掉（摊销到 tryConsume 里，不需要定时器）。
+  let lastSweep = now();
+
+  function sweep(t: number) {
+    if (t - lastSweep < windowMs) {
+      return;
+    }
+    lastSweep = t;
+    for (const [key, bucket] of buckets) {
+      if (t - bucket.windowStart >= windowMs) {
+        buckets.delete(key);
+      }
+    }
+  }
 
   return {
     tryConsume(key: string): boolean {
       const t = now();
+      sweep(t);
       const existing = buckets.get(key);
 
       if (!existing || t - existing.windowStart >= windowMs) {
@@ -51,6 +69,9 @@ export function createRateLimiter(options: RateLimitOptions = {}): RateLimiter {
     },
     reset() {
       buckets.clear();
+    },
+    size() {
+      return buckets.size;
     },
   };
 }

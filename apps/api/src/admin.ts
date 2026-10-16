@@ -289,6 +289,7 @@ export function registerAdminRoutes(app: FastifyInstance, options: AdminOptions)
               kind: isVenue ? "venue" : "table",
               // 后台建的无桌助手默认是餐厅门店 Agent（影院走种子 / 后续后台）
               businessType: isVenue ? "restaurant" : null,
+              category: isVenue ? "餐厅" : "其他",
             })
             .returning();
 

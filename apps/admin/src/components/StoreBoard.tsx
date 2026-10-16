@@ -402,6 +402,9 @@ export function StoreBoard() {
             />
             休息中
           </label>
+          <p className="text-xs text-zinc-500">
+            选「营业中」后，还要在营业时间内，商场里的店铺头像才是彩色；不在营业时间头像会是灰色（离线）。
+          </p>
         </fieldset>
         <button type="submit" className="rounded bg-zinc-100 px-4 py-2 text-sm font-medium text-zinc-900">
           保存

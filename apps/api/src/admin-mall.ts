@@ -15,7 +15,11 @@ import {
 import { and, asc, eq, inArray } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 
+import { isValidLogoDataUrl } from "./image-data-url";
 import { normalizeWalkingConfig } from "./mall-walking";
+
+/** C26a：头像品类 / 图标的固定可选值 */
+export const AVATAR_CATEGORIES = ["餐厅", "影院", "商场", "其他"] as const;
 
 /** 种子演示商场 */
 export const DEFAULT_SEED_MALL_ID = "a2000000-0000-4000-8000-000000000001";
@@ -39,6 +43,12 @@ export type MallMerchantView = {
   unit_number: string | null;
   tags: string[];
   discoverable_in_mall: boolean;
+  /** C26a：头像品类 */
+  category: string;
+  /** C26a：图标名，空＝跟品类走 */
+  avatar_icon: string | null;
+  /** C26a：Logo（data URL），空＝用品类色 + 图标 */
+  avatar_url: string | null;
 };
 
 function isOpeningHours(value: unknown): value is Record<string, string> {
@@ -95,60 +105,96 @@ async function loadMall(db: Db, mallId: string): Promise<MallView | null> {
   };
 }
 
+const MERCHANT_COLUMNS = {
+  agentId: agents.id,
+  businessType: agents.businessType,
+  mallId: agents.mallId,
+  floor: agents.floor,
+  unitNumber: agents.unitNumber,
+  tags: agents.tags,
+  discoverableInMall: agents.discoverableInMall,
+  category: agents.category,
+  avatarIcon: agents.avatarIcon,
+  avatarUrl: agents.avatarUrl,
+  restaurantName: restaurants.name,
+  cinemaName: cinemas.name,
+};
+
+type MerchantRow = {
+  agentId: string;
+  businessType: string | null;
+  mallId: string | null;
+  floor: number | null;
+  unitNumber: string | null;
+  tags: string[] | null;
+  discoverableInMall: boolean;
+  category: string;
+  avatarIcon: string | null;
+  avatarUrl: string | null;
+  restaurantName: string | null;
+  cinemaName: string | null;
+};
+
+function toMerchantView(row: MerchantRow): MallMerchantView | null {
+  if (row.businessType !== "restaurant" && row.businessType !== "cinema") {
+    return null;
+  }
+  const shopName = row.businessType === "restaurant" ? row.restaurantName : row.cinemaName;
+  if (!shopName) {
+    return null;
+  }
+  return {
+    agent_id: row.agentId,
+    business_type: row.businessType,
+    shop_name: shopName,
+    mall_id: row.mallId,
+    floor: row.floor,
+    unit_number: row.unitNumber,
+    tags: row.tags ?? [],
+    discoverable_in_mall: row.discoverableInMall,
+    category: row.category,
+    avatar_icon: row.avatarIcon,
+    avatar_url: row.avatarUrl,
+  };
+}
+
+const MERCHANT_BASE_FILTER = and(
+  eq(agents.kind, "venue"),
+  inArray(agents.businessType, ["restaurant", "cinema"]),
+);
+
 async function listMallMerchants(db: Db): Promise<MallMerchantView[]> {
   const rows = await db
-    .select({
-      agentId: agents.id,
-      businessType: agents.businessType,
-      mallId: agents.mallId,
-      floor: agents.floor,
-      unitNumber: agents.unitNumber,
-      tags: agents.tags,
-      discoverableInMall: agents.discoverableInMall,
-      restaurantName: restaurants.name,
-      cinemaName: cinemas.name,
-    })
+    .select(MERCHANT_COLUMNS)
     .from(agents)
     .leftJoin(restaurants, eq(restaurants.id, agents.restaurantId))
     .leftJoin(cinemas, eq(cinemas.id, agents.cinemaId))
-    .where(
-      and(
-        eq(agents.kind, "venue"),
-        inArray(agents.businessType, ["restaurant", "cinema"]),
-      ),
-    )
+    .where(MERCHANT_BASE_FILTER)
     .orderBy(asc(agents.createdAt));
 
   const result: MallMerchantView[] = [];
   for (const row of rows) {
-    if (row.businessType !== "restaurant" && row.businessType !== "cinema") {
-      continue;
+    const view = toMerchantView(row);
+    if (view) {
+      result.push(view);
     }
-    const shopName =
-      row.businessType === "restaurant" ? row.restaurantName : row.cinemaName;
-    if (!shopName) {
-      continue;
-    }
-    result.push({
-      agent_id: row.agentId,
-      business_type: row.businessType,
-      shop_name: shopName,
-      mall_id: row.mallId,
-      floor: row.floor,
-      unit_number: row.unitNumber,
-      tags: row.tags ?? [],
-      discoverable_in_mall: row.discoverableInMall,
-    });
   }
   return result;
 }
 
+/** 按 id 只查一行（不再读全部商家，更不会把别家的 Logo 大图一起读出来） */
 async function loadMerchant(
   db: Db,
   agentId: string,
 ): Promise<MallMerchantView | null> {
-  const list = await listMallMerchants(db);
-  return list.find((m) => m.agent_id === agentId) ?? null;
+  const [row] = await db
+    .select(MERCHANT_COLUMNS)
+    .from(agents)
+    .leftJoin(restaurants, eq(restaurants.id, agents.restaurantId))
+    .leftJoin(cinemas, eq(cinemas.id, agents.cinemaId))
+    .where(and(MERCHANT_BASE_FILTER, eq(agents.id, agentId)))
+    .limit(1);
+  return row ? toMerchantView(row) : null;
 }
 
 export function registerAdminMallOnScope(scope: FastifyInstance, db: Db): void {
@@ -312,6 +358,8 @@ export function registerAdminMallOnScope(scope: FastifyInstance, db: Db): void {
       unit_number?: string | null;
       tags?: string[];
       discoverable_in_mall?: boolean;
+      category?: string;
+      avatar_icon?: string | null;
     };
   }>(
     "/mall/merchants/:agentId",
@@ -337,6 +385,8 @@ export function registerAdminMallOnScope(scope: FastifyInstance, db: Db): void {
               maxItems: 20,
             },
             discoverable_in_mall: { type: "boolean" },
+            category: { type: "string", enum: [...AVATAR_CATEGORIES] },
+            avatar_icon: { type: ["string", "null"], enum: [...AVATAR_CATEGORIES, null] },
           },
         },
       },
@@ -348,7 +398,8 @@ export function registerAdminMallOnScope(scope: FastifyInstance, db: Db): void {
         return;
       }
 
-      const { mall_id, floor, unit_number, tags, discoverable_in_mall } = request.body;
+      const { mall_id, floor, unit_number, tags, discoverable_in_mall, category, avatar_icon } =
+        request.body;
 
       if (mall_id !== undefined && mall_id !== null) {
         const [mallRow] = await db
@@ -368,9 +419,17 @@ export function registerAdminMallOnScope(scope: FastifyInstance, db: Db): void {
         unitNumber?: string | null;
         tags?: string[];
         discoverableInMall?: boolean;
+        category?: string;
+        avatarIcon?: string | null;
         updatedAt?: Date;
       } = { updatedAt: new Date() };
 
+      if (category !== undefined) {
+        patch.category = category;
+      }
+      if (avatar_icon !== undefined) {
+        patch.avatarIcon = avatar_icon;
+      }
       if (mall_id !== undefined) {
         patch.mallId = mall_id;
       }
@@ -391,6 +450,73 @@ export function registerAdminMallOnScope(scope: FastifyInstance, db: Db): void {
 
       const updated = await loadMerchant(db, request.params.agentId);
       reply.send({ merchant: updated });
+    },
+  );
+
+  /**
+   * C26a：上传 Logo。专用接口；只改 URL 里这一家（后台是单一 ADMIN_TOKEN，没有按商家区分的账号）。
+   * 不存在 / 不是商场里的店铺（含桌位 Agent、商场 Agent）→ 404。
+   */
+  scope.put<{ Params: { agentId: string }; Body: { avatar_url?: unknown } }>(
+    "/mall/merchants/:agentId/avatar",
+    {
+      schema: {
+        params: {
+          type: "object",
+          required: ["agentId"],
+          additionalProperties: false,
+          properties: { agentId: { type: "string", format: "uuid" } },
+        },
+        body: {
+          type: "object",
+          required: ["avatar_url"],
+          additionalProperties: false,
+          properties: { avatar_url: {} },
+        },
+      },
+    },
+    async (request, reply) => {
+      const existing = await loadMerchant(db, request.params.agentId);
+      if (!existing) {
+        reply.code(404).send({ error: "merchant_not_found" });
+        return;
+      }
+      const value = request.body.avatar_url;
+      if (!isValidLogoDataUrl(value)) {
+        reply.code(400).send({ error: "invalid_image" });
+        return;
+      }
+      await db
+        .update(agents)
+        .set({ avatarUrl: value, updatedAt: new Date() })
+        .where(eq(agents.id, request.params.agentId));
+      reply.send({ merchant: await loadMerchant(db, request.params.agentId) });
+    },
+  );
+
+  scope.delete<{ Params: { agentId: string } }>(
+    "/mall/merchants/:agentId/avatar",
+    {
+      schema: {
+        params: {
+          type: "object",
+          required: ["agentId"],
+          additionalProperties: false,
+          properties: { agentId: { type: "string", format: "uuid" } },
+        },
+      },
+    },
+    async (request, reply) => {
+      const existing = await loadMerchant(db, request.params.agentId);
+      if (!existing) {
+        reply.code(404).send({ error: "merchant_not_found" });
+        return;
+      }
+      await db
+        .update(agents)
+        .set({ avatarUrl: null, updatedAt: new Date() })
+        .where(eq(agents.id, request.params.agentId));
+      reply.send({ merchant: await loadMerchant(db, request.params.agentId) });
     },
   );
 }

@@ -144,3 +144,44 @@ export async function compressImage(file: Blob, kind: "item" | "cover" = "item")
   }
   return { dataUrl, color };
 }
+
+/* ---------------- C26a：店铺 Logo（单独一套，不放宽上面菜品图 / 头图的规则） ---------------- */
+
+/** Logo 允许 png / jpg / webp（不收 svg、gif） */
+export const LOGO_ALLOWED_TYPES = ["image/png", "image/jpeg", "image/webp"] as const;
+export const LOGO_ACCEPT = LOGO_ALLOWED_TYPES.join(",");
+/** 选中的原文件超过 5 MB 直接拒绝，不去解码 */
+export const LOGO_MAX_FILE_BYTES = 5 * 1024 * 1024;
+/** Logo 只在 24–48px 的小圆里用，缩到 256px 足够 */
+export const LOGO_MAX_EDGE = 256;
+
+export function isAllowedLogoType(type: string): boolean {
+  return (LOGO_ALLOWED_TYPES as readonly string[]).includes(type.toLowerCase());
+}
+
+/** 看文件头：png = 89 50 4E 47 0D 0A 1A 0A；jpg = FF D8 FF；webp = "RIFF" ???? "WEBP" */
+export function sniffLogoType(head: Uint8Array): "image/png" | "image/jpeg" | "image/webp" | null {
+  const png = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+  if (head.length >= 8 && png.every((byte, i) => head[i] === byte)) return "image/png";
+  return sniffImageType(head);
+}
+
+/** 浏览器里把 Logo 缩小；png 保持 png（保留透明），其他转 jpeg。 */
+export async function compressLogo(file: Blob): Promise<{ dataUrl: string }> {
+  if (!isAllowedLogoType(file.type)) throw new Error("Logo 只支持 PNG / JPG / WebP 图片");
+  if (file.size > LOGO_MAX_FILE_BYTES) throw new Error("图片太大了（超过 5MB），请换一张小一点的");
+  const sniffed = sniffLogoType(await readHead(file));
+  if (!sniffed) throw new Error("Logo 只支持 PNG / JPG / WebP 图片");
+  const image = await loadImage(file);
+  const size = fitSize(image.naturalWidth, image.naturalHeight, LOGO_MAX_EDGE);
+  const canvas = document.createElement("canvas");
+  canvas.width = size.width;
+  canvas.height = size.height;
+  const context = canvas.getContext("2d");
+  if (!context) throw new Error("浏览器不支持 canvas");
+  context.drawImage(image, 0, 0, size.width, size.height);
+  const dataUrl =
+    sniffed === "image/png" ? canvas.toDataURL("image/png") : canvas.toDataURL("image/jpeg", DEFAULT_QUALITY);
+  if (dataUrl.length > MAX_DATA_URL_CHARS) throw new Error("图片压缩后仍太大，请换一张小一点的");
+  return { dataUrl };
+}

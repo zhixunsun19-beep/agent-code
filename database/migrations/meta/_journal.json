@@ -281,6 +281,13 @@
       "when": 1791610000000,
       "tag": "0039_ticket_seats",
       "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1791620000000,
+      "tag": "0040_agent_avatar",
+      "breakpoints": true
     }
   ]
 }

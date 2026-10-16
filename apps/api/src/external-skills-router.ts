@@ -4,6 +4,7 @@ import Ajv from "ajv";
 import addFormats from "ajv-formats";
 import type { FastifyInstance } from "fastify";
 
+import type { AgentActivityTracker } from "./agent-activity";
 import { resolveExternalClient, touchExternalClient } from "./external-auth";
 import { logExternalCall } from "./external-call-log";
 import { createRateLimiter, type RateLimiter } from "./external-rate-limit";
@@ -26,6 +27,8 @@ export type ExternalSkillsRouterOptions = {
   rateLimiter?: RateLimiter;
   /** 可注入时钟 */
   now?: () => Date;
+  /** C26c：记录「处理中 / 刚回答完」给头像状态用 */
+  activity?: AgentActivityTracker;
 };
 
 
@@ -201,6 +204,7 @@ export function registerExternalSkillsRoutes(
         return;
       }
 
+      const endActivity = options.activity?.begin(agentId);
       try {
         const outcome = await handler(args, {
           db,
@@ -247,6 +251,8 @@ export function registerExternalSkillsRoutes(
           traceId,
         });
         reply.code(500).send({ error: "internal_error" });
+      } finally {
+        endActivity?.();
       }
     },
   );
