@@ -11,6 +11,7 @@ import { afterAll, describe, expect, it } from "vitest";
 
 import { buildApp } from "../src/app";
 import { createRateLimiter } from "../src/external-rate-limit";
+import { sanitizeMallReply } from "../src/mall-skills";
 import { beijingWallToUtc } from "../src/opening-at";
 
 const repoRoot = path.resolve(process.cwd(), "../..");
@@ -167,5 +168,74 @@ describe("C27c：商场 ask 结构化", () => {
       payload: { question: "啊".repeat(201) },
     });
     expect(response.statusCode).toBe(400);
+  });
+});
+
+describe("C27c 测评修补：sanitizeMallReply + 跟问不推餐厅", () => {
+  it("sanitizeMallReply 去掉 markdown、字段名、localhost card 链接", () => {
+    const dirty =
+      "推荐你去 **示例服装**。详情见 external_url: https://example.com/x ，店卡 card_url=http://localhost:4000/api/agents/c4000000-0000-4000-8000-000000000001/card ，avatar_state=idle。";
+    const clean = sanitizeMallReply(dirty);
+    expect(clean).not.toMatch(/\*+/);
+    expect(clean).not.toMatch(/external_url/i);
+    expect(clean).not.toMatch(/card_url/i);
+    expect(clean).not.toMatch(/avatar_state/i);
+    expect(clean).not.toMatch(/localhost/i);
+    expect(clean).not.toMatch(/\/api\/agents\//);
+    expect(clean).toContain("示例服装");
+  });
+
+  it("假模型回复带露馅内容 → 最终 reply/answer 干净且相等", async () => {
+    const client = await createClient(["ask"]);
+    fake.script([
+      {
+        toolCalls: [
+          {
+            name: "search_merchants",
+            arguments: { tags: ["服装"], keyword: "安静" },
+          },
+        ],
+      },
+      {
+        content:
+          "可以去 **示例服装**。external_url 是占位，card_url：http://localhost:4000/api/agents/c4000000-0000-4000-8000-000000000001/card",
+      },
+    ]);
+
+    const response = await app.inject({
+      method: "POST",
+      url: `/api/agents/${MALL_AGENT_ID}/skills/ask`,
+      headers: { authorization: `Bearer ${client.token}` },
+      payload: { question: "想买条裙子，安静店" },
+    });
+    expect(response.statusCode).toBe(200);
+    const body = response.json() as { reply: string; answer: string; followups: string[] };
+    expect(body.answer).toBe(body.reply);
+    expect(body.reply).not.toMatch(/\*+/);
+    expect(body.reply).not.toMatch(/external_url/i);
+    expect(body.reply).not.toMatch(/card_url/i);
+    expect(body.reply).not.toMatch(/localhost/i);
+    expect(body.reply).not.toMatch(/\/api\/agents\//);
+    // 服装跟问不硬推餐厅
+    expect(body.followups.join("")).not.toMatch(/餐厅/);
+  });
+
+  it("问首饰 → followups 不含餐厅订位引导", async () => {
+    const client = await createClient(["ask"]);
+    fake.script([
+      {
+        toolCalls: [{ name: "search_merchants", arguments: { keyword: "首饰" } }],
+      },
+      { content: "可以看看示例首饰。" },
+    ]);
+    const response = await app.inject({
+      method: "POST",
+      url: `/api/agents/${MALL_AGENT_ID}/skills/ask`,
+      headers: { authorization: `Bearer ${client.token}` },
+      payload: { question: "想买点首饰当礼物" },
+    });
+    expect(response.statusCode).toBe(200);
+    const body = response.json() as { followups: string[] };
+    expect(body.followups.join("")).not.toMatch(/餐厅/);
   });
 });

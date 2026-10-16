@@ -26,7 +26,13 @@ function avatarCssBlock(source: string) {
 }
 
 describe("C26b AgentAvatar", () => {
-  it("四种状态都带对 data-state", () => {
+  it("aria-label 不要硬插第二个 Agent", () => {
+    const out = html({ category: "其他", state: "offline", label: "示例服装 Agent" });
+    expect(out).toContain('aria-label="示例服装 Agent，离线"');
+    expect(out).not.toContain("Agent Agent");
+  });
+
+    it("四种状态都带对 data-state", () => {
     for (const state of ["idle", "thinking", "speaking", "offline"] as const) {
       expect(html({ category: "餐厅", state })).toContain(`data-state="${state}"`);
     }

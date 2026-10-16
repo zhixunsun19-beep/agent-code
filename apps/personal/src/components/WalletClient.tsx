@@ -75,31 +75,33 @@ export function WalletClient() {
             {formatYuan(wallet.balance_cents)}{" "}
             <span className="text-base font-normal">元（虚拟币）</span>
           </p>
-          <table className="w-full text-left text-sm">
-            <thead className="text-neutral-500">
-              <tr>
-                <th className="py-1">时间</th>
-                <th>商家</th>
-                <th>事项</th>
-                <th>金额</th>
-                <th>状态</th>
-              </tr>
-            </thead>
-            <tbody>
-              {wallet.entries.map((entry) => (
-                <tr key={entry.id} className="border-t border-neutral-200">
-                  <td className="py-2">{formatBeijingChinese(entry.at)}</td>
-                  <td>{merchantLabel(entry)}</td>
-                  <td>{entry.item_label}</td>
-                  <td>
-                    {entry.amount_cents < 0 ? "-" : entry.amount_cents > 0 ? "+" : ""}
-                    ¥{formatYuan(Math.abs(entry.amount_cents))}（虚拟币）
-                  </td>
-                  <td>{walletEntryStatus(entry)}</td>
+          <div className="overflow-x-auto -mx-1 px-1">
+            <table className="w-full min-w-[28rem] text-left text-xs sm:text-sm">
+              <thead className="text-neutral-500">
+                <tr>
+                  <th className="py-1 whitespace-nowrap">时间</th>
+                  <th className="whitespace-nowrap">商家</th>
+                  <th className="whitespace-nowrap">事项</th>
+                  <th className="whitespace-nowrap">金额</th>
+                  <th className="whitespace-nowrap">状态</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {wallet.entries.map((entry) => (
+                  <tr key={entry.id} className="border-t border-neutral-200">
+                    <td className="py-2 whitespace-nowrap">{formatBeijingChinese(entry.at)}</td>
+                    <td className="whitespace-nowrap pr-2">{merchantLabel(entry)}</td>
+                    <td className="pr-2">{entry.item_label}</td>
+                    <td className="whitespace-nowrap tabular-nums">
+                      {entry.amount_cents < 0 ? "-" : entry.amount_cents > 0 ? "+" : ""}
+                      ¥{formatYuan(Math.abs(entry.amount_cents))}
+                    </td>
+                    <td className="whitespace-nowrap">{walletEntryStatus(entry)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </>
       ) : (
         <p className="text-sm text-neutral-500">加载中…</p>

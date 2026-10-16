@@ -21,9 +21,10 @@ const MAX_TOOL_CALLS_PER_ROUND = 5;
 
 const MALL_ASK_SYSTEM = `你是商场导览助手（演示用）。只能用只读工具回答：搜商家、查商家、步行时间、商场信息。
 不要订位、不要锁座、不要出票、不要下单、不要改价、不要付款。
-若顾客要订位或买票，请引导他们去对应商家的 Agent，并给出 card_url。
+若顾客要订位或买票，请用白话引导他们去对应商家的店卡（界面会出按钮），不要贴链接、不要写 card_url。
 若顾客要下单或付款，明确拒绝，说明去店家外链或店家自己的确认页（我们不代付）。
-回答用简洁中文，并提醒这是演示数据。推荐店时优先覆盖用户提到的品类（如服装、首饰）。`;
+回答规则：用白话中文；不要用 markdown（不要 ** 或 *）；不要写字段名（如 external_url、card_url、avatar_state）；不要贴 API 或 localhost 链接；店卡与外链由界面按钮展示。
+并提醒这是演示数据。推荐店时优先覆盖用户提到的品类（如服装、首饰）。`;
 
 type MerchantType = "restaurant" | "cinema" | "generic";
 
@@ -556,6 +557,28 @@ export type MallAskResult = {
   rejected_tools: Array<{ name: string; status: string; errorCode: string | null }>;
 };
 
+
+/** 去掉模型回复里露馅的 markdown / 字段名 / localhost API 链接，保证界面只见白话 */
+export function sanitizeMallReply(raw: string): string {
+  let s = raw;
+  // 先去掉含内部字段名的整句/片段（英文键名）
+  s = s.replace(/[^。；;！!？?\n]*\b(external_url|card_url|avatar_state)\b[^。；;！!？?\n]*/gi, "");
+  // localhost 与 /api/agents/.../card 链接
+  s = s.replace(/https?:\/\/localhost(?::\d+)?[^\s)）】>]*/gi, "");
+  s = s.replace(/\/?api\/agents\/[A-Za-z0-9_-]+\/card[^\s)）】>]*/gi, "");
+  // markdown 星号残留
+  s = s.replace(/\*+/g, "");
+  // 收尾空白、多余空行、删字段后残留的重复标点
+  s = s
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/([。；;！!？?])\1+/g, "$1")
+    .replace(/[ \t]+([。；;！!？?])/g, "$1")
+    .trim();
+  return s || "暂时没有合适的回答。";
+}
+
 const ORDER_PAY_RE =
   /下单|付款|支付|结账|买单|代付|帮我买|帮我付|微信支付|支付宝|lock_seats|hold_seats|create_reservation/;
 
@@ -624,12 +647,19 @@ function buildFollowups(question: string, merchants: MallAskMerchant[]): string[
   if (merchants.length >= 2) {
     tips.push("要不要帮你算两家店之间的步行时间？");
   }
+  // 连接优先：服装/首饰跟问继续逛商品，不硬推餐厅订位
   if (/(衣服|服装|裙子)/.test(question)) {
-    tips.push("还想找安静一点的餐厅吗？");
+    tips.push("还有没有更安静的服装店？");
+    if (!tips.some((t) => t.includes("首饰"))) {
+      tips.push("想看首饰吗？");
+    }
   } else if (/(首饰|礼物)/.test(question)) {
-    tips.push("要不要顺便看看附近的餐厅？");
+    tips.push("还有别的首饰店吗？");
+    if (!tips.some((t) => /(服装|裙子)/.test(t))) {
+      tips.push("要不要顺便看看服装？");
+    }
   } else {
-    tips.push("还可以问我：有没有日料？影城在几楼？");
+    tips.push("还可以问我：有没有安静的服装店？影城在几楼？");
   }
   return tips.slice(0, 3);
 }
@@ -646,8 +676,9 @@ export async function runMallAsk(options: {
   const at = options.now ?? new Date();
 
   if (looksLikeOrderOrPay(question)) {
-    const reply =
-      "我不能代你下单或付款。请到店家外链（小程序/官网）或店家自己的确认页完成支付；我只能帮你搜店、介绍和指路。";
+    const reply = sanitizeMallReply(
+      "我不能代你下单或付款。请到店家外链（小程序/官网）或店家自己的确认页完成支付；我只能帮你搜店、介绍和指路。",
+    );
     return {
       reply,
       answer: reply,
@@ -788,9 +819,10 @@ export async function runMallAsk(options: {
     avatar_state: avatarStateForMerchant(m),
   }));
 
+  const clean = sanitizeMallReply(reply);
   return {
-    reply,
-    answer: reply,
+    reply: clean,
+    answer: clean,
     merchants,
     followups: buildFollowups(question, merchants),
     rejected_tools: rejectedTools,

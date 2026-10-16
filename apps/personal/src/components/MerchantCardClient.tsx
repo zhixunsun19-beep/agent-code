@@ -15,6 +15,26 @@ type Card = {
   mall?: { name: string; card: string };
 };
 
+/** 薄名片「会什么」：内部英文名 → 中文友好名；未映射则只用 description */
+const SKILL_FRIENDLY_NAME: Record<string, string> = {
+  get_profile: "店铺简介",
+  list_links: "外链列表",
+  search_merchants: "搜商家",
+  get_merchant: "查商家",
+  walking_minutes: "步行时间",
+  get_mall_info: "商场信息",
+  ask: "问答",
+};
+
+function skillDisplayLabel(skill: { name: string; description: string }): string {
+  const friendly = SKILL_FRIENDLY_NAME[skill.name];
+  if (friendly) {
+    return skill.description ? `${friendly}：${skill.description}` : friendly;
+  }
+  // 无映射：只展示描述，绝不把内部英文名甩给用户
+  return skill.description.trim() || "店铺能力";
+}
+
 export function MerchantCardClient({ agentId }: { agentId: string }) {
   const [card, setCard] = useState<Card | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -86,9 +106,7 @@ export function MerchantCardClient({ agentId }: { agentId: string }) {
           </h2>
           <ul className="mt-1 list-inside list-disc text-sm text-neutral-600">
             {card.skills.map((s) => (
-              <li key={s.name}>
-                <span className="font-mono text-xs">{s.name}</span> — {s.description}
-              </li>
+              <li key={s.name}>{skillDisplayLabel(s)}</li>
             ))}
           </ul>
         </div>
