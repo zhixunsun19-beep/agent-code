@@ -1,8 +1,11 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
+import { cleanup, fireEvent, render } from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
+
+afterEach(() => cleanup());
 
 import { AgentAvatar, safeAvatarUrl } from "../src/components/AgentAvatar";
 
@@ -57,6 +60,25 @@ describe("C26b AgentAvatar", () => {
     }
   });
 
+  it("审查修复：svg / javascript: / 其他 data 类型回退成图标；png·jpeg·webp 通过", () => {
+    for (const bad of [
+      "data:image/svg+xml;base64,PHN2Zy8+",
+      "data:image/svg+xml;utf8,<svg/>",
+      "data:image/gif;base64,R0lGOD",
+      "data:image/png,rawnotbase64",
+      "javascript:alert(1)",
+      "data:text/html;base64,AAAA",
+    ]) {
+      const out = html({ category: "影院", avatarUrl: bad });
+      expect(out, bad).not.toContain("<img");
+      expect(out, bad).toContain('data-icon="影院"');
+      expect(safeAvatarUrl(bad), bad).toBeNull();
+    }
+    for (const good of ["png", "jpeg", "webp"]) {
+      expect(safeAvatarUrl(`data:image/${good};base64,AAAA`)).not.toBeNull();
+    }
+  });
+
   it("thinking：size<32 没有卫星，≥32 有两颗；其他状态没有", () => {
     const count = (s: string) => (s.match(/agent-avatar__satellite"/g) ?? []).length;
     expect(count(html({ state: "thinking", size: 24 }))).toBe(0);
@@ -102,5 +124,17 @@ describe("C26b AgentAvatar", () => {
     expect(b).toBe(a);
     const cssB = readFileSync(path.join(personalDir, "src/app/globals.css"), "utf8");
     expect(avatarCssBlock(cssB)).toBe(avatarCssBlock(css));
+  });
+});
+
+describe("头合法、正文乱码的 Logo（页面）", () => {
+  it("渲染不崩；浏览器解码失败（onError）后回退成图标", () => {
+    const garbage = "data:image/png;base64," + Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from("乱码正文")]).toString("base64");
+    const { container } = render(<AgentAvatar category="餐厅" avatarUrl={garbage} label="某店" />);
+    const img = container.querySelector("img");
+    expect(img).not.toBeNull();
+    fireEvent.error(img!);
+    expect(container.querySelector("img")).toBeNull();
+    expect(container.querySelector("svg")).not.toBeNull();
   });
 });

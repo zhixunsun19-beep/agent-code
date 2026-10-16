@@ -10,7 +10,7 @@
  * - 没 Logo → 「品类色 + 自己画的 SVG 图标」。
  * - 状态（data-state）：idle / thinking / speaking / offline，动画参数全在 globals.css。
  */
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 
 export type AgentAvatarState = "idle" | "thinking" | "speaking" | "offline";
 
@@ -42,9 +42,10 @@ function toIconName(value: string | null | undefined): IconName | null {
 /** 卫星只在 ≥ 32px 的 thinking 才画（太小看不清，还费性能） */
 export const SATELLITE_MIN_SIZE = 32;
 
-/** 前端再挡一道：只认 data:image/ 开头的 Logo，其他一律忽略、回退到图标 */
+/** 前端再挡一道：只认 data:image/(png|jpeg|webp);base64, 开头的 Logo（不收 svg），其他一律忽略、回退到图标 */
+const SAFE_LOGO_PREFIX = /^data:image\/(png|jpeg|webp);base64,/;
 export function safeAvatarUrl(url: string | null | undefined): string | null {
-  return typeof url === "string" && url.startsWith("data:image/") ? url : null;
+  return typeof url === "string" && SAFE_LOGO_PREFIX.test(url) ? url : null;
 }
 
 function Icon({ name }: { name: IconName }) {
@@ -125,7 +126,10 @@ export function AgentAvatar({
 
   const color = AVATAR_CATEGORY_COLORS[category ?? ""] ?? AVATAR_CATEGORY_COLORS["其他"];
   const iconName = toIconName(avatarIcon) ?? toIconName(category) ?? "其他";
-  const logo = safeAvatarUrl(avatarUrl);
+  // 头合法、正文是乱码的图：浏览器解码失败时（onError）也回退到图标，不显示破图
+  const [brokenLogo, setBrokenLogo] = useState<string | null>(null);
+  const candidate = safeAvatarUrl(avatarUrl);
+  const logo = candidate !== null && candidate !== brokenLogo ? candidate : null;
   const showSatellites = state === "thinking" && size >= SATELLITE_MIN_SIZE;
   const stateLabel =
     state === "thinking" ? "思考中" : state === "speaking" ? "说话中" : state === "offline" ? "离线" : "空闲";
@@ -143,7 +147,12 @@ export function AgentAvatar({
       <span className="agent-avatar__body">
         {logo ? (
           // eslint-disable-next-line @next/next/no-img-element
-          <img className="agent-avatar__logo" src={logo} alt={label ? `${label} Logo` : "店铺 Logo"} />
+          <img
+            className="agent-avatar__logo"
+            src={logo}
+            alt={label ? `${label} Logo` : "店铺 Logo"}
+            onError={() => setBrokenLogo(logo)}
+          />
         ) : (
           <Icon name={iconName} />
         )}
