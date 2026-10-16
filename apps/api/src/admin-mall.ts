@@ -7,7 +7,9 @@ import {
   agents,
   cinemas,
   DEFAULT_MALL_WALKING_CONFIG,
+  genericMerchants,
   malls,
+  organizations,
   restaurants,
   type Db,
   type MallWalkingConfig,
@@ -15,6 +17,7 @@ import {
 import { and, asc, eq, inArray } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 
+import { normalizeExternalUrl } from "./external-url";
 import { isValidLogoDataUrl } from "./image-data-url";
 import { normalizeWalkingConfig } from "./mall-walking";
 
@@ -36,7 +39,7 @@ export type MallView = {
 
 export type MallMerchantView = {
   agent_id: string;
-  business_type: "restaurant" | "cinema";
+  business_type: "restaurant" | "cinema" | "generic";
   shop_name: string;
   mall_id: string | null;
   floor: number | null;
@@ -49,6 +52,10 @@ export type MallMerchantView = {
   avatar_icon: string | null;
   /** C26a：Logo（data URL），空＝用品类色 + 图标 */
   avatar_url: string | null;
+  /** C27b：薄模板外链；餐厅/影院为 null */
+  external_url: string | null;
+  /** C27b：generic 店铺简介；餐厅/影院可空 */
+  description: string;
 };
 
 function isOpeningHours(value: unknown): value is Record<string, string> {
@@ -118,6 +125,9 @@ const MERCHANT_COLUMNS = {
   avatarUrl: agents.avatarUrl,
   restaurantName: restaurants.name,
   cinemaName: cinemas.name,
+  genericName: genericMerchants.name,
+  genericExternalUrl: genericMerchants.externalUrl,
+  genericDescription: genericMerchants.description,
 };
 
 type MerchantRow = {
@@ -133,13 +143,25 @@ type MerchantRow = {
   avatarUrl: string | null;
   restaurantName: string | null;
   cinemaName: string | null;
+  genericName: string | null;
+  genericExternalUrl: string | null;
+  genericDescription: string | null;
 };
 
 function toMerchantView(row: MerchantRow): MallMerchantView | null {
-  if (row.businessType !== "restaurant" && row.businessType !== "cinema") {
+  if (
+    row.businessType !== "restaurant" &&
+    row.businessType !== "cinema" &&
+    row.businessType !== "generic"
+  ) {
     return null;
   }
-  const shopName = row.businessType === "restaurant" ? row.restaurantName : row.cinemaName;
+  const shopName =
+    row.businessType === "restaurant"
+      ? row.restaurantName
+      : row.businessType === "cinema"
+        ? row.cinemaName
+        : row.genericName;
   if (!shopName) {
     return null;
   }
@@ -155,12 +177,14 @@ function toMerchantView(row: MerchantRow): MallMerchantView | null {
     category: row.category,
     avatar_icon: row.avatarIcon,
     avatar_url: row.avatarUrl,
+    external_url: row.businessType === "generic" ? row.genericExternalUrl : null,
+    description: row.businessType === "generic" ? (row.genericDescription ?? "") : "",
   };
 }
 
 const MERCHANT_BASE_FILTER = and(
   eq(agents.kind, "venue"),
-  inArray(agents.businessType, ["restaurant", "cinema"]),
+  inArray(agents.businessType, ["restaurant", "cinema", "generic"]),
 );
 
 async function listMallMerchants(db: Db): Promise<MallMerchantView[]> {
@@ -169,6 +193,7 @@ async function listMallMerchants(db: Db): Promise<MallMerchantView[]> {
     .from(agents)
     .leftJoin(restaurants, eq(restaurants.id, agents.restaurantId))
     .leftJoin(cinemas, eq(cinemas.id, agents.cinemaId))
+    .leftJoin(genericMerchants, eq(genericMerchants.id, agents.genericMerchantId))
     .where(MERCHANT_BASE_FILTER)
     .orderBy(asc(agents.createdAt));
 
@@ -192,6 +217,7 @@ async function loadMerchant(
     .from(agents)
     .leftJoin(restaurants, eq(restaurants.id, agents.restaurantId))
     .leftJoin(cinemas, eq(cinemas.id, agents.cinemaId))
+    .leftJoin(genericMerchants, eq(genericMerchants.id, agents.genericMerchantId))
     .where(and(MERCHANT_BASE_FILTER, eq(agents.id, agentId)))
     .limit(1);
   return row ? toMerchantView(row) : null;
@@ -519,4 +545,243 @@ export function registerAdminMallOnScope(scope: FastifyInstance, db: Db): void {
       reply.send({ merchant: await loadMerchant(db, request.params.agentId) });
     },
   );
+
+  /** C27b：新建通用薄模板店家（名片 + 外链，无菜单无收银） */
+  scope.post<{
+    Body: {
+      name: string;
+      description?: string;
+      external_url?: string | null;
+      address?: string;
+      mall_id?: string | null;
+      floor?: number | null;
+      unit_number?: string | null;
+      tags?: string[];
+      discoverable_in_mall?: boolean;
+      category?: string;
+      avatar_icon?: string | null;
+      opening_hours?: Record<string, string> | null;
+      is_open?: boolean;
+    };
+  }>(
+    "/mall/generic-merchants",
+    {
+      schema: {
+        body: {
+          type: "object",
+          required: ["name"],
+          additionalProperties: false,
+          properties: {
+            name: { type: "string", minLength: 1, maxLength: 100 },
+            description: { type: "string", maxLength: 1000 },
+            external_url: { type: ["string", "null"], maxLength: 2000 },
+            address: { type: "string", maxLength: 200 },
+            mall_id: { type: ["string", "null"], format: "uuid" },
+            floor: { type: ["integer", "null"] },
+            unit_number: { type: ["string", "null"], maxLength: 40 },
+            tags: {
+              type: "array",
+              items: { type: "string", minLength: 1, maxLength: 40 },
+              maxItems: 20,
+            },
+            discoverable_in_mall: { type: "boolean" },
+            category: { type: "string", enum: [...AVATAR_CATEGORIES] },
+            avatar_icon: { type: ["string", "null"], enum: [...AVATAR_CATEGORIES, null] },
+            opening_hours: {
+              type: ["object", "null"],
+              additionalProperties: { type: "string" },
+            },
+            is_open: { type: "boolean" },
+          },
+        },
+      },
+    },
+    async (request, reply) => {
+      const name = request.body.name.trim();
+      if (!name) {
+        reply.code(400).send({ error: "invalid_name" });
+        return;
+      }
+      const urlNorm = normalizeExternalUrl(request.body.external_url);
+      if (!urlNorm.ok) {
+        reply.code(400).send({ error: "invalid_external_url" });
+        return;
+      }
+      const mallId =
+        request.body.mall_id === undefined ? DEFAULT_SEED_MALL_ID : request.body.mall_id;
+      if (mallId !== null) {
+        const [mallRow] = await db
+          .select({ id: malls.id })
+          .from(malls)
+          .where(eq(malls.id, mallId))
+          .limit(1);
+        if (!mallRow) {
+          reply.code(400).send({ error: "mall_not_found" });
+          return;
+        }
+      }
+      const [org] = await db.select({ id: organizations.id }).from(organizations).limit(1);
+      if (!org) {
+        reply.code(500).send({ error: "organization_missing" });
+        return;
+      }
+
+      const [shop] = await db
+        .insert(genericMerchants)
+        .values({
+          organizationId: org.id,
+          name,
+          address: (request.body.address ?? "").trim(),
+          description: (request.body.description ?? "").trim(),
+          externalUrl: urlNorm.url,
+          openingHours: request.body.opening_hours ?? { "mon-sun": "10:00-22:00" },
+          isOpen: request.body.is_open ?? true,
+        })
+        .returning({ id: genericMerchants.id });
+
+      if (!shop) {
+        reply.code(500).send({ error: "create_failed" });
+        return;
+      }
+
+      const [agent] = await db
+        .insert(agents)
+        .values({
+          restaurantId: null,
+          cinemaId: null,
+          genericMerchantId: shop.id,
+          mallId,
+          tableId: null,
+          name: `${name} Agent`,
+          kind: "venue",
+          businessType: "generic",
+          status: "active",
+          floor: request.body.floor ?? null,
+          unitNumber: request.body.unit_number?.trim() || null,
+          tags: (request.body.tags ?? []).map((x) => x.trim()).filter(Boolean),
+          discoverableInMall: request.body.discoverable_in_mall ?? true,
+          category: request.body.category ?? "其他",
+          avatarIcon: request.body.avatar_icon ?? null,
+        })
+        .returning({ id: agents.id });
+
+      if (!agent) {
+        reply.code(500).send({ error: "create_failed" });
+        return;
+      }
+
+      reply.code(201).send({ merchant: await loadMerchant(db, agent.id) });
+    },
+  );
+
+  /** C27b：改 generic 店名片 / 外链 */
+  scope.patch<{
+    Params: { agentId: string };
+    Body: {
+      name?: string;
+      description?: string;
+      external_url?: string | null;
+      address?: string;
+      is_open?: boolean;
+      opening_hours?: Record<string, string> | null;
+    };
+  }>(
+    "/mall/generic-merchants/:agentId",
+    {
+      schema: {
+        params: {
+          type: "object",
+          required: ["agentId"],
+          additionalProperties: false,
+          properties: { agentId: { type: "string", format: "uuid" } },
+        },
+        body: {
+          type: "object",
+          additionalProperties: false,
+          minProperties: 1,
+          properties: {
+            name: { type: "string", minLength: 1, maxLength: 100 },
+            description: { type: "string", maxLength: 1000 },
+            external_url: { type: ["string", "null"], maxLength: 2000 },
+            address: { type: "string", maxLength: 200 },
+            is_open: { type: "boolean" },
+            opening_hours: {
+              type: ["object", "null"],
+              additionalProperties: { type: "string" },
+            },
+          },
+        },
+      },
+    },
+    async (request, reply) => {
+      const existing = await loadMerchant(db, request.params.agentId);
+      if (!existing || existing.business_type !== "generic") {
+        reply.code(404).send({ error: "merchant_not_found" });
+        return;
+      }
+      const [agentRow] = await db
+        .select({ genericMerchantId: agents.genericMerchantId })
+        .from(agents)
+        .where(eq(agents.id, request.params.agentId))
+        .limit(1);
+      if (!agentRow?.genericMerchantId) {
+        reply.code(404).send({ error: "merchant_not_found" });
+        return;
+      }
+
+      const patch: {
+        name?: string;
+        description?: string;
+        externalUrl?: string | null;
+        address?: string;
+        isOpen?: boolean;
+        openingHours?: Record<string, string> | null;
+        updatedAt?: Date;
+      } = { updatedAt: new Date() };
+
+      if (request.body.name !== undefined) {
+        const trimmed = request.body.name.trim();
+        if (!trimmed) {
+          reply.code(400).send({ error: "invalid_name" });
+          return;
+        }
+        patch.name = trimmed;
+      }
+      if (request.body.description !== undefined) {
+        patch.description = request.body.description.trim();
+      }
+      if (request.body.address !== undefined) {
+        patch.address = request.body.address.trim();
+      }
+      if (request.body.is_open !== undefined) {
+        patch.isOpen = request.body.is_open;
+      }
+      if (request.body.opening_hours !== undefined) {
+        patch.openingHours = request.body.opening_hours;
+      }
+      if (request.body.external_url !== undefined) {
+        const urlNorm = normalizeExternalUrl(request.body.external_url);
+        if (!urlNorm.ok) {
+          reply.code(400).send({ error: "invalid_external_url" });
+          return;
+        }
+        patch.externalUrl = urlNorm.url;
+      }
+
+      await db
+        .update(genericMerchants)
+        .set(patch)
+        .where(eq(genericMerchants.id, agentRow.genericMerchantId));
+
+      if (patch.name) {
+        await db
+          .update(agents)
+          .set({ name: `${patch.name} Agent`, updatedAt: new Date() })
+          .where(eq(agents.id, request.params.agentId));
+      }
+
+      reply.send({ merchant: await loadMerchant(db, request.params.agentId) });
+    },
+  );
+
 }

@@ -213,6 +213,7 @@ export function registerExternalSkillsRoutes(
           restaurantId: venue.restaurantId,
           cinemaId: venue.cinemaId,
           mallId: venue.mallId,
+          genericMerchantId: venue.genericMerchantId,
           clientId: client.id,
           chatModel,
           webBaseUrl,

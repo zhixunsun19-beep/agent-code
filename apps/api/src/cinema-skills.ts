@@ -278,6 +278,7 @@ export function createCinemaReadonlyToolRegistry(
       restaurantId: null,
       cinemaId,
       mallId: null,
+      genericMerchantId: null,
       clientId: "",
       chatModel: null as unknown as ChatModel,
       webBaseUrl: "",

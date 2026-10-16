@@ -124,12 +124,12 @@ describe("C20b：商场 Agent Card 层级", () => {
     expect(card.skills.map((s) => s.name)).toEqual(listExternalSkillNamesForType("mall"));
     expect(card.url).toContain(`/api/agents/${MALL_AGENT_ID}/skills/`);
 
-    expect(card.merchants.length).toBeGreaterThanOrEqual(3);
+    expect(card.merchants.length).toBeGreaterThanOrEqual(5);
     expect(card.merchants.some((m) => m.card.includes(SUSHI_VENUE))).toBe(true);
     expect(card.merchants.some((m) => m.card.includes(RESTAURANT_VENUE))).toBe(true);
     expect(card.merchants.some((m) => m.card.includes(CINEMA_AGENT))).toBe(true);
     for (const m of card.merchants) {
-      expect(["restaurant", "cinema"]).toContain(m.type);
+      expect(["restaurant", "cinema", "generic"]).toContain(m.type);
       expect(m.card).toMatch(/\/api\/agents\/.+\/card$/);
       expect(typeof m.name).toBe("string");
     }

@@ -9,7 +9,7 @@ import {
   type ToolCallLogger,
   type ToolRegistry,
 } from "@agent-code/agent-tools";
-import { agents, cinemas, malls, restaurants, type Db } from "@agent-code/db";
+import { agents, cinemas, genericMerchants, malls, restaurants, type Db } from "@agent-code/db";
 import { and, eq, inArray } from "drizzle-orm";
 
 import type { ExternalSkillContext } from "./external-skills";
@@ -24,7 +24,7 @@ const MALL_ASK_SYSTEM = `你是商场导览助手（演示用）。只能用只�
 若顾客要订位或买票，请引导他们去对应商家的 Agent，并给出 card_url。
 回答用简洁中文，并提醒这是演示数据。`;
 
-type MerchantType = "restaurant" | "cinema";
+type MerchantType = "restaurant" | "cinema" | "generic";
 
 type DiscoverableMerchant = {
   id: string;
@@ -38,6 +38,8 @@ type DiscoverableMerchant = {
   opening_hours: Record<string, string> | null;
   is_open: boolean;
   card_url: string;
+  /** C27b：薄模板外链；餐厅/影院为 null */
+  external_url: string | null;
   /** C26a：头像品类 / 图标（不带 Logo 大图，免得塞满模型上下文） */
   category: string;
   avatar_icon: string | null;
@@ -134,17 +136,24 @@ async function listDiscoverableMerchants(
       cinemaDescription: cinemas.description,
       cinemaOpeningHours: cinemas.openingHours,
       cinemaIsOpen: cinemas.isOpen,
+      genericName: genericMerchants.name,
+      genericAddress: genericMerchants.address,
+      genericDescription: genericMerchants.description,
+      genericOpeningHours: genericMerchants.openingHours,
+      genericIsOpen: genericMerchants.isOpen,
+      genericExternalUrl: genericMerchants.externalUrl,
     })
     .from(agents)
     .leftJoin(restaurants, eq(restaurants.id, agents.restaurantId))
     .leftJoin(cinemas, eq(cinemas.id, agents.cinemaId))
+    .leftJoin(genericMerchants, eq(genericMerchants.id, agents.genericMerchantId))
     .where(
       and(
         eq(agents.mallId, mallId),
         eq(agents.kind, "venue"),
         eq(agents.status, "active"),
         eq(agents.discoverableInMall, true),
-        inArray(agents.businessType, ["restaurant", "cinema"]),
+        inArray(agents.businessType, ["restaurant", "cinema", "generic"]),
       ),
     );
 
@@ -167,6 +176,7 @@ async function listDiscoverableMerchants(
           at,
         }),
         card_url: cardUrl(apiBaseUrl, row.id),
+        external_url: null,
         category: row.category,
         avatar_icon: row.avatarIcon,
       });
@@ -189,6 +199,30 @@ async function listDiscoverableMerchants(
           at,
         }),
         card_url: cardUrl(apiBaseUrl, row.id),
+        external_url: null,
+        category: row.category,
+        avatar_icon: row.avatarIcon,
+      });
+      continue;
+    }
+    if (row.businessType === "generic" && row.genericName) {
+      list.push({
+        id: row.id,
+        name: row.genericName,
+        type: "generic",
+        floor: row.floor,
+        unit_number: row.unitNumber,
+        tags: row.tags ?? [],
+        description: row.genericDescription ?? "",
+        address: row.genericAddress ?? "",
+        opening_hours: row.genericOpeningHours,
+        is_open: isMerchantOpenAt({
+          isOpen: row.genericIsOpen ?? false,
+          openingHours: row.genericOpeningHours,
+          at,
+        }),
+        card_url: cardUrl(apiBaseUrl, row.id),
+        external_url: row.genericExternalUrl,
         category: row.category,
         avatar_icon: row.avatarIcon,
       });
@@ -232,7 +266,9 @@ export async function handleSearchMerchants(
   }
 
   const typeFilter =
-    args.type === "restaurant" || args.type === "cinema" ? args.type : undefined;
+    args.type === "restaurant" || args.type === "cinema" || args.type === "generic"
+      ? args.type
+      : undefined;
   const keyword = typeof args.keyword === "string" ? args.keyword : undefined;
   const tags = Array.isArray(args.tags)
     ? args.tags.map((t) => String(t)).filter((t) => t.length > 0)
@@ -423,6 +459,7 @@ export function createMallReadonlyToolRegistry(
       restaurantId: null,
       cinemaId: null,
       mallId,
+      genericMerchantId: null,
       clientId: "",
       chatModel: null as unknown as ChatModel,
       webBaseUrl: "",
@@ -446,7 +483,7 @@ export function createMallReadonlyToolRegistry(
       inputSchema: {
         type: "object",
         properties: {
-          type: { type: "string", enum: ["restaurant", "cinema"] },
+          type: { type: "string", enum: ["restaurant", "cinema", "generic"] },
           tags: {
             type: "array",
             items: { type: "string", minLength: 1, maxLength: 40 },

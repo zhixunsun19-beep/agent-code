@@ -7,7 +7,7 @@ import type { ChatModel } from "@agent-code/agent-core";
 import type { Db } from "@agent-code/db";
 
 /** 门店 Agent 的商家类型（与 agents.kind 正交） */
-export type BusinessType = "restaurant" | "cinema" | "mall";
+export type BusinessType = "restaurant" | "cinema" | "mall" | "generic";
 
 export type ExternalSkillDefinition = {
   /** 能力名，也是 URL 里的 :skill */
@@ -28,8 +28,10 @@ export type ExternalSkillContext = {
   restaurantId: string | null;
   /** 影院门店 Agent 有值；餐厅 / 商场 Agent 为 null */
   cinemaId: string | null;
-  /** 商场导览 Agent 有值；餐厅 / 影院挂商场时可有值 */
+  /** 商场导览 Agent 有值；餐厅 / 影院 / generic 挂商场时可有值 */
   mallId: string | null;
+  /** 薄模板店家 Agent 有值 */
+  genericMerchantId: string | null;
   clientId: string;
   chatModel: ChatModel;
   webBaseUrl: string;
@@ -357,6 +359,35 @@ export const CINEMA_SKILL_DEFINITIONS: ExternalSkillDefinition[] = [
   },
 ];
 
+
+/**
+ * 通用薄模板店家对外能力（只读名片 / 外链）。
+ * 不暴露点餐、锁座、付款 —— 对齐「连接优先」：店家是薄模板。
+ */
+export const GENERIC_SKILL_DEFINITIONS: ExternalSkillDefinition[] = [
+  {
+    name: "get_profile",
+    description: "查询薄模板店家名片：店名、简介、标签、楼层、外链、所属商场。",
+    inputSchema: {
+      type: "object",
+      properties: {},
+      additionalProperties: false,
+    },
+    returns:
+      "{ name, description, address, tags, floor, unit_number, external_url, opening_hours, is_open, mall, discoverable_in_mall }",
+  },
+  {
+    name: "list_links",
+    description: "列出薄模板店家对外链接（如小程序/官网占位 URL）；无外链则 links 为空数组。",
+    inputSchema: {
+      type: "object",
+      properties: {},
+      additionalProperties: false,
+    },
+    returns: "{ name, links: [{ label, url }] }",
+  },
+];
+
 /**
  * 商场导览对外能力清单（只读发现：搜店、步行、商场信息、问答）。
  * 不替商家下单 / 锁座 / 订位。
@@ -365,11 +396,11 @@ export const MALL_SKILL_DEFINITIONS: ExternalSkillDefinition[] = [
   {
     name: "search_merchants",
     description:
-      "在本商场内搜索可发现的商家（餐厅/影院）。可按类型、标签、关键词过滤；可选 at（ISO）按营业时间判断 is_open。不返回价格/菜单/场次。party_size 仅作提示，不参与过滤。",
+      "在本商场内搜索可发现的商家（餐厅/影院/通用薄模板）。可按类型、标签、关键词过滤；可选 at（ISO）按营业时间判断 is_open。不返回价格/菜单/场次。party_size 仅作提示，不参与过滤。",
     inputSchema: {
       type: "object",
       properties: {
-        type: { type: "string", enum: ["restaurant", "cinema"] },
+        type: { type: "string", enum: ["restaurant", "cinema", "generic"] },
         tags: {
           type: "array",
           items: { type: "string", minLength: 1, maxLength: 40 },
@@ -451,6 +482,7 @@ export const SKILL_DEFINITIONS_BY_TYPE: Record<BusinessType, ExternalSkillDefini
   restaurant: RESTAURANT_SKILL_DEFINITIONS,
   cinema: CINEMA_SKILL_DEFINITIONS,
   mall: MALL_SKILL_DEFINITIONS,
+  generic: GENERIC_SKILL_DEFINITIONS,
 };
 
 /**
@@ -522,5 +554,6 @@ export function listExternalSkillsGrouped(): Record<BusinessType, string[]> {
     restaurant: listExternalSkillNamesForType("restaurant"),
     cinema: listExternalSkillNamesForType("cinema"),
     mall: listExternalSkillNamesForType("mall"),
+    generic: listExternalSkillNamesForType("generic"),
   };
 }
