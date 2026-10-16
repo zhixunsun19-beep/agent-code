@@ -43,3 +43,34 @@ pnpm dev
 ## 「示例日料显示 offline」的原因（已实查）
 
 不是故障。开发库里示例日料 `is_open = true`，但营业时间是 `{"mon-sun": "11:00-21:30"}`，我查看时是北京时间 09:30–09:42，还没到 11:00，按营业时间算「没营业」，所以是 offline。11:00–21:30 之间会回到 idle。
+
+## 真实客户端 IP 实测（审查修复）
+
+**发现的问题**：Next 的 `rewrites` 转发**不会**带真实客户端 IP；浏览器自带的 `X-Forwarded-For` 还会被原样转给 API。只靠「API 信任回环转发」会让任何人用随便编的头绕过限速（实测：`curl -H 'X-Forwarded-For: 1.2.3.4' localhost:3001/api/agents/status?...`，API 里 `request.ip` 就是 `1.2.3.4`）。
+
+**修法**：web / admin / personal 三个 app 各加一份相同的 `src/pages/api/agents/status.ts`（页面路由先于 rewrites 生效），自己转发状态接口：丢掉浏览器带的 `X-Forwarded-For`，换成 TCP 对端真实地址再转给 API。API 仍只信回环对端（`API_TRUST_PROXY=loopback`）。别的接口不受影响（仍走 rewrites）。
+
+**冒烟步骤**（API 里临时加过一个 onRequest 日志打印 `request.ip` / socket / xff，验证完已移除，没提交）：
+```bash
+Q='/api/agents/status?ids=<店铺agent_id>'
+curl -s -H 'X-Forwarded-For: 1.2.3.4' "localhost:3001$Q"                                   # 回环客户端 + 伪造头
+curl -s --interface 172.30.0.2 -H 'X-Forwarded-For: 6.6.6.6, 7.7.7.7' "http://172.30.0.2:3001$Q"  # 非回环客户端 + 伪造链
+```
+3000 / 3001 / 3002 各打一遍，**实测结果**（真起了 API 和三个 Next dev）：
+
+| 请求 | 修之前 API 的 request.ip | 修之后 API 的 request.ip |
+|---|---|---|
+| 回环客户端 + 伪造 `1.2.3.4` | `1.2.3.4`（被伪造） | `::1`（真实对端，伪造被丢） |
+| 172.30.0.2 客户端 + 伪造 `6.6.6.6, 7.7.7.7` | `6.6.6.6, 7.7.7.7` 最右 `7.7.7.7`（被伪造） | `::ffff:172.30.0.2`（真实对端） |
+| 不带头 | `127.0.0.1`（所有人共用） | 真实对端 |
+
+注意：用 `localhost` 访问时本机解析成 `::1`；IPv4 客户端在 Node 里表现为 `::ffff:a.b.c.d`，同一客户端始终是同一个桶键。没有用真实的公网浏览器、也没有 CDN 环境验证；只验证到「本机 Next → API」这一跳，以及 Next 把对端地址传给 API。
+
+## 前面有 CDN / 负载均衡时怎么配
+
+假设链路：浏览器 → CDN/LB → Next → API。
+1. CDN/LB 要把真实客户端 IP 追加到 `X-Forwarded-For`（大多数默认就是）。
+2. Next 那边设 `FORWARD_CLIENT_IP_CHAIN=1`：转发时保留上游链，并在右边追加「Next 看到的对端地址」（即 CDN/LB 地址）。
+3. API 设 `API_TRUST_PROXY=loopback,<CDN/LB 的地址或网段>`（逗号分隔，proxy-addr 格式，如 `loopback,10.0.0.0/8`）。API 从右往左跳过受信地址，取第一个不受信的，就是真实客户端 IP；链左边伪造的部分无效。
+4. 只有一层 Next、前面没有 CDN：什么都不用配（默认即可）。
+5. `API_TRUST_PROXY` 填 `true` / `1` 会被拒绝启动并提示（这等于信任任何人，限速会被绕过）；`off` / `false` / 空 = 完全不信代理。
