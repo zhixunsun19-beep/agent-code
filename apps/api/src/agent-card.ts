@@ -57,6 +57,8 @@ export type MallCardMerchant = {
   type: "restaurant" | "cinema";
   floor: number | null;
   card: string;
+  category: string;
+  avatar_icon: string | null;
 };
 
 function cardUrl(apiBaseUrl: string, agentId: string): string {
@@ -208,6 +210,8 @@ async function listDiscoverableMallMerchants(
       id: agents.id,
       businessType: agents.businessType,
       floor: agents.floor,
+      category: agents.category,
+      avatarIcon: agents.avatarIcon,
       restaurantName: restaurants.name,
       cinemaName: cinemas.name,
     })
@@ -232,6 +236,8 @@ async function listDiscoverableMallMerchants(
         type: "restaurant",
         floor: row.floor,
         card: cardUrl(apiBaseUrl, row.id),
+        category: row.category,
+        avatar_icon: row.avatarIcon,
       });
       continue;
     }
@@ -241,6 +247,8 @@ async function listDiscoverableMallMerchants(
         type: "cinema",
         floor: row.floor,
         card: cardUrl(apiBaseUrl, row.id),
+        category: row.category,
+        avatar_icon: row.avatarIcon,
       });
     }
   }

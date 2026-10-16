@@ -342,9 +342,24 @@ export const agents = pgTable(
      * 关掉后商场 Card / 搜索不出现，但商家自己的 Card 与能力仍可用。
      */
     discoverableInMall: boolean('discoverable_in_mall').notNull().default(true),
+    /** C26a：头像品类（餐厅/影院/商场/其他），决定无 Logo 时的底色 */
+    category: text('category').notNull().default('其他'),
+    /** C26a：头像图标名（固定四选一），可空＝跟品类走 */
+    avatarIcon: text('avatar_icon'),
+    /** C26a：Logo（data URL，≤ 400000 字符），可空；有 Logo 时优先 */
+    avatarUrl: text('avatar_url'),
     ...timestamps,
   },
   (table) => [
+    check('agents_category_check', sql`${table.category} IN ('餐厅', '影院', '商场', '其他')`),
+    check(
+      'agents_avatar_icon_check',
+      sql`${table.avatarIcon} IS NULL OR ${table.avatarIcon} IN ('餐厅', '影院', '商场', '其他')`,
+    ),
+    check(
+      'agents_avatar_url_length_check',
+      sql`${table.avatarUrl} IS NULL OR length(${table.avatarUrl}) <= 400000`,
+    ),
     check(
       'agents_kind_table_id_check',
       sql`(${table.kind} = 'table' AND ${table.tableId} IS NOT NULL) OR (${table.kind} = 'venue' AND ${table.tableId} IS NULL)`,

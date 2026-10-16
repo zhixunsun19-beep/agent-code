@@ -38,6 +38,9 @@ type DiscoverableMerchant = {
   opening_hours: Record<string, string> | null;
   is_open: boolean;
   card_url: string;
+  /** C26a：头像品类 / 图标（不带 Logo 大图，免得塞满模型上下文） */
+  category: string;
+  avatar_icon: string | null;
 };
 
 function requireMallId(context: ExternalSkillContext): string | null {
@@ -119,6 +122,8 @@ async function listDiscoverableMerchants(
       floor: agents.floor,
       unitNumber: agents.unitNumber,
       tags: agents.tags,
+      category: agents.category,
+      avatarIcon: agents.avatarIcon,
       restaurantName: restaurants.name,
       restaurantAddress: restaurants.address,
       restaurantDescription: restaurants.description,
@@ -162,6 +167,8 @@ async function listDiscoverableMerchants(
           at,
         }),
         card_url: cardUrl(apiBaseUrl, row.id),
+        category: row.category,
+        avatar_icon: row.avatarIcon,
       });
       continue;
     }
@@ -182,6 +189,8 @@ async function listDiscoverableMerchants(
           at,
         }),
         card_url: cardUrl(apiBaseUrl, row.id),
+        category: row.category,
+        avatar_icon: row.avatarIcon,
       });
     }
   }

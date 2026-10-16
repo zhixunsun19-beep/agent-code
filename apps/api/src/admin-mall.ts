@@ -15,7 +15,11 @@ import {
 import { and, asc, eq, inArray } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 
+import { isValidLogoDataUrl } from "./image-data-url";
 import { normalizeWalkingConfig } from "./mall-walking";
+
+/** C26a：头像品类 / 图标的固定可选值 */
+export const AVATAR_CATEGORIES = ["餐厅", "影院", "商场", "其他"] as const;
 
 /** 种子演示商场 */
 export const DEFAULT_SEED_MALL_ID = "a2000000-0000-4000-8000-000000000001";
@@ -39,6 +43,12 @@ export type MallMerchantView = {
   unit_number: string | null;
   tags: string[];
   discoverable_in_mall: boolean;
+  /** C26a：头像品类 */
+  category: string;
+  /** C26a：图标名，空＝跟品类走 */
+  avatar_icon: string | null;
+  /** C26a：Logo（data URL），空＝用品类色 + 图标 */
+  avatar_url: string | null;
 };
 
 function isOpeningHours(value: unknown): value is Record<string, string> {
@@ -105,6 +115,9 @@ async function listMallMerchants(db: Db): Promise<MallMerchantView[]> {
       unitNumber: agents.unitNumber,
       tags: agents.tags,
       discoverableInMall: agents.discoverableInMall,
+      category: agents.category,
+      avatarIcon: agents.avatarIcon,
+      avatarUrl: agents.avatarUrl,
       restaurantName: restaurants.name,
       cinemaName: cinemas.name,
     })
@@ -138,6 +151,9 @@ async function listMallMerchants(db: Db): Promise<MallMerchantView[]> {
       unit_number: row.unitNumber,
       tags: row.tags ?? [],
       discoverable_in_mall: row.discoverableInMall,
+      category: row.category,
+      avatar_icon: row.avatarIcon,
+      avatar_url: row.avatarUrl,
     });
   }
   return result;
@@ -312,6 +328,8 @@ export function registerAdminMallOnScope(scope: FastifyInstance, db: Db): void {
       unit_number?: string | null;
       tags?: string[];
       discoverable_in_mall?: boolean;
+      category?: string;
+      avatar_icon?: string | null;
     };
   }>(
     "/mall/merchants/:agentId",
@@ -337,6 +355,8 @@ export function registerAdminMallOnScope(scope: FastifyInstance, db: Db): void {
               maxItems: 20,
             },
             discoverable_in_mall: { type: "boolean" },
+            category: { type: "string", enum: [...AVATAR_CATEGORIES] },
+            avatar_icon: { type: ["string", "null"], enum: [...AVATAR_CATEGORIES, null] },
           },
         },
       },
@@ -348,7 +368,8 @@ export function registerAdminMallOnScope(scope: FastifyInstance, db: Db): void {
         return;
       }
 
-      const { mall_id, floor, unit_number, tags, discoverable_in_mall } = request.body;
+      const { mall_id, floor, unit_number, tags, discoverable_in_mall, category, avatar_icon } =
+        request.body;
 
       if (mall_id !== undefined && mall_id !== null) {
         const [mallRow] = await db
@@ -368,9 +389,17 @@ export function registerAdminMallOnScope(scope: FastifyInstance, db: Db): void {
         unitNumber?: string | null;
         tags?: string[];
         discoverableInMall?: boolean;
+        category?: string;
+        avatarIcon?: string | null;
         updatedAt?: Date;
       } = { updatedAt: new Date() };
 
+      if (category !== undefined) {
+        patch.category = category;
+      }
+      if (avatar_icon !== undefined) {
+        patch.avatarIcon = avatar_icon;
+      }
       if (mall_id !== undefined) {
         patch.mallId = mall_id;
       }
@@ -391,6 +420,73 @@ export function registerAdminMallOnScope(scope: FastifyInstance, db: Db): void {
 
       const updated = await loadMerchant(db, request.params.agentId);
       reply.send({ merchant: updated });
+    },
+  );
+
+  /**
+   * C26a：上传 Logo。专用接口；只改 URL 里这一家（后台是单一 ADMIN_TOKEN，没有按商家区分的账号）。
+   * 不存在 / 不是商场里的店铺（含桌位 Agent、商场 Agent）→ 404。
+   */
+  scope.put<{ Params: { agentId: string }; Body: { avatar_url?: unknown } }>(
+    "/mall/merchants/:agentId/avatar",
+    {
+      schema: {
+        params: {
+          type: "object",
+          required: ["agentId"],
+          additionalProperties: false,
+          properties: { agentId: { type: "string", format: "uuid" } },
+        },
+        body: {
+          type: "object",
+          required: ["avatar_url"],
+          additionalProperties: false,
+          properties: { avatar_url: {} },
+        },
+      },
+    },
+    async (request, reply) => {
+      const existing = await loadMerchant(db, request.params.agentId);
+      if (!existing) {
+        reply.code(404).send({ error: "merchant_not_found" });
+        return;
+      }
+      const value = request.body.avatar_url;
+      if (!isValidLogoDataUrl(value)) {
+        reply.code(400).send({ error: "invalid_image" });
+        return;
+      }
+      await db
+        .update(agents)
+        .set({ avatarUrl: value, updatedAt: new Date() })
+        .where(eq(agents.id, request.params.agentId));
+      reply.send({ merchant: await loadMerchant(db, request.params.agentId) });
+    },
+  );
+
+  scope.delete<{ Params: { agentId: string } }>(
+    "/mall/merchants/:agentId/avatar",
+    {
+      schema: {
+        params: {
+          type: "object",
+          required: ["agentId"],
+          additionalProperties: false,
+          properties: { agentId: { type: "string", format: "uuid" } },
+        },
+      },
+    },
+    async (request, reply) => {
+      const existing = await loadMerchant(db, request.params.agentId);
+      if (!existing) {
+        reply.code(404).send({ error: "merchant_not_found" });
+        return;
+      }
+      await db
+        .update(agents)
+        .set({ avatarUrl: null, updatedAt: new Date() })
+        .where(eq(agents.id, request.params.agentId));
+      reply.send({ merchant: await loadMerchant(db, request.params.agentId) });
     },
   );
 }
