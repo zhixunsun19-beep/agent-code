@@ -15,6 +15,9 @@ import type { NextApiRequest, NextApiResponse } from "next";
 
 const API_BASE_URL = process.env.API_BASE_URL ?? "http://localhost:4000";
 const TIMEOUT_MS = 8000;
+/** 与 API 一致：一次最多 50 个 id；整个 ids 参数最多 4KB（一个 uuid 36 字符 + 逗号，50 个约 1.9KB） */
+const MAX_IDS = 50;
+const MAX_IDS_LENGTH = 4096;
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   res.setHeader("cache-control", "no-store");
@@ -25,6 +28,10 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   const ids = Array.isArray(req.query.ids) ? req.query.ids.join(",") : req.query.ids;
   if (!ids) {
     res.status(400).json({ error: "invalid_request" });
+    return;
+  }
+  if (ids.length > MAX_IDS_LENGTH || ids.split(",").length > MAX_IDS) {
+    res.status(400).json({ error: "too_many_ids" });
     return;
   }
 
@@ -42,14 +49,25 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     const upstreamRes = await fetch(target, {
       headers: forwarded ? { "x-forwarded-for": forwarded } : {},
       cache: "no-store",
+      // 不跟随重定向：上游只会直接回 JSON，任何跳转都不该被悄悄跟过去
+      redirect: "manual",
       signal: controller.signal,
     });
+    const retryAfter = upstreamRes.headers?.get?.("retry-after");
+    if (upstreamRes.status === 429 && retryAfter) {
+      res.setHeader("retry-after", retryAfter);
+    }
     res
       .status(upstreamRes.status)
       .setHeader("content-type", "application/json; charset=utf-8")
       .send(await upstreamRes.text());
-  } catch {
-    res.status(502).json({ error: "bad_gateway" });
+  } catch (error) {
+    // 超时（我们自己 abort）→ 504；其他连不上 → 502
+    if (controller.signal.aborted || (error as { name?: string })?.name === "AbortError") {
+      res.status(504).json({ error: "gateway_timeout" });
+    } else {
+      res.status(502).json({ error: "bad_gateway" });
+    }
   } finally {
     clearTimeout(timer);
   }
