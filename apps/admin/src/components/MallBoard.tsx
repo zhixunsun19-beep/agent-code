@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 
+import { AgentAvatar } from "./AgentAvatar";
 import { LOGO_ACCEPT, compressLogo } from "../lib/image-compress";
 import { clearStoredToken, readStoredToken, writeStoredToken } from "../lib/orders";
 
@@ -576,7 +577,15 @@ export function MallBoard() {
                 key={merchant.agent_id}
                 className="space-y-3 border-b border-zinc-800 pb-6 last:border-b-0"
               >
-                <div className="flex flex-wrap items-baseline gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <AgentAvatar
+                    category={merchant.category}
+                    avatarIcon={merchant.avatar_icon}
+                    avatarUrl={merchant.avatar_url}
+                    state="idle"
+                    size={36}
+                    label={merchant.shop_name}
+                  />
                   <span className="font-medium text-zinc-50">{merchant.shop_name}</span>
                   <span className="text-xs text-zinc-500">
                     {merchant.business_type === "cinema" ? "影院" : "餐厅"} ·{" "}

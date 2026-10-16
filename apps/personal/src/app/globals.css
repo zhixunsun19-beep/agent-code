@@ -1,1 +1,163 @@
 @import "tailwindcss";
+
+/* ===== AgentAvatar（C26b）开始：admin 与 personal 两份必须完全相同 ===== */
+/*
+ * 参数换算（相对强度 → CSS）：
+ *   --aa-wobble  轮廓起伏幅度：border-radius 偏移 = 幅度 × 40%
+ *   --aa-wobble-s 起伏周期秒数 = 6 / 起伏速度
+ *   --aa-spin-s  渐变旋转一圈秒数 = 12 / 旋转强度（0.05 ≈ 几乎不转）
+ *   --aa-glow    光晕强度：模糊半径 = size × 强度 × 0.6；透明度 = 强度
+ *   --aa-breath  呼吸缩放幅度（±）；--aa-breath-s 呼吸周期秒数
+ *   speaking 的音量本期固定 0.5：起伏 = 0.06 + 0.5 × 0.16 = 0.14
+ */
+.agent-avatar {
+  --aa-size: 32px;
+  --aa-color: #8f9bb3;
+  --aa-wobble: 0.05;
+  --aa-wobble-s: 17s;
+  --aa-spin-s: 240s;
+  --aa-glow: 0.25;
+  --aa-breath: 0.035;
+  --aa-breath-s: 4s;
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--aa-size);
+  height: var(--aa-size);
+  color: #fff;
+  vertical-align: middle;
+  transition: transform 0.2s ease, filter 0.3s ease;
+}
+.agent-avatar:hover {
+  transform: scale(1.06);
+}
+.agent-avatar[data-state="thinking"] {
+  --aa-wobble: 0.07;
+  --aa-wobble-s: 3.75s;
+  --aa-spin-s: 9.2s;
+  --aa-glow: 0.45;
+  --aa-breath: 0.02;
+  --aa-breath-s: 2s;
+}
+.agent-avatar[data-state="speaking"] {
+  --aa-wobble: 0.14;
+  --aa-wobble-s: 6s;
+  --aa-spin-s: 34s;
+  --aa-glow: 0.6;
+  --aa-breath: 0.01;
+  --aa-breath-s: 1.2s;
+}
+.agent-avatar[data-state="offline"] {
+  --aa-wobble: 0;
+  --aa-glow: 0;
+  --aa-breath: 0;
+  filter: saturate(0) brightness(0.9);
+}
+.agent-avatar__halo {
+  position: absolute;
+  inset: 0;
+  background: conic-gradient(from 0deg, var(--aa-color), color-mix(in srgb, var(--aa-color) 35%, #fff), var(--aa-color));
+  border-radius: 50%;
+  box-shadow: 0 0 calc(var(--aa-size) * var(--aa-glow) * 0.6)
+    color-mix(in srgb, var(--aa-color) calc(var(--aa-glow) * 100%), transparent);
+  animation:
+    aa-wobble var(--aa-wobble-s) ease-in-out infinite,
+    aa-spin var(--aa-spin-s) linear infinite;
+}
+.agent-avatar__body {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 86%;
+  height: 86%;
+  overflow: hidden;
+  border-radius: 50%;
+  background: var(--aa-color);
+  animation: aa-breath var(--aa-breath-s) ease-in-out infinite;
+}
+.agent-avatar__logo {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  background: #fff;
+}
+.agent-avatar__satellite {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: calc(var(--aa-size) * 0.14);
+  height: calc(var(--aa-size) * 0.14);
+  margin: calc(var(--aa-size) * -0.07) 0 0 calc(var(--aa-size) * -0.07);
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 0 4px var(--aa-color);
+  animation: aa-orbit 1.6s linear infinite;
+}
+.agent-avatar__satellite[data-satellite="2"] {
+  animation-delay: -0.8s;
+}
+.agent-avatar[data-state="offline"] .agent-avatar__halo,
+.agent-avatar[data-state="offline"] .agent-avatar__body,
+.agent-avatar[data-state="offline"] .agent-avatar__satellite {
+  animation: none;
+}
+@keyframes aa-wobble {
+  0%,
+  100% {
+    border-radius: 50%;
+  }
+  33% {
+    border-radius: calc(50% - var(--aa-wobble) * 40%) calc(50% + var(--aa-wobble) * 40%)
+      calc(50% - var(--aa-wobble) * 40%) calc(50% + var(--aa-wobble) * 40%) /
+      calc(50% + var(--aa-wobble) * 40%) calc(50% - var(--aa-wobble) * 40%)
+      calc(50% + var(--aa-wobble) * 40%) calc(50% - var(--aa-wobble) * 40%);
+  }
+  66% {
+    border-radius: calc(50% + var(--aa-wobble) * 40%) calc(50% - var(--aa-wobble) * 40%)
+      calc(50% + var(--aa-wobble) * 40%) calc(50% - var(--aa-wobble) * 40%) /
+      calc(50% - var(--aa-wobble) * 40%) calc(50% + var(--aa-wobble) * 40%)
+      calc(50% - var(--aa-wobble) * 40%) calc(50% + var(--aa-wobble) * 40%);
+  }
+}
+@keyframes aa-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes aa-breath {
+  0%,
+  100% {
+    transform: scale(calc(1 - var(--aa-breath)));
+  }
+  50% {
+    transform: scale(calc(1 + var(--aa-breath)));
+  }
+}
+@keyframes aa-orbit {
+  from {
+    transform: rotate(0deg) translateX(calc(var(--aa-size) * 0.56));
+  }
+  to {
+    transform: rotate(360deg) translateX(calc(var(--aa-size) * 0.56));
+  }
+}
+/* 标签页看不见时，所有头像动画暂停（由 AgentAvatar 给 <html> 打 data-tab-hidden） */
+:root[data-tab-hidden="true"] .agent-avatar,
+:root[data-tab-hidden="true"] .agent-avatar * {
+  animation-play-state: paused;
+}
+/* 系统开了「减少动画」：全部静止；状态仍靠颜色 / 灰度区分 */
+@media (prefers-reduced-motion: reduce) {
+  .agent-avatar,
+  .agent-avatar * {
+    animation: none !important;
+    transition: none !important;
+  }
+  .agent-avatar:hover {
+    transform: none;
+  }
+}
+/* ===== AgentAvatar（C26b）结束 ===== */

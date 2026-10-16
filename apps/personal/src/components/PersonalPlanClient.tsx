@@ -2,6 +2,8 @@
 
 import { FormEvent, useCallback, useEffect, useState } from "react";
 
+import { AgentAvatar } from "./AgentAvatar";
+
 import {
   formatBeijingChinese,
   formatChineseDay,
@@ -24,6 +26,8 @@ type SelectedOption = {
   dinner_start?: string | null;
   show_start?: string | null;
   seat_labels?: string[];
+  restaurant_agent_id?: string | null;
+  cinema_agent_id?: string | null;
   restaurant_name?: string | null;
   restaurant_address?: string | null;
   restaurant_floor?: number | null;
@@ -287,21 +291,25 @@ export function PersonalPlanClient({
       ? formatChineseDay(`${data.requirements.date}T12:00:00+08:00`)
       : null;
   const seats = opt?.seat_labels?.length ? opt.seat_labels.join("、") : null;
-  const places: string[] = [];
+  const places: { text: string; category: "餐厅" | "影院"; name: string }[] = [];
   if (opt?.restaurant_name) {
     const floor =
       opt.restaurant_floor != null ? `${opt.restaurant_floor} 楼` : null;
-    places.push(
-      [opt.restaurant_name, opt.restaurant_address, floor]
+    places.push({
+      text: [opt.restaurant_name, opt.restaurant_address, floor]
         .filter(Boolean)
         .join(" · "),
-    );
+      category: "餐厅",
+      name: opt.restaurant_name,
+    });
   }
   if (opt?.cinema_name) {
     const floor = opt.cinema_floor != null ? `${opt.cinema_floor} 楼` : null;
-    places.push(
-      [opt.cinema_name, opt.cinema_address, floor].filter(Boolean).join(" · "),
-    );
+    places.push({
+      text: [opt.cinema_name, opt.cinema_address, floor].filter(Boolean).join(" · "),
+      category: "影院",
+      name: opt.cinema_name,
+    });
   }
 
   const reservationPending = data.reservation_status === "pending_confirm";
@@ -363,7 +371,15 @@ export function PersonalPlanClient({
             <dt className="shrink-0 text-neutral-500">地址</dt>
             <dd className="space-y-1">
               {places.map((place) => (
-                <p key={place}>{place}</p>
+                <p key={place.text} className="flex items-center gap-2">
+                  <AgentAvatar
+                    category={place.category}
+                    state="idle"
+                    size={28}
+                    label={place.name}
+                  />
+                  <span>{place.text}</span>
+                </p>
               ))}
             </dd>
           </div>
