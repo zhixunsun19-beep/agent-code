@@ -49,9 +49,20 @@ export function useAgentStatuses(
     const list = key ? key.split(",") : [];
     if (list.length === 0) return;
     let cancelled = false;
+    // 正在请求的标记：上一轮还没返回就跳过这一轮，避免网络慢时请求越堆越多
+    let inFlight = false;
 
     async function tick() {
-      if (document.visibilityState === "hidden") return;
+      if (document.visibilityState === "hidden" || inFlight) return;
+      inFlight = true;
+      try {
+        await run();
+      } finally {
+        inFlight = false;
+      }
+    }
+
+    async function run() {
       const merged: Record<string, AgentStatusState> = {};
       let failed = false;
       for (let i = 0; i < list.length; i += BATCH) {

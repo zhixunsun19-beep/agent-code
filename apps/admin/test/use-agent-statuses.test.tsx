@@ -92,6 +92,31 @@ describe("useAgentStatuses", () => {
     expect(fetchMock.mock.calls.length).toBe(calls);
   });
 
+  it("上一轮还没返回就跳过：慢请求期间不叠加新请求", async () => {
+    let release: () => void = () => undefined;
+    fetchMock.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          release = () => resolve({ ok: true, status: 200, json: async () => ({ statuses: [{ agent_id: "a", state: "idle" }] }) });
+        }),
+    );
+    renderHook(() => useAgentStatuses(["a"]));
+    await flush();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(20_000);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      release();
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
   it("没有 id 不请求；超过 50 个分批", async () => {
     renderHook(() => useAgentStatuses([]));
     await flush();
