@@ -117,6 +117,52 @@ describe("useAgentStatuses", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
+  it("fetch 永不返回：8 秒后超时放弃，下一轮能再发请求", async () => {
+    const signals: AbortSignal[] = [];
+    fetchMock.mockImplementation(
+      (_url: string, init: { signal: AbortSignal }) =>
+        new Promise((_resolve, reject) => {
+          signals.push(init.signal);
+          init.signal.addEventListener("abort", () => reject(new Error("aborted")));
+        }),
+    );
+    renderHook(() => useAgentStatuses(["a"]));
+    await flush();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(signals[0]!.aborted).toBe(false);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(8000);
+    });
+    expect(signals[0]!.aborted).toBe(true);
+    // 下一个 5 秒节拍（t=10s）就能再发
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("卸载时中止进行中的请求，之后不再更新状态", async () => {
+    let signal: AbortSignal | undefined;
+    let resolveFetch: (v: unknown) => void = () => undefined;
+    fetchMock.mockImplementation(
+      (_url: string, init: { signal: AbortSignal }) =>
+        new Promise((resolve) => {
+          signal = init.signal;
+          resolveFetch = resolve;
+        }),
+    );
+    const { result, unmount } = renderHook(() => useAgentStatuses(["a"]));
+    await flush();
+    unmount();
+    expect(signal!.aborted).toBe(true);
+    // 就算响应还是晚到了，也不更新
+    await act(async () => {
+      resolveFetch({ ok: true, status: 200, json: async () => ({ statuses: [{ agent_id: "a", state: "thinking" }] }) });
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(result.current).toEqual({});
+  });
+
   it("没有 id 不请求；超过 50 个分批", async () => {
     renderHook(() => useAgentStatuses([]));
     await flush();
