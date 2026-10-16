@@ -9,6 +9,7 @@ import { createDb } from "@agent-code/db";
 import { config } from "dotenv";
 
 import { buildApp } from "./app";
+import { TrustProxyConfigError, resolveTrustProxy } from "./trust-proxy";
 
 // `pnpm --filter @agent-code/api dev` 的 cwd 是 apps/api，仓库根在它上两级
 config({ path: path.resolve(process.cwd(), "../..", ".env") });
@@ -18,20 +19,6 @@ const databaseUrl = process.env.DATABASE_URL;
 
 if (!databaseUrl) {
   throw new Error("缺少 DATABASE_URL：请先在仓库根目录执行 `cp .env.example .env`");
-}
-
-/**
- * 限速要按真实客户端 IP 分桶。web / admin / personal 的 Next 服务和 API 在同一台机器上，
- * 请求经 Next 转发进来，对端是回环地址，真实 IP 在 X-Forwarded-For 里。
- * 默认只信任回环对端（"loopback"）；直连 API 的外部请求带的 X-Forwarded-For 一律无效。
- * API_TRUST_PROXY=off 关闭；也可填 proxy-addr 认的地址 / 网段（逗号分隔）。
- */
-function resolveTrustProxy(raw: string | undefined): boolean | string[] {
-  const value = (raw ?? "loopback").trim();
-  if (value === "" || value === "off" || value === "false") {
-    return false;
-  }
-  return value.split(",").map((part) => part.trim()).filter(Boolean);
 }
 
 /**
@@ -57,13 +44,26 @@ function loadChatModel(): ChatModel {
 const chatModel = loadChatModel();
 
 const db = createDb(databaseUrl);
+/** 限速按真实客户端 IP 分桶；写错了就启动时退出并说清原因（见 trust-proxy.ts） */
+function loadTrustProxy(): false | string[] {
+  try {
+    return resolveTrustProxy(process.env.API_TRUST_PROXY);
+  } catch (error) {
+    if (error instanceof TrustProxyConfigError) {
+      console.error(error.message);
+      process.exit(1);
+    }
+    throw error;
+  }
+}
+
 const app = buildApp({
   db,
   adminToken: process.env.ADMIN_TOKEN ?? "",
   webBaseUrl: process.env.WEB_BASE_URL,
   apiBaseUrl: process.env.API_BASE_URL,
   chatModel,
-  trustProxy: resolveTrustProxy(process.env.API_TRUST_PROXY),
+  trustProxy: loadTrustProxy(),
 });
 
 const start = async () => {
