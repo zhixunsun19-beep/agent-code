@@ -6,9 +6,9 @@
 
 import path from "node:path";
 
-import { externalClients, type Db } from "@agent-code/db";
+import { agents, externalClients, type Db } from "@agent-code/db";
 import type { ChatModel } from "@agent-code/agent-core";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 
 import { registerAssistantPlanRoutes } from "../assistant/plan-routes";
@@ -37,6 +37,10 @@ import {
 import { creditTicketRefund, openTicketPayment, payDraftWithCinema, syncRefundsForClient } from "./ticket-pay";
 import { filterPlansByBalance, loadPaymentPreview, loadWallet } from "./wallet";
 import { PERSONAL_AGENT_DEFAULT_NAME, PERSONAL_TOKEN_MISSING_HINT, readPersonalToken } from "./token";
+import { runMallAsk } from "../mall-skills";
+
+/** 示例商场导览 Agent（种子） */
+const SEED_MALL_AGENT_ID = "c2000000-0000-4000-8000-000000000099";
 
 export type PersonalRoutesOptions = {
   chatModel: ChatModel;
@@ -117,6 +121,76 @@ export function registerPersonalRoutes(app: FastifyInstance, options: PersonalRo
       }
     },
   });
+
+
+  /**
+   * C27d：个人演示主路径 —— 只问商场，拿结构化反馈（不走约会下单）。
+   */
+  app.post<{ Body: { question?: string } }>(
+    "/api/personal/mall-ask",
+    {
+      schema: {
+        body: {
+          type: "object",
+          required: ["question"],
+          additionalProperties: false,
+          properties: {
+            question: { type: "string", minLength: 1, maxLength: 200 },
+          },
+        },
+      },
+    },
+    async (request, reply) => {
+      const resolved = options.clientTokenOverride
+        ? { token: options.clientTokenOverride, hint: null as string | null }
+        : readToken();
+      if (!resolved.token) {
+        reply.code(503).send({ error: "token_missing", hint: resolved.hint });
+        return;
+      }
+      const auth = await resolveExternalClient(options.db, `Bearer ${resolved.token}`);
+      if (!auth.ok) {
+        reply.code(401).send({ error: "unauthorized" });
+        return;
+      }
+      if (!auth.client.allowedSkills.includes("ask")) {
+        reply.code(403).send({ error: "skill_forbidden" });
+        return;
+      }
+
+      const [mallAgent] = await options.db
+        .select({ id: agents.id, mallId: agents.mallId })
+        .from(agents)
+        .where(
+          and(
+            eq(agents.id, SEED_MALL_AGENT_ID),
+            eq(agents.kind, "venue"),
+            eq(agents.businessType, "mall"),
+            eq(agents.status, "active"),
+          ),
+        )
+        .limit(1);
+      if (!mallAgent?.mallId) {
+        reply.code(404).send({ error: "mall_not_found" });
+        return;
+      }
+
+      const question = String(request.body.question ?? "").trim();
+      const result = await runMallAsk({
+        db: options.db,
+        chatModel: options.chatModel,
+        mallId: mallAgent.mallId,
+        apiBaseUrl: options.apiBaseUrl,
+        question,
+        now: options.now?.(),
+      });
+
+      reply.send({
+        mall_agent_id: mallAgent.id,
+        ...result,
+      });
+    },
+  );
 
   function httpClient(token: string, traceId: string) {
     return buildAssistantHttpClient({

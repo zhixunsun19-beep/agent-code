@@ -6,7 +6,7 @@
 
 ## 商家类型
 
-门店 Agent（`agents.kind = venue`）另有 **`business_type`**：`restaurant`（餐厅）、`cinema`（影院）或 `mall`（商场导览）。与 `kind`（table / venue）正交，**不要混用**。桌位 Agent 无商家类型。
+门店 Agent（`agents.kind = venue`）另有 **`business_type`**：`restaurant`（餐厅）、`cinema`（影院）、`mall`（商场导览）或 `generic`（通用薄模板店家）。与 `kind`（table / venue）正交，**不要混用**。桌位 Agent 无商家类型。
 
 **A2A 对齐：** 查阅 [A2A AgentCard](https://a2a-protocol.org/latest/specification/#55-agentcard-object-structure) 后，官方字段里**没有**「商家类型 / 行业」专用项（`provider` 是服务提供方组织，不是餐厅/影院）。本包做法：
 
@@ -226,3 +226,49 @@ AGENTCODE_CLIENT_TOKEN=你的凭证 pnpm demo:mall
 | 私人助理作为「远程 Agent」注册进 Card 图 | 私人助理是调用方，不出现在商家 Card 的 skills 里 |
 
 规范细节以官方站点当前版本为准；本包产品语义以 PROJECT §40 与 Phase 4–7 任务卡为准。查不到的协议细节如实不编。
+
+
+## 能力可发现清单（C27e · 轻量 JSON）
+
+外部个人 Agent「不用读源码」也能知道商场 / 店家会什么。本包**不**引入 `@modelcontextprotocol/sdk` 等新依赖，只提供自研 JSON：
+
+```http
+GET /api/agents/:agentId/skills
+```
+
+响应示例字段：
+
+```json
+{
+  "agent_id": "…",
+  "business_type": "mall",
+  "skills": [
+    {
+      "name": "search_merchants",
+      "description": "在本商场内搜索可发现的商家…",
+      "input": "type（可选），tags（可选），keyword（可选），…",
+      "readonly": true
+    }
+  ]
+}
+```
+
+- 列表与 Agent Card 内 `skills[]` **同名同序**（自动化对比）。
+- 公开只读元数据：无凭证也可拉；不暴露私有实现、凭证或订单。
+- `readonly`：商场 / generic **全部** `true`；餐厅 / 影院按真实能力标（订位、锁座、付款、退改等为 `false`）。商场聊天里仍不写库、不下单。
+
+### 与 MCP / A2A / 微信 SKILL 的对照表（本包实现范围）
+
+依据：开源侦察报告 `Phase13-开源侦察-C27e对照-2026-10-16.md` + 逆向报告 `Phase13-逆向-微信SKILL与Agentverse-2026-10-16.md` §5（均在 agentcode 工作区）。证据目录：`evidence-phase13-2026-10-16/`。
+
+| # | 外部形状 | 我们本包对齐 | 备注 |
+|---|---|---|---|
+| 1 | mcp-gateway-registry Skill 注册 / Tier1：`name` + `description`（+对方还有 `skill_md_url`） | `GET …/skills` 与 Card `skills[]` 的 `name`、`description` | 优先对齐轻量列表；**不**引入 MCP SDK / Gateway |
+| 2 | registry 无同名 `input`；MCP `apis[].inputSchema`；微信 `mcp.json` 原子接口 | 每项自研 `input` 摘要字符串 + `readonly: true` | 只抄形状，不做完整 JSON Schema 运行时 |
+| 3 | A2A：发现 Card →（凭证）→ `message:send` | 已有 Agent Card + Bearer 凭证 + `POST …/skills/:skill` | 只学协议形状；**不换** Python / a2a-python |
+| 4 | 微信 `agent.skills[]`：`name` / `description` / `path` | skills 列表的 `name`+`description`；`path` 不照搬（我们无分包运行时） | 学声明形状，不做微信运行时 |
+| 5 | 微信 `_meta.ui.pagePath` / handoff / 账号卡片；registry `skill_md_url` | **店铺级** `generic.external_url`（不塞进 skills 数组） | 薄店家外链当「接力出口」；说明页也可映射到此外链 |
+| 6 | （负面）微信 Demo 点单 `createOrder` / 支付类 apis | **禁止**出现在商场可调白名单与 generic Card | 付款外置；与 Demo 点单能力刻意不齐 |
+| 7 | 回包 `content` / `structuredContent` | 商场 `ask`：`reply` + `merchants[]` | 学分工不学微信运行时（见 C27c） |
+
+**薄店家 generic 最少暴露**：名片（店名/简介/标签）+ skills 名称（`get_profile` / `list_links`）+ `external_url`。不必暴露完整 `mcp.json` 原子接口，也不暴露下单支付。

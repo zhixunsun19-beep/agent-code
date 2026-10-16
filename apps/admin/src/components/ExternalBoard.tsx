@@ -29,12 +29,14 @@ type SkillsByType = {
   restaurant?: string[];
   cinema?: string[];
   mall?: string[];
+  generic?: string[];
 };
 
 const SKILL_GROUP_LABELS: Array<{ key: keyof SkillsByType; label: string }> = [
   { key: "restaurant", label: "餐厅" },
   { key: "cinema", label: "影院" },
   { key: "mall", label: "商场" },
+  { key: "generic", label: "通用店家" },
 ];
 
 export function ExternalBoard() {

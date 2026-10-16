@@ -22,7 +22,7 @@ type Mall = {
 
 type Merchant = {
   agent_id: string;
-  business_type: "restaurant" | "cinema";
+  business_type: "restaurant" | "cinema" | "generic";
   shop_name: string;
   mall_id: string | null;
   floor: number | null;
@@ -32,6 +32,8 @@ type Merchant = {
   category: string;
   avatar_icon: string | null;
   avatar_url: string | null;
+  external_url?: string | null;
+  description?: string;
 };
 
 const AVATAR_OPTIONS = ["餐厅", "影院", "商场", "其他"] as const;
@@ -87,6 +89,11 @@ export function MallBoard() {
   const [mallId, setMallId] = useState<string | null>(null);
 
   const [merchants, setMerchants] = useState<Merchant[]>([]);
+  const [newGenericName, setNewGenericName] = useState("");
+  const [newGenericDesc, setNewGenericDesc] = useState("");
+  const [newGenericUrl, setNewGenericUrl] = useState("https://example.com/");
+  const [newGenericTags, setNewGenericTags] = useState("服装");
+  const [creatingGeneric, setCreatingGeneric] = useState(false);
   const [drafts, setDrafts] = useState<
     Record<
       string,
@@ -464,6 +471,67 @@ export function MallBoard() {
     }
   }
 
+  async function createGenericMerchant() {
+    if (!token || !newGenericName.trim()) {
+      setErrorMessage("请填写店名");
+      return;
+    }
+    setCreatingGeneric(true);
+    setErrorMessage(null);
+    try {
+      const response = await fetch("/api/admin/mall/generic-merchants", {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${token}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          name: newGenericName.trim(),
+          description: newGenericDesc.trim(),
+          external_url: newGenericUrl.trim() || null,
+          tags: newGenericTags
+            .split(/[,，\s]+/)
+            .map((x) => x.trim())
+            .filter(Boolean),
+          mall_id: mallId,
+          category: "其他",
+        }),
+      });
+      if (!response.ok) {
+        const body = (await response.json().catch(() => ({}))) as { error?: string };
+        setErrorMessage(
+          body.error === "invalid_external_url" ? "外链只允许 http/https" : "新建失败",
+        );
+        return;
+      }
+      const body = (await response.json()) as { merchant: Merchant };
+      setMerchants((prev) => [...prev, body.merchant]);
+      setDrafts((prev) => ({
+        ...prev,
+        [body.merchant.agent_id]: {
+          mall_id: body.merchant.mall_id ?? "",
+          floor:
+            body.merchant.floor === null || body.merchant.floor === undefined
+              ? ""
+              : String(body.merchant.floor),
+          unit_number: body.merchant.unit_number ?? "",
+          tags: (body.merchant.tags ?? []).join(", "),
+          discoverable_in_mall: body.merchant.discoverable_in_mall,
+        },
+      }));
+      setNewGenericName("");
+      setNewGenericDesc("");
+      setNewGenericUrl("https://example.com/");
+      setNewGenericTags("服装");
+      setSavedMessage(`${body.merchant.shop_name} 已创建`);
+      window.setTimeout(() => setSavedMessage(null), 2000);
+    } catch {
+      setErrorMessage("新建失败");
+    } finally {
+      setCreatingGeneric(false);
+    }
+  }
+
   if (authNeeded || !token) {
     return (
       <main className="mx-auto flex min-h-[50vh] max-w-lg flex-col justify-center gap-6 px-6 py-10">
@@ -494,7 +562,7 @@ export function MallBoard() {
   return (
     <main className="mx-auto min-h-screen max-w-3xl px-6 py-8">
       <h1 className="text-2xl font-semibold tracking-tight text-zinc-50">商场</h1>
-      <p className="mt-1 text-sm text-zinc-400">修改商场信息、步行规则，以及餐厅/影院入驻与可发现性</p>
+      <p className="mt-1 text-sm text-zinc-400">修改商场信息、步行规则，以及餐厅/影院/通用店家入驻与可发现性</p>
 
       <form onSubmit={handleSaveMall} className="mt-6 space-y-4 border-b border-zinc-800 pb-8">
         <label className="flex flex-col gap-1 text-sm text-zinc-300">
@@ -576,6 +644,60 @@ export function MallBoard() {
       </form>
 
       <section className="mt-8">
+
+      <section className="mt-8 space-y-3 rounded border border-zinc-800 bg-zinc-950/40 p-4">
+        <h2 className="text-lg font-medium text-zinc-50">新建通用店家（薄模板）</h2>
+        <p className="text-xs text-zinc-500">
+          只有名片、能力声明和外链，没有菜单和收银。外链必须是 http/https。
+        </p>
+        <div className="grid gap-2 sm:grid-cols-2">
+          <label className="flex flex-col gap-1 text-sm text-zinc-300">
+            店名
+            <input
+              className="rounded border border-zinc-700 bg-zinc-900 px-3 py-2 text-zinc-50"
+              value={newGenericName}
+              onChange={(e) => setNewGenericName(e.target.value)}
+              placeholder="示例服装"
+            />
+          </label>
+          <label className="flex flex-col gap-1 text-sm text-zinc-300">
+            外链
+            <input
+              className="rounded border border-zinc-700 bg-zinc-900 px-3 py-2 text-zinc-50"
+              value={newGenericUrl}
+              onChange={(e) => setNewGenericUrl(e.target.value)}
+              placeholder="https://example.com/..."
+            />
+          </label>
+          <label className="flex flex-col gap-1 text-sm text-zinc-300 sm:col-span-2">
+            简介
+            <input
+              className="rounded border border-zinc-700 bg-zinc-900 px-3 py-2 text-zinc-50"
+              value={newGenericDesc}
+              onChange={(e) => setNewGenericDesc(e.target.value)}
+            />
+          </label>
+          <label className="flex flex-col gap-1 text-sm text-zinc-300">
+            标签（逗号分隔）
+            <input
+              className="rounded border border-zinc-700 bg-zinc-900 px-3 py-2 text-zinc-50"
+              value={newGenericTags}
+              onChange={(e) => setNewGenericTags(e.target.value)}
+            />
+          </label>
+          <div className="flex items-end">
+            <button
+              type="button"
+              disabled={creatingGeneric}
+              onClick={() => void createGenericMerchant()}
+              className="rounded bg-zinc-100 px-4 py-2 text-sm font-medium text-zinc-900 disabled:opacity-50"
+            >
+              {creatingGeneric ? "创建中…" : "新建"}
+            </button>
+          </div>
+        </div>
+      </section>
+
         <h2 className="text-lg font-medium text-zinc-50">入驻商家</h2>
         <p className="mt-1 text-sm text-zinc-400">
           餐厅与影院的店铺助手。「所在商场」选「未入驻」表示不在商场里
@@ -600,12 +722,22 @@ export function MallBoard() {
                     avatarUrl={merchant.avatar_url}
                     state={avatarStates[merchant.agent_id] ?? "idle"}
                     size={36}
-                    label={merchant.shop_name}
+                    label={`${merchant.shop_name}${merchant.business_type === "generic" ? "（通用）" : ""}`}
                   />
                   <span className="font-medium text-zinc-50">{merchant.shop_name}</span>
                   <span className="text-xs text-zinc-500">
-                    {merchant.business_type === "cinema" ? "影院" : "餐厅"}
+                    {merchant.business_type === "cinema" ? "影院" : merchant.business_type === "generic" ? "通用" : "餐厅"}
                   </span>
+                  {merchant.business_type === "generic" && merchant.external_url ? (
+                    <a
+                      href={merchant.external_url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-xs text-sky-400 underline"
+                    >
+                      外链
+                    </a>
+                  ) : null}
                   {avatarStates[merchant.agent_id] === "offline" ? (
                     <span className="text-xs text-amber-400">
                       当前离线：店铺休息中，或现在不在营业时间内（头像灰色）

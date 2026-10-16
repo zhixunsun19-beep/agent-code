@@ -20,6 +20,7 @@ import {
   registerExternalSkillHandler,
   type ExternalSkillContext,
 } from "./external-skills";
+import { handleGetProfile, handleListLinks } from "./generic-skills";
 import {
   handleGetMallInfo,
   handleGetMerchant,
@@ -354,10 +355,11 @@ export async function handleRequestExchange(
 }
 
 export type ActiveVenueAgent = {
-  businessType: "restaurant" | "cinema" | "mall";
+  businessType: "restaurant" | "cinema" | "mall" | "generic";
   restaurantId: string | null;
   cinemaId: string | null;
   mallId: string | null;
+  genericMerchantId: string | null;
 };
 
 /**
@@ -373,6 +375,7 @@ export async function loadActiveVenueAgent(
       restaurantId: agents.restaurantId,
       cinemaId: agents.cinemaId,
       mallId: agents.mallId,
+      genericMerchantId: agents.genericMerchantId,
       kind: agents.kind,
       status: agents.status,
       businessType: agents.businessType,
@@ -390,6 +393,7 @@ export async function loadActiveVenueAgent(
     restaurantId: row.restaurantId,
     cinemaId: row.cinemaId,
     mallId: row.mallId,
+    genericMerchantId: row.genericMerchantId,
   };
 }
 
@@ -430,4 +434,7 @@ export function ensureBuiltinExternalSkillsRegistered(): void {
   registerExternalSkillHandler("get_merchant", handleGetMerchant);
   registerExternalSkillHandler("walking_minutes", handleWalkingMinutes);
   registerExternalSkillHandler("get_mall_info", handleGetMallInfo);
+
+  registerExternalSkillHandler("get_profile", handleGetProfile);
+  registerExternalSkillHandler("list_links", handleListLinks);
 }

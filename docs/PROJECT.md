@@ -8,6 +8,22 @@
 
 # 1. 项目概述
 
+## 1.0 连接优先（2026-10-16 纠偏）
+
+> **我们做的是连接，不是店面。**
+
+三条链路：
+
+```text
+个人 Agent（中国大厂做 / personal 演示客户端）
+      ↕ 提问、提要求、拿结构化反馈
+商场 Agent（我们主战场：发现、汇总、回答）
+      ↕ Agent Card / 能力清单 / 外链
+店家 Agent（薄模板：名片 + 会什么 + 外链小程序/官网）
+```
+
+付款走微信 / 支付宝（外置）；本仓库不自研结账。餐厅 / 影院完整店面（点餐、座位图等）已合演示可留，**不再扩建新店面产品卡**。详见 `docs/TASKS-phase13.md`。
+
 ## 1.1 项目愿景
 
 传统二维码解决的是：
@@ -2241,66 +2257,52 @@ Tool / API
 # 61. 当前开发优先级
 
 ```text
-P0
-Agent Identity
-Agent Code
-Resolver
-Context
-Restaurant Agent
+P0（连接优先 · Phase 13）
+商场 Agent 问答与结构化反馈
+通用店家薄模板 generic（名片 / 能力 / 外链）
+能力可发现清单（skills，轻量 JSON）
+personal 演示：只聊商场 + 头像
 
-P1
-Menu
-Recommendation
-Tool Calling
-Order
+P1（已合、可演示、不再扩建店面）
+餐厅 / 影院点餐买票界面（Phase 9–12）
+Agent Card / 凭证 / 白名单（Phase 4）
+商场导览搜店（Phase 6）
+多 Agent 约会演示（Phase 7，标为旧演示）
 
 P2
-Service Agent
-Merchant Dashboard
-Analytics
+真小程序 / 微信 SKILL 对接（以后再说）
+轻量 RAG（以后再说）
+多商场城市平台（以后再说）
 
-P3
-Realtime
-KDS
-Payment
-
-P4
-Generic Agent Schema
-Capability Discovery
-Agent Card
-
-P5
-A2A
-Agent Discovery
-Multi-industry
-
-P6
-NFC
-Camera Recognition
-AR
-Personal Agent Integration
+明确不做（本阶段）
+完整店家 POS / 会员
+自研真实支付 / 充值提现
+继续开餐厅座位图、菜单规格等新店面卡
+引入 MCP SDK 等重依赖（未另批前）
 ```
+
+任务总表：Phase 1 见 `docs/TASKS.md`；Phase 13 见 `docs/TASKS-phase13.md`。
 
 ---
 
 # 62. 当前不要做
 
-第一阶段明确禁止范围膨胀：
+连接优先阶段明确禁止范围膨胀：
 
 ```text
 ❌ 独立手机 App
 ❌ 自研大模型
-❌ 一开始支持十几个行业
-❌ 一开始做区块链
-❌ 一开始做 Agent-to-Agent 支付
-❌ 一开始做复杂会员系统
-❌ 一开始做完整 POS
-❌ 一开始做 AR
+❌ 自研真实支付 / 充值提现（付款外置微信/支付宝）
+❌ 完整店家 POS / 复杂会员
+❌ 继续打磨餐厅/影院点餐买票当产品（已合演示可留，不再开新店面卡）
+❌ 本包上向量 RAG
+❌ 未获批准引入 MCP SDK 等重依赖
+❌ 一开始做区块链 / AR
 ```
 
-第一目标只有：
+第一目标：
 
-> **证明“一个码 + 一个 Agent”能够比传统二维码更有效地完成一个现实世界任务。**
+> **证明 personal（或大厂个人 Agent）只跟商场说话，就能发现店家并拿到可机读反馈；店家只需薄名片与外链。**
 
 ---
 

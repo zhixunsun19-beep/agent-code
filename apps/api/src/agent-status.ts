@@ -10,7 +10,7 @@
  *   即经本机 Next 转发时才采用该头，所以不同用户各用各的额度。
  * - 不进聊天工具白名单：模型不能调它。
  */
-import { agents, cinemas, restaurants, type Db } from "@agent-code/db";
+import { agents, cinemas, genericMerchants, restaurants, type Db } from "@agent-code/db";
 import { and, eq, inArray, isNotNull } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 
@@ -76,15 +76,18 @@ export function registerAgentStatusRoutes(app: FastifyInstance, options: AgentSt
           restaurantHours: restaurants.openingHours,
           cinemaIsOpen: cinemas.isOpen,
           cinemaHours: cinemas.openingHours,
+          genericIsOpen: genericMerchants.isOpen,
+          genericHours: genericMerchants.openingHours,
         })
         .from(agents)
         .leftJoin(restaurants, eq(restaurants.id, agents.restaurantId))
         .leftJoin(cinemas, eq(cinemas.id, agents.cinemaId))
+        .leftJoin(genericMerchants, eq(genericMerchants.id, agents.genericMerchantId))
         .where(
           and(
             inArray(agents.id, ids),
             eq(agents.kind, "venue"),
-            inArray(agents.businessType, ["restaurant", "cinema"]),
+            inArray(agents.businessType, ["restaurant", "cinema", "generic"]),
             isNotNull(agents.mallId),
             eq(agents.discoverableInMall, true),
           ),
@@ -93,10 +96,21 @@ export function registerAgentStatusRoutes(app: FastifyInstance, options: AgentSt
       const at = now();
       const byId = new Map<string, AgentAvatarState>();
       for (const row of rows) {
-        const isRestaurant = row.businessType === "restaurant";
+        let isOpenFlag = false;
+        let hours: Record<string, string> | null = null;
+        if (row.businessType === "restaurant") {
+          isOpenFlag = row.restaurantIsOpen ?? false;
+          hours = row.restaurantHours;
+        } else if (row.businessType === "cinema") {
+          isOpenFlag = row.cinemaIsOpen ?? false;
+          hours = row.cinemaHours;
+        } else {
+          isOpenFlag = row.genericIsOpen ?? false;
+          hours = row.genericHours;
+        }
         const open = isMerchantOpenAt({
-          isOpen: (isRestaurant ? row.restaurantIsOpen : row.cinemaIsOpen) ?? false,
-          openingHours: isRestaurant ? row.restaurantHours : row.cinemaHours,
+          isOpen: isOpenFlag,
+          openingHours: hours,
           at,
         });
         // 优先级：offline > thinking > speaking > idle

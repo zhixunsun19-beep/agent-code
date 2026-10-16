@@ -62,7 +62,13 @@ describe("C26a：数据库默认值与回填", () => {
   it("种子里的店：品类按 business_type 回填，图标/Logo 为空", async () => {
     const list = await merchants();
     for (const m of list) {
-      expect(m.category).toBe(m.business_type === "cinema" ? "影院" : "餐厅");
+      const expected =
+        m.business_type === "cinema"
+          ? "影院"
+          : m.business_type === "generic"
+            ? "其他"
+            : "餐厅";
+      expect(m.category).toBe(expected);
       expect(m).toHaveProperty("avatar_icon");
       expect(m).toHaveProperty("avatar_url");
     }

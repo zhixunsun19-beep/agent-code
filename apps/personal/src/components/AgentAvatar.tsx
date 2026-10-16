@@ -138,7 +138,7 @@ export function AgentAvatar({
     <span
       className="agent-avatar"
       role="img"
-      aria-label={`${label ? `${label} ` : ""}Agent ${stateLabel}`}
+      aria-label={label ? `${label}，${stateLabel}` : stateLabel}
       data-state={state}
       data-has-logo={logo ? "true" : "false"}
       style={{ "--aa-size": `${size}px`, "--aa-color": color } as React.CSSProperties}

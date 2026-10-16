@@ -1,0 +1,267 @@
+"use client";
+
+import { FormEvent, useEffect, useMemo, useState } from "react";
+
+import { AgentAvatar, type AgentAvatarState } from "./AgentAvatar";
+import { useAgentStatuses } from "../lib/useAgentStatuses";
+
+type MallMerchantCard = {
+  id: string;
+  name: string;
+  type: string;
+  floor: number | null;
+  tags: string[];
+  reason: string;
+  card_url: string;
+  external_url: string | null;
+  avatar_state: AgentAvatarState;
+};
+
+type Turn = {
+  role: "user" | "assistant";
+  content: string;
+  merchants?: MallMerchantCard[];
+  followups?: string[];
+};
+
+const MALL_AGENT_ID = "c2000000-0000-4000-8000-000000000099";
+const HISTORY_KEY = "personal_mall_connect_v1";
+
+function loadHistory(): Turn[] {
+  try {
+    const raw = sessionStorage.getItem(HISTORY_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as Turn[];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function MallConnectClient() {
+  const [history, setHistory] = useState<Turn[]>([]);
+  const [message, setMessage] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [mallAvatar, setMallAvatar] = useState<AgentAvatarState>("idle");
+  const [hint, setHint] = useState<string | null>(null);
+
+  useEffect(() => {
+    setHistory(loadHistory());
+  }, []);
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(HISTORY_KEY, JSON.stringify(history));
+    } catch {
+      // ignore
+    }
+  }, [history]);
+
+  const merchantIds = useMemo(() => {
+    const ids: string[] = [];
+    for (const turn of history) {
+      for (const m of turn.merchants ?? []) {
+        ids.push(m.id);
+      }
+    }
+    return [...new Set(ids)];
+  }, [history]);
+
+  const polled = useAgentStatuses(merchantIds);
+
+  async function sendQuestion(question: string) {
+    const q = question.trim();
+    if (!q || busy) return;
+    setBusy(true);
+    setError(null);
+    setHint(null);
+    setMallAvatar("thinking");
+    setHistory((prev) => [...prev, { role: "user", content: q }]);
+    setMessage("");
+    try {
+      const response = await fetch("/api/personal/mall-ask", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ question: q }),
+      });
+      if (response.status === 503) {
+        const body = (await response.json()) as { hint?: string };
+        setError(body.hint ?? "尚未配置个人凭证，请先运行 pnpm personal:init");
+        setMallAvatar("idle");
+        return;
+      }
+      if (!response.ok) {
+        setError("商场暂时没答上来，请稍后再试");
+        setMallAvatar("idle");
+        return;
+      }
+      const body = (await response.json()) as {
+        reply: string;
+        merchants: MallMerchantCard[];
+        followups: string[];
+      };
+      setMallAvatar("speaking");
+      window.setTimeout(() => setMallAvatar("idle"), 2500);
+      setHistory((prev) => [
+        ...prev,
+        {
+          role: "assistant",
+          content: body.reply,
+          merchants: body.merchants ?? [],
+          followups: body.followups ?? [],
+        },
+      ]);
+    } catch {
+      setError("网络异常");
+      setMallAvatar("idle");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function onSubmit(event: FormEvent) {
+    event.preventDefault();
+    await sendQuestion(message);
+  }
+
+  return (
+    <div className="flex flex-col gap-4">
+      <header className="flex flex-wrap items-start justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <AgentAvatar category="商场" state={mallAvatar} size={48} label="示例商场" />
+          <div>
+            <h1 className="text-xl font-semibold tracking-tight">跟商场聊聊</h1>
+            <p className="text-sm text-neutral-500">
+              连接优先演示：你只问商场，商场搜店并带回店卡与外链。不代下单、不付款。
+            </p>
+          </div>
+        </div>
+        <nav className="flex flex-wrap gap-2 text-sm">
+          <a className="rounded border border-neutral-300 px-2 py-1 hover:bg-white" href="/wallet">
+            钱包
+          </a>
+          <a className="rounded border border-neutral-300 px-2 py-1 hover:bg-white" href="/profile">
+            资料
+          </a>
+          <a
+            className="rounded border border-amber-300 bg-amber-50 px-2 py-1 text-amber-900"
+            href="/date"
+            title="Phase 7 约会点餐买票演示，已降级"
+          >
+            旧演示：约会
+          </a>
+        </nav>
+      </header>
+
+      <div className="flex min-h-[50vh] flex-col gap-3 rounded-xl border border-neutral-200 bg-white p-4 shadow-sm">
+        {history.length === 0 ? (
+          <p className="text-sm text-neutral-500">
+            试着问：「今晚想买条裙子，安静一点的店」或「有没有首饰店」
+          </p>
+        ) : null}
+        {history.map((turn, index) => (
+          <div
+            key={`${turn.role}-${index}`}
+            className={
+              turn.role === "user"
+                ? "ml-8 rounded-lg bg-neutral-900 px-3 py-2 text-sm text-white"
+                : "mr-4 space-y-3 rounded-lg bg-neutral-100 px-3 py-2 text-sm text-neutral-900"
+            }
+          >
+            {turn.role === "assistant" ? (
+              <div className="mb-1 flex items-center gap-2 text-xs text-neutral-500">
+                <AgentAvatar category="商场" state="idle" size={20} label="商场" />
+                示例商场
+              </div>
+            ) : null}
+            <p className="whitespace-pre-wrap">{turn.content}</p>
+            {turn.merchants && turn.merchants.length > 0 ? (
+              <ul className="grid gap-2 sm:grid-cols-2">
+                {turn.merchants.map((m) => {
+                  const state = polled[m.id] ?? m.avatar_state ?? "idle";
+                  return (
+                    <li
+                      key={`${index}-${m.id}`}
+                      className="rounded-lg border border-neutral-200 bg-white p-3"
+                    >
+                      <div className="flex items-start gap-2">
+                        <AgentAvatar
+                          category={m.type === "cinema" ? "影院" : m.type === "restaurant" ? "餐厅" : "其他"}
+                          state={state}
+                          size={36}
+                          label={m.name}
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="font-medium">{m.name}</div>
+                          <div className="text-xs text-neutral-500">
+                            {m.type === "generic" ? "通用店家" : m.type}
+                            {m.floor != null ? ` · ${m.floor} 楼` : ""}
+                          </div>
+                          <p className="mt-1 text-xs text-neutral-600">{m.reason}</p>
+                          <div className="mt-2 flex flex-wrap gap-2">
+                            {m.external_url ? (
+                              <a
+                                href={m.external_url}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="rounded bg-sky-600 px-2 py-1 text-xs text-white"
+                              >
+                                打开外链
+                              </a>
+                            ) : null}
+                            <a
+                              href={`/merchant/${m.id}`}
+                              className="rounded border border-neutral-300 px-2 py-1 text-xs"
+                            >
+                              薄名片
+                            </a>
+                          </div>
+                        </div>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : null}
+            {turn.followups && turn.followups.length > 0 ? (
+              <div className="flex flex-wrap gap-2">
+                {turn.followups.map((f) => (
+                  <button
+                    key={f}
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void sendQuestion(f)}
+                    className="rounded-full border border-neutral-300 bg-white px-2 py-0.5 text-xs text-neutral-700 hover:bg-neutral-50 disabled:opacity-50"
+                  >
+                    {f}
+                  </button>
+                ))}
+              </div>
+            ) : null}
+          </div>
+        ))}
+      </div>
+
+      <form onSubmit={onSubmit} className="flex gap-2">
+        <input
+          className="flex-1 rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm"
+          value={message}
+          onChange={(e) => setMessage(e.target.value)}
+          placeholder="问商场一句…"
+          maxLength={200}
+          disabled={busy}
+        />
+        <button
+          type="submit"
+          disabled={busy || !message.trim()}
+          className="rounded-lg bg-neutral-900 px-4 py-2 text-sm text-white disabled:opacity-50"
+        >
+          {busy ? "思考中…" : "发送"}
+        </button>
+      </form>
+      {error ? <p className="text-sm text-rose-600">{error}</p> : null}
+      {hint ? <p className="text-sm text-amber-700">{hint}</p> : null}
+    </div>
+  );
+}

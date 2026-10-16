@@ -35,9 +35,9 @@ export const codeStatusEnum = pgEnum('code_status', ['active', 'disabled']);
 export const agentKindEnum = pgEnum('agent_kind', ['table', 'venue']);
 /**
  * 门店 Agent 的商家类型（与 kind 正交：kind=venue 才有值）。
- * restaurant = 餐厅；cinema = 影院；mall = 商场导览。桌位 Agent 为 null。
+ * restaurant = 餐厅；cinema = 影院；mall = 商场导览；generic = 薄模板店家（服装/首饰等）。桌位 Agent 为 null。
  */
-export const businessTypeEnum = pgEnum('business_type', ['restaurant', 'cinema', 'mall']);
+export const businessTypeEnum = pgEnum('business_type', ['restaurant', 'cinema', 'mall', 'generic']);
 
 /** 商场内步行时间规则（不接地图） */
 export type MallWalkingConfig = {
@@ -307,7 +307,24 @@ export const malls = pgTable('malls', {
   ...timestamps,
 });
 
+/** 通用薄模板店家（服装/首饰等）：名片 + 外链，无菜单无收银（C27b） */
+export const genericMerchants = pgTable('generic_merchants', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  organizationId: uuid('organization_id')
+    .notNull()
+    .references(() => organizations.id, { onDelete: 'restrict' }),
+  name: text('name').notNull(),
+  address: text('address').notNull().default(''),
+  description: text('description').notNull().default(''),
+  /** 外链（小程序/官网占位）；仅允许 http/https，应用层校验 */
+  externalUrl: text('external_url'),
+  openingHours: jsonb('opening_hours').$type<Record<string, string>>(),
+  isOpen: boolean('is_open').notNull().default(true),
+  ...timestamps,
+});
+
 /** Agent 身份，可挂在某张桌上（table_id 可空；门店 Agent 不绑桌） */
+
 export const agents = pgTable(
   'agents',
   {
@@ -316,7 +333,11 @@ export const agents = pgTable(
       onDelete: 'restrict',
     }),
     cinemaId: uuid('cinema_id').references(() => cinemas.id, { onDelete: 'restrict' }),
-    /** 所属商场：商场 Agent 必填；餐厅/影院门店 Agent 可选；桌位 Agent 为空 */
+    /** 通用薄模板店家；仅 business_type=generic 时有值 */
+    genericMerchantId: uuid('generic_merchant_id').references(() => genericMerchants.id, {
+      onDelete: 'restrict',
+    }),
+    /** 所属商场：商场 Agent 必填；餐厅/影院/generic 门店 Agent 可选；桌位 Agent 为空 */
     mallId: uuid('mall_id').references(() => malls.id, { onDelete: 'restrict' }),
     tableId: uuid('table_id').references(() => tables.id, { onDelete: 'restrict' }),
     name: text('name').notNull(),
@@ -324,7 +345,7 @@ export const agents = pgTable(
     /** table = 桌位扫码；venue = 门店对外（Agent Card） */
     kind: agentKindEnum('kind').notNull().default('table'),
     /**
-     * 商家类型：仅 venue 有值（restaurant / cinema / mall）。
+     * 商家类型：仅 venue 有值（restaurant / cinema / mall / generic）。
      * 与 kind 分列，不要混用。桌位 Agent 为 null。
      */
     businessType: businessTypeEnum('business_type'),
@@ -368,10 +389,11 @@ export const agents = pgTable(
       'agents_business_type_check',
       // mall 用 ::text：与迁移一致，避免 ADD VALUE 同事务未提交时不能写 enum 字面量
       sql`(
-        (${table.kind} = 'table' AND ${table.businessType} IS NULL AND ${table.cinemaId} IS NULL AND ${table.restaurantId} IS NOT NULL AND ${table.mallId} IS NULL)
-        OR (${table.kind} = 'venue' AND ${table.businessType} = 'restaurant' AND ${table.restaurantId} IS NOT NULL AND ${table.cinemaId} IS NULL)
-        OR (${table.kind} = 'venue' AND ${table.businessType} = 'cinema' AND ${table.cinemaId} IS NOT NULL AND ${table.restaurantId} IS NULL)
-        OR (${table.kind} = 'venue' AND ${table.businessType}::text = 'mall' AND ${table.mallId} IS NOT NULL AND ${table.restaurantId} IS NULL AND ${table.cinemaId} IS NULL)
+        (${table.kind} = 'table' AND ${table.businessType} IS NULL AND ${table.cinemaId} IS NULL AND ${table.restaurantId} IS NOT NULL AND ${table.mallId} IS NULL AND ${table.genericMerchantId} IS NULL)
+        OR (${table.kind} = 'venue' AND ${table.businessType} = 'restaurant' AND ${table.restaurantId} IS NOT NULL AND ${table.cinemaId} IS NULL AND ${table.genericMerchantId} IS NULL)
+        OR (${table.kind} = 'venue' AND ${table.businessType} = 'cinema' AND ${table.cinemaId} IS NOT NULL AND ${table.restaurantId} IS NULL AND ${table.genericMerchantId} IS NULL)
+        OR (${table.kind} = 'venue' AND ${table.businessType}::text = 'mall' AND ${table.mallId} IS NOT NULL AND ${table.restaurantId} IS NULL AND ${table.cinemaId} IS NULL AND ${table.genericMerchantId} IS NULL)
+        OR (${table.kind} = 'venue' AND ${table.businessType}::text = 'generic' AND ${table.genericMerchantId} IS NOT NULL AND ${table.restaurantId} IS NULL AND ${table.cinemaId} IS NULL)
       )`,
     ),
   ],

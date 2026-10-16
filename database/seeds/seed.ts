@@ -20,6 +20,7 @@ import {
   createDb,
   DEFAULT_MALL_WALKING_CONFIG,
   films,
+  genericMerchants,
   halls,
   malls,
   menuCategories,
@@ -107,6 +108,12 @@ const VENUE_AGENT_ID = 'c0000000-0000-4000-8000-000000000099';
 
 const MALL_ID = 'a2000000-0000-4000-8000-000000000001';
 const MALL_AGENT_ID = 'c2000000-0000-4000-8000-000000000099';
+
+// ---------------------------------------------------------------- 通用薄模板店家（C27b）
+const CLOTHING_GENERIC_ID = 'a4000000-0000-4000-8000-000000000001';
+const CLOTHING_AGENT_ID = 'c4000000-0000-4000-8000-000000000001';
+const JEWELRY_GENERIC_ID = 'a4000000-0000-4000-8000-000000000002';
+const JEWELRY_AGENT_ID = 'c4000000-0000-4000-8000-000000000002';
 
 /** 第二家餐厅「示例日料」 */
 const SUSHI_RESTAURANT_ID = 'a0000000-0000-4000-8000-000000000003';
@@ -804,6 +811,62 @@ function buildRows() {
         tags: [],
         discoverableInMall: true,
       },
+      {
+        id: CLOTHING_AGENT_ID,
+        restaurantId: null,
+        cinemaId: null,
+        genericMerchantId: CLOTHING_GENERIC_ID,
+        mallId: MALL_ID,
+        tableId: null,
+        name: '示例服装 Agent',
+        kind: 'venue' as const,
+        businessType: 'generic' as const,
+        category: '其他',
+        status: 'active' as const,
+        floor: 2,
+        unitNumber: 'L2-05',
+        tags: ['服装', '安静', '裙子'],
+        discoverableInMall: true,
+      },
+      {
+        id: JEWELRY_AGENT_ID,
+        restaurantId: null,
+        cinemaId: null,
+        genericMerchantId: JEWELRY_GENERIC_ID,
+        mallId: MALL_ID,
+        tableId: null,
+        name: '示例首饰 Agent',
+        kind: 'venue' as const,
+        businessType: 'generic' as const,
+        category: '其他',
+        status: 'active' as const,
+        floor: 1,
+        unitNumber: 'L1-18',
+        tags: ['首饰', '礼物'],
+        discoverableInMall: true,
+      },
+    ],
+    genericMerchantRows: [
+      {
+        id: CLOTHING_GENERIC_ID,
+        organizationId: ORGANIZATION_ID,
+        name: '示例服装',
+        address: '上海市徐汇区演示大道 1 号 L2-05（演示用）',
+        description: '安静一点的服装店（演示用）：薄模板名片 + 外链，无菜单无收银。',
+        externalUrl: 'https://example.com/demo-clothing',
+        openingHours: { 'mon-sun': '10:00-22:00' },
+        isOpen: true,
+      },
+      {
+        id: JEWELRY_GENERIC_ID,
+        organizationId: ORGANIZATION_ID,
+        name: '示例首饰',
+        address: '上海市徐汇区演示大道 1 号 L1-18（演示用）',
+        description: '精致首饰小店（演示用）：薄模板名片 + 外链，真实交易走外链。',
+        externalUrl: 'https://example.com/demo-jewelry',
+        openingHours: { 'mon-sun': '10:00-21:00' },
+        isOpen: true,
+      },
     ],
     codeRows: [
       ...SEATS.map((seat, index) => ({
@@ -1017,6 +1080,7 @@ async function seed(db: Db): Promise<void> {
 
   await db.insert(organizations).values(rows.organizationRows).onConflictDoNothing();
   await db.insert(malls).values(rows.mallRows).onConflictDoNothing();
+  await db.insert(genericMerchants).values(rows.genericMerchantRows).onConflictDoNothing();
   await db.insert(restaurants).values(rows.restaurantRows).onConflictDoNothing();
   await db.insert(cinemas).values(cinema.cinemaRows).onConflictDoNothing();
   await db.insert(films).values(cinema.filmRows).onConflictDoNothing();
@@ -1060,6 +1124,19 @@ async function seed(db: Db): Promise<void> {
       .update(restaurants)
       .set({ description: row.description })
       .where(eq(restaurants.id, row.id));
+  }
+  for (const row of rows.genericMerchantRows) {
+    await db
+      .update(genericMerchants)
+      .set({
+        name: row.name,
+        address: row.address,
+        description: row.description,
+        externalUrl: row.externalUrl,
+        openingHours: row.openingHours,
+        isOpen: row.isOpen,
+      })
+      .where(eq(genericMerchants.id, row.id));
   }
   for (const row of rows.mallRows) {
     await db
@@ -1144,6 +1221,7 @@ async function seed(db: Db): Promise<void> {
   const counts = {
     organizations: await countRows(db, organizations),
     malls: await countRows(db, malls),
+    generic_merchants: await countRows(db, genericMerchants),
     restaurants: await countRows(db, restaurants),
     cinemas: await countRows(db, cinemas),
     films: await countRows(db, films),
@@ -1163,6 +1241,7 @@ async function seed(db: Db): Promise<void> {
   console.log('--- 种子数据写入完成 ---');
   console.log(`organizations : ${counts.organizations}`);
   console.log(`malls         : ${counts.malls}`);
+  console.log(`generic_merchants : ${counts.generic_merchants}`);
   console.log(`restaurants   : ${counts.restaurants}`);
   console.log(`cinemas       : ${counts.cinemas}`);
   console.log(`films         : ${counts.films}`);
