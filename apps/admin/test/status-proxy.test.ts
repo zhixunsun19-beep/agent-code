@@ -154,6 +154,23 @@ describe("状态接口转发（真实 IP）", () => {
     expect(f).not.toHaveBeenCalled();
   });
 
+  it("ids 编码后恰好 4096 通过，4097 返回 400", async () => {
+    const f = vi.fn().mockResolvedValue(okResponse());
+    vi.stubGlobal("fetch", f);
+    expect(encodeURIComponent("a".repeat(4096)).length).toBe(4096);
+    expect((await run({ query: { ids: "a".repeat(4096) } })).status).toBe(200);
+    expect((await run({ query: { ids: "a".repeat(4097) } })).status).toBe(400);
+    // 带编码的：1 个「中」= 9 个字符；454 个 = 4086，加 10 个 a = 4096 恰好；再加 1 个 a = 4097
+    const exact = "中".repeat(454) + "a".repeat(10);
+    expect(encodeURIComponent(exact).length).toBe(4096);
+    expect((await run({ query: { ids: exact } })).status).toBe(200);
+    f.mockClear();
+    const over = await run({ query: { ids: exact + "a" } });
+    expect(over.status).toBe(400);
+    expect(over.body).toEqual({ error: "too_many_ids" });
+    expect(f).not.toHaveBeenCalled();
+  });
+
   it("空项：先 split 再过滤；过滤后为空 → 400；a,,b 只把 a、b 带去上游", async () => {
     const f = vi.fn().mockResolvedValue(okResponse());
     vi.stubGlobal("fetch", f);

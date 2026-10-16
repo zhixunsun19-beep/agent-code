@@ -46,6 +46,7 @@ describe("resolveTrustProxy", () => {
       "::/0",
       " ::/0 ",
       "0.0.0.0/0,10.0.0.0/8",
+      "0.0.0.0/2,64.0.0.0/2,128.0.0.0/2,192.0.0.0/2",
     ];
     for (const v of all) {
       expect(() => resolveTrustProxy(v), v).toThrow(TrustProxyConfigError);
@@ -63,6 +64,12 @@ describe("resolveTrustProxy", () => {
     expect(resolveTrustProxy("::FFFF:10.0.0.0/104")).toEqual(["::ffff:10.0.0.0/104"]);
     expect(resolveTrustProxy("::ffff:127.0.0.1")).toEqual(["::ffff:127.0.0.1"]);
     expect(resolveTrustProxy("10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fd00::/8")).toHaveLength(4);
+  });
+  it("带 zone id 的链路本地地址、十六进制写法的 IPv4 映射地址：明确放行", () => {
+    expect(resolveTrustProxy("fe80::1%eth0")).toEqual(["fe80::1%eth0"]);
+    expect(resolveTrustProxy("loopback,fe80::1%eth0")).toEqual(["loopback", "fe80::1%eth0"]);
+    expect(resolveTrustProxy("::ffff:7f00:1")).toEqual(["::ffff:7f00:1"]);
+    expect(resolveTrustProxy("::ffff:7f00:1/128")).toEqual(["::ffff:7f00:1/128"]);
   });
   it("看不懂的写法拒绝", () => {
     for (const v of ["loopback,,", "10.0.0.0/33", "300.1.1.1", "foo", "10.0.0.0/8/1", "loopback;off"]) {
