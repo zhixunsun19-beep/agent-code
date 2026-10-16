@@ -1,9 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 
 import { AgentAvatar } from "./AgentAvatar";
 import { LOGO_ACCEPT, compressLogo } from "../lib/image-compress";
+import { useAgentStatuses } from "../lib/useAgentStatuses";
 import { clearStoredToken, readStoredToken, writeStoredToken } from "../lib/orders";
 
 type Mall = {
@@ -98,6 +99,10 @@ export function MallBoard() {
       }
     >
   >({});
+
+  const merchantIds = useMemo(() => merchants.map((m) => m.agent_id), [merchants]);
+  // 列表里几十个头像共用一个请求，每 5 秒问一次
+  const avatarStates = useAgentStatuses(merchantIds);
 
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [savedMessage, setSavedMessage] = useState<string | null>(null);
@@ -582,7 +587,7 @@ export function MallBoard() {
                     category={merchant.category}
                     avatarIcon={merchant.avatar_icon}
                     avatarUrl={merchant.avatar_url}
-                    state="idle"
+                    state={avatarStates[merchant.agent_id] ?? "idle"}
                     size={36}
                     label={merchant.shop_name}
                   />

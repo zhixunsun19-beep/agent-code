@@ -3,6 +3,7 @@
 import { FormEvent, useCallback, useEffect, useState } from "react";
 
 import { AgentAvatar } from "./AgentAvatar";
+import { useAgentStatuses } from "../lib/useAgentStatuses";
 
 import {
   formatBeijingChinese,
@@ -78,6 +79,12 @@ export function PersonalPlanClient({
   const [askSavePhone, setAskSavePhone] = useState<string | null>(null);
   const [phoneAsk, setPhoneAsk] = useState<string | null>(null);
   const [cancelUrl, setCancelUrl] = useState<string | null>(null);
+  // 方案里的店铺 agent id：头像状态一次请求拿全（页面不可见时 hook 自动停）
+  const avatarAgentIds = [
+    data?.selected_option?.restaurant_agent_id,
+    data?.selected_option?.cinema_agent_id,
+  ].filter((id): id is string => typeof id === "string" && id.length > 0);
+  const avatarStates = useAgentStatuses(avatarAgentIds);
 
   const load = useCallback(async () => {
     const response = await fetch(
@@ -291,7 +298,7 @@ export function PersonalPlanClient({
       ? formatChineseDay(`${data.requirements.date}T12:00:00+08:00`)
       : null;
   const seats = opt?.seat_labels?.length ? opt.seat_labels.join("、") : null;
-  const places: { text: string; category: "餐厅" | "影院"; name: string }[] = [];
+  const places: { text: string; category: "餐厅" | "影院"; name: string; agentId: string | null }[] = [];
   if (opt?.restaurant_name) {
     const floor =
       opt.restaurant_floor != null ? `${opt.restaurant_floor} 楼` : null;
@@ -301,6 +308,7 @@ export function PersonalPlanClient({
         .join(" · "),
       category: "餐厅",
       name: opt.restaurant_name,
+      agentId: opt.restaurant_agent_id ?? null,
     });
   }
   if (opt?.cinema_name) {
@@ -309,6 +317,7 @@ export function PersonalPlanClient({
       text: [opt.cinema_name, opt.cinema_address, floor].filter(Boolean).join(" · "),
       category: "影院",
       name: opt.cinema_name,
+      agentId: opt.cinema_agent_id ?? null,
     });
   }
 
@@ -374,7 +383,7 @@ export function PersonalPlanClient({
                 <p key={place.text} className="flex items-center gap-2">
                   <AgentAvatar
                     category={place.category}
-                    state="idle"
+                    state={(place.agentId && avatarStates[place.agentId]) || "idle"}
                     size={28}
                     label={place.name}
                   />

@@ -4,6 +4,8 @@ import Ajv from "ajv";
 import addFormats from "ajv-formats";
 import Fastify from "fastify";
 
+import { createAgentActivityTracker, type AgentActivityTracker } from "./agent-activity";
+import { registerAgentStatusRoutes } from "./agent-status";
 import { registerAdminRoutes } from "./admin";
 import { registerAgentCardRoutes } from "./agent-card";
 import { registerAssistantPlanRoutes } from "./assistant/plan-routes";
@@ -40,6 +42,9 @@ export type BuildAppOptions = {
   externalRateLimiter?: RateLimiter;
   /** 外部能力可注入时钟 */
   externalNow?: () => Date;
+  /** C26c：头像状态接口的限流器 / 活动记录（测试可注入） */
+  agentStatusRateLimiter?: RateLimiter;
+  agentActivity?: AgentActivityTracker;
   /** 私人助理对外 HTTP 的 fetch（测试用 inject 模拟） */
   assistantFetch?: typeof fetch;
   /** 私人助理凭证覆盖（测试用） */
@@ -129,7 +134,15 @@ export function buildApp(options: BuildAppOptions = {}) {
       db: options.db,
       apiBaseUrl: options.apiBaseUrl ?? DEFAULT_API_BASE_URL,
     });
+    const agentActivity = options.agentActivity ?? createAgentActivityTracker();
+    registerAgentStatusRoutes(app, {
+      db: options.db,
+      activity: agentActivity,
+      rateLimiter: options.agentStatusRateLimiter,
+      now: options.externalNow,
+    });
     registerExternalSkillsRoutes(app, {
+      activity: agentActivity,
       db: options.db,
       chatModel: options.chatModel ?? createFakeChatModel(),
       webBaseUrl: options.webBaseUrl ?? DEFAULT_WEB_BASE_URL,
