@@ -464,7 +464,7 @@ export const MALL_SKILL_DEFINITIONS: ExternalSkillDefinition[] = [
   {
     name: "ask",
     description:
-      "向商场导览 Agent 提问（只读：搜店/查店/步行/商场信息）；不会订位、锁座或下单。若要订位/买票，请去对应商家 Agent。",
+      "向商场导览 Agent 提问（只读：搜店/查店/步行/商场信息）；返回结构化反馈。不会订位、锁座、下单或付款。若要订位/买票，请去对应商家 Agent；付款请走店家外链。",
     inputSchema: {
       type: "object",
       required: ["question"],
@@ -473,7 +473,8 @@ export const MALL_SKILL_DEFINITIONS: ExternalSkillDefinition[] = [
       },
       additionalProperties: false,
     },
-    returns: "{ answer, rejected_tools }",
+    returns:
+      "{ reply, answer, merchants: [{ id, name, type, floor, tags, reason, card_url, external_url, avatar_state }], followups, rejected_tools }",
   },
 ];
 

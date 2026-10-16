@@ -20,9 +20,10 @@ const MAX_TOOL_ROUNDS = 3;
 const MAX_TOOL_CALLS_PER_ROUND = 5;
 
 const MALL_ASK_SYSTEM = `你是商场导览助手（演示用）。只能用只读工具回答：搜商家、查商家、步行时间、商场信息。
-不要订位、不要锁座、不要出票、不要下单、不要改价。
+不要订位、不要锁座、不要出票、不要下单、不要改价、不要付款。
 若顾客要订位或买票，请引导他们去对应商家的 Agent，并给出 card_url。
-回答用简洁中文，并提醒这是演示数据。`;
+若顾客要下单或付款，明确拒绝，说明去店家外链或店家自己的确认页（我们不代付）。
+回答用简洁中文，并提醒这是演示数据。推荐店时优先覆盖用户提到的品类（如服装、首饰）。`;
 
 type MerchantType = "restaurant" | "cinema" | "generic";
 
@@ -533,6 +534,106 @@ export function createMallReadonlyToolRegistry(
   ]);
 }
 
+export type MallAskMerchant = {
+  id: string;
+  name: string;
+  type: MerchantType;
+  floor: number | null;
+  tags: string[];
+  reason: string;
+  card_url: string;
+  external_url: string | null;
+  avatar_state: "idle" | "thinking" | "speaking" | "offline";
+};
+
+export type MallAskResult = {
+  /** 白话回答（C27c） */
+  reply: string;
+  /** 兼容旧字段，与 reply 相同 */
+  answer: string;
+  merchants: MallAskMerchant[];
+  followups: string[];
+  rejected_tools: Array<{ name: string; status: string; errorCode: string | null }>;
+};
+
+const ORDER_PAY_RE =
+  /下单|付款|支付|结账|买单|代付|帮我买|帮我付|微信支付|支付宝|lock_seats|hold_seats|create_reservation/;
+
+function looksLikeOrderOrPay(question: string): boolean {
+  return ORDER_PAY_RE.test(question);
+}
+
+function avatarStateForMerchant(merchant: DiscoverableMerchant): MallAskMerchant["avatar_state"] {
+  return merchant.is_open ? "idle" : "offline";
+}
+
+function reasonForMerchant(merchant: DiscoverableMerchant, question: string): string {
+  const q = question.toLowerCase();
+  const hitTags = merchant.tags.filter((tag) => q.includes(tag.toLowerCase()) || question.includes(tag));
+  if (hitTags.length > 0) {
+    return `标签匹配：${hitTags.slice(0, 3).join("、")}`;
+  }
+  if (merchant.type === "generic" && /(服装|裙子|衣服|首饰|安静)/.test(question)) {
+    return "符合你提到的逛店需求（薄模板店家，可点外链）";
+  }
+  if (merchant.description && question.split("").some((ch) => merchant.description.includes(ch) && ch.trim())) {
+    return "简介与你的问题相关";
+  }
+  return "本商场可发现商家";
+}
+
+function extractMerchantsFromToolRounds(
+  toolRounds: ToolRound[],
+): Map<string, DiscoverableMerchant> {
+  const found = new Map<string, DiscoverableMerchant>();
+  for (const round of toolRounds) {
+    for (const result of round.results) {
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(result.content);
+      } catch {
+        continue;
+      }
+      if (!parsed || typeof parsed !== "object") {
+        continue;
+      }
+      const obj = parsed as Record<string, unknown>;
+      // search_merchants
+      if (Array.isArray(obj.merchants)) {
+        for (const item of obj.merchants) {
+          if (item && typeof item === "object" && typeof (item as { id?: unknown }).id === "string") {
+            const m = item as DiscoverableMerchant;
+            found.set(m.id, m);
+          }
+        }
+      }
+      // get_merchant single
+      if (typeof obj.id === "string" && typeof obj.name === "string" && typeof obj.type === "string") {
+        found.set(obj.id, obj as unknown as DiscoverableMerchant);
+      }
+    }
+  }
+  return found;
+}
+
+function buildFollowups(question: string, merchants: MallAskMerchant[]): string[] {
+  const tips: string[] = [];
+  if (merchants.some((m) => m.type === "generic")) {
+    tips.push("想看哪家店的外链详情？");
+  }
+  if (merchants.length >= 2) {
+    tips.push("要不要帮你算两家店之间的步行时间？");
+  }
+  if (/(衣服|服装|裙子)/.test(question)) {
+    tips.push("还想找安静一点的餐厅吗？");
+  } else if (/(首饰|礼物)/.test(question)) {
+    tips.push("要不要顺便看看附近的餐厅？");
+  } else {
+    tips.push("还可以问我：有没有日料？影城在几楼？");
+  }
+  return tips.slice(0, 3);
+}
+
 export async function runMallAsk(options: {
   db: Db;
   chatModel: ChatModel;
@@ -540,11 +641,22 @@ export async function runMallAsk(options: {
   apiBaseUrl: string;
   question: string;
   now?: Date;
-}): Promise<{
-  answer: string;
-  rejected_tools: Array<{ name: string; status: string; errorCode: string | null }>;
-}> {
+}): Promise<MallAskResult> {
   const { db, chatModel, mallId, apiBaseUrl, question } = options;
+  const at = options.now ?? new Date();
+
+  if (looksLikeOrderOrPay(question)) {
+    const reply =
+      "我不能代你下单或付款。请到店家外链（小程序/官网）或店家自己的确认页完成支付；我只能帮你搜店、介绍和指路。";
+    return {
+      reply,
+      answer: reply,
+      merchants: [],
+      followups: ["帮我找安静的服装店", "示例首饰在几楼？", "商场今天营业到几点？"],
+      rejected_tools: [],
+    };
+  }
+
   const registry = createMallReadonlyToolRegistry(db, mallId, apiBaseUrl, options.now);
   const rejectedTools: Array<{ name: string; status: string; errorCode: string | null }> = [];
 
@@ -563,7 +675,7 @@ export async function runMallAsk(options: {
   };
 
   const toolRounds: ToolRound[] = [];
-  let answer = "";
+  let reply = "";
 
   for (let round = 0; round < MAX_TOOL_ROUNDS; round += 1) {
     const result = await chatModel.chat({
@@ -576,7 +688,7 @@ export async function runMallAsk(options: {
 
     const calls: ToolCall[] = result.toolCalls ?? [];
     if (calls.length === 0) {
-      answer = result.content.trim() || "暂时没有合适的回答。";
+      reply = result.content.trim() || "暂时没有合适的回答。";
       break;
     }
 
@@ -617,11 +729,72 @@ export async function runMallAsk(options: {
     });
   }
 
-  if (!answer) {
-    answer = "我查过商场商家了，请换个问法再试一次。";
+  if (!reply) {
+    reply = "我查过商场商家了，请换个问法再试一次。";
   }
 
-  return { answer, rejected_tools: rejectedTools };
+  let merchantMap = extractMerchantsFromToolRounds(toolRounds);
+
+  // 假模型 / 未搜到时：按问题关键词兜底搜一次，保证结构化反馈可演示
+  if (merchantMap.size === 0) {
+    const keyword =
+      /(服装|裙子|衣服)/.test(question)
+        ? "服装"
+        : /(首饰|礼物)/.test(question)
+          ? "首饰"
+          : /(日料|寿司)/.test(question)
+            ? "日料"
+            : /(影|电影)/.test(question)
+              ? "影"
+              : undefined;
+    const tags =
+      /(安静)/.test(question) ? ["安静"] : /(服装|裙子)/.test(question) ? ["服装"] : [];
+    const search = await handleSearchMerchants(
+      {
+        ...(keyword ? { keyword } : {}),
+        ...(tags.length ? { tags } : {}),
+      },
+      {
+        db,
+        agentId: "",
+        businessType: "mall",
+        restaurantId: null,
+        cinemaId: null,
+        mallId,
+        genericMerchantId: null,
+        clientId: "",
+        chatModel,
+        webBaseUrl: "",
+        apiBaseUrl,
+        now: at,
+      },
+    );
+    if (search.status === 200 && Array.isArray(search.body.merchants)) {
+      for (const item of search.body.merchants as DiscoverableMerchant[]) {
+        merchantMap.set(item.id, item);
+      }
+    }
+  }
+
+  const merchants: MallAskMerchant[] = [...merchantMap.values()].slice(0, 8).map((m) => ({
+    id: m.id,
+    name: m.name,
+    type: m.type,
+    floor: m.floor,
+    tags: m.tags,
+    reason: reasonForMerchant(m, question),
+    card_url: m.card_url,
+    external_url: m.external_url ?? null,
+    avatar_state: avatarStateForMerchant(m),
+  }));
+
+  return {
+    reply,
+    answer: reply,
+    merchants,
+    followups: buildFollowups(question, merchants),
+    rejected_tools: rejectedTools,
+  };
 }
 
 export async function handleMallAsk(
@@ -639,7 +812,7 @@ export async function handleMallAsk(
   }
 
   const question = String(args.question ?? "");
-  if (question.length > 200) {
+  if (!question.trim() || question.length > 200) {
     return { status: 400, body: { error: "invalid_arguments" } };
   }
 
@@ -655,7 +828,10 @@ export async function handleMallAsk(
   return {
     status: 200,
     body: {
+      reply: result.reply,
       answer: result.answer,
+      merchants: result.merchants,
+      followups: result.followups,
       rejected_tools: result.rejected_tools,
     },
   };
