@@ -168,3 +168,4 @@
 | 5 前端 Logo 兜底 | `apps/admin/test/agent-avatar-c26b.test.tsx` | 非 `data:image/` 的 avatarUrl（外链、javascript:）被忽略，回退到图标 |
 | 6 前端上传校验 | `apps/admin/test/mall-board-c26a.test.tsx` | svg 类型 / 声明 png 内容不是 png / 超过 5MB 都在浏览器里就被拒 |
 | 7 空库迁移 | PR 描述 | 一次性空库 `db:migrate` → `db:seed` → 测试，结果见 PR |
+| 8 伪造 X-Forwarded-For 绕限速 | `apps/api/test/agent-avatar-review1.test.ts` | 默认（未开信任）伪造该头绕不过限速；信任本机转发时伪造前缀 / 非回环直连带头也无效；两个真实 IP 额度互不挤占 |
