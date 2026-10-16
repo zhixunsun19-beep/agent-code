@@ -26,10 +26,66 @@ function isValidEntry(entry: string): boolean {
   return Number(prefix) <= (family === 4 ? 32 : 128);
 }
 
-/** 前缀长度为 0 的网段（0.0.0.0/0、::/0）覆盖全部地址，等于信任任何来源 */
-function isMatchAll(entry: string): boolean {
-  const [, prefix] = entry.split("/");
-  return prefix !== undefined && Number(prefix) === 0;
+/** IPv4 地址在 IPv6 空间里的映射位置：::ffff:0:0/96 */
+const MAPPED_BASE = 0xffffn << 32n;
+const MAPPED_END = MAPPED_BASE | 0xffffffffn;
+const ALL_END = (1n << 128n) - 1n;
+
+/** 把 IPv4 / IPv6 文本解析成 128 位整数（IPv4 按映射位置 ::ffff:a.b.c.d 放） */
+function toBigInt(addr: string): bigint | null {
+  const family = isIP(addr);
+  if (family === 4) {
+    const [a, b, c, d] = addr.split(".").map(Number) as [number, number, number, number];
+    return MAPPED_BASE | (BigInt(a) << 24n) | (BigInt(b) << 16n) | (BigInt(c) << 8n) | BigInt(d);
+  }
+  if (family !== 6) return null;
+  let text = addr.toLowerCase();
+  const zone = text.indexOf("%");
+  if (zone >= 0) text = text.slice(0, zone);
+  // 末尾的 IPv4 写法（::ffff:1.2.3.4）换成两组十六进制
+  const lastColon = text.lastIndexOf(":");
+  const tail = text.slice(lastColon + 1);
+  if (tail.includes(".")) {
+    const [a, b, c, d] = tail.split(".").map(Number) as [number, number, number, number];
+    text = `${text.slice(0, lastColon + 1)}${((a << 8) | b).toString(16)}:${((c << 8) | d).toString(16)}`;
+  }
+  const [head, rest, ...more] = text.split("::");
+  if (more.length > 0) return null;
+  const headParts = head ? head.split(":") : [];
+  const restParts = rest === undefined ? [] : rest ? rest.split(":") : [];
+  const missing = 8 - headParts.length - restParts.length;
+  if (rest === undefined ? missing !== 0 : missing < 0) return null;
+  const groups = [...headParts, ...Array(rest === undefined ? 0 : missing).fill("0"), ...restParts];
+  if (groups.length !== 8) return null;
+  let value = 0n;
+  for (const g of groups) value = (value << 16n) | BigInt(parseInt(g || "0", 16));
+  return value;
+}
+
+/** 条目 → 128 位空间里的闭区间；关键字（loopback 等）不是任意网段，返回 null */
+function toRange(entry: string): [bigint, bigint] | null {
+  if (KEYWORDS.has(entry)) return null;
+  const [addr, prefix] = entry.split("/") as [string, string | undefined];
+  const value = toBigInt(addr);
+  if (value === null) return null;
+  const isV4 = isIP(addr) === 4;
+  const bits = prefix === undefined ? 128 : Number(prefix) + (isV4 ? 96 : 0);
+  const host = 128n - BigInt(bits);
+  const mask = (1n << host) - 1n;
+  const start = value & ~mask & ALL_END;
+  return [start, start | mask];
+}
+
+/** 并集是否覆盖整个 [lo, hi] */
+function covers(ranges: Array<[bigint, bigint]>, lo: bigint, hi: bigint): boolean {
+  const sorted = [...ranges].sort((x, y) => (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0));
+  let next = lo; // 还没被覆盖的最小地址
+  for (const [start, end] of sorted) {
+    if (start > next) break;
+    if (end >= next) next = end + 1n;
+    if (next > hi) return true;
+  }
+  return next > hi;
 }
 
 export function resolveTrustProxy(raw: string | undefined): false | string[] {
@@ -42,18 +98,20 @@ export function resolveTrustProxy(raw: string | undefined): false | string[] {
     );
   }
   const entries = value.split(",").map((part) => part.trim());
-  const matchAll = entries.filter((entry) => isValidEntry(entry) && isMatchAll(entry));
-  if (matchAll.length > 0) {
-    throw new TrustProxyConfigError(
-      `API_TRUST_PROXY 里的 ${matchAll.map((m) => JSON.stringify(m)).join("、")} 覆盖所有地址，等于信任任何来源的 X-Forwarded-For，` +
-        `限速会被伪造的头绕过，已拒绝。请只填受信代理的具体地址或较小的网段。`,
-    );
-  }
   const bad = entries.filter((entry) => !isValidEntry(entry));
   if (bad.length > 0) {
     throw new TrustProxyConfigError(
       `API_TRUST_PROXY 里有看不懂的项：${bad.map((b) => JSON.stringify(b)).join("、")}。` +
         `只接受 loopback / linklocal / uniquelocal、IP 或 IP/掩码，逗号分隔；关闭请填 off。`,
+    );
+  }
+  // 逐项 /0 的、拆开写的（0.0.0.0/1,128.0.0.0/1）、IPv4 映射写法（::ffff:0:0/96）……
+  // 只要这些条目合起来覆盖「全部 IPv4」或「全部地址」，就等于信任任何来源，拒绝启动。
+  const ranges = entries.map(toRange).filter((r): r is [bigint, bigint] => r !== null);
+  if (covers(ranges, 0n, ALL_END) || covers(ranges, MAPPED_BASE, MAPPED_END)) {
+    throw new TrustProxyConfigError(
+      `API_TRUST_PROXY=${JSON.stringify(entries.join(","))} 合起来覆盖了所有 IPv4（或所有）地址，等于信任任何来源的 X-Forwarded-For，` +
+        `限速会被伪造的头绕过，已拒绝。请只填受信代理的具体地址或较小的网段。`,
     );
   }
   return entries;
