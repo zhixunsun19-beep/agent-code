@@ -15,7 +15,7 @@ import type { NextApiRequest, NextApiResponse } from "next";
 
 const API_BASE_URL = process.env.API_BASE_URL ?? "http://localhost:4000";
 const TIMEOUT_MS = 8000;
-/** 与 API 一致：一次最多 50 个 id；整个 ids 参数最多 4KB（一个 uuid 36 字符 + 逗号，50 个约 1.9KB） */
+/** 与 API 一致：一次最多 50 个 id；整个 ids 参数（编码后）最多 4KB（一个 uuid 36 字符 + 逗号，50 个约 1.9KB） */
 const MAX_IDS = 50;
 const MAX_IDS_LENGTH = 4096;
 
@@ -25,12 +25,23 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     res.status(405).json({ error: "method_not_allowed" });
     return;
   }
-  const ids = Array.isArray(req.query.ids) ? req.query.ids.join(",") : req.query.ids;
-  if (!ids) {
+  const rawIds = Array.isArray(req.query.ids) ? req.query.ids.join(",") : req.query.ids;
+  // 先按逗号拆开、去掉空项（"a,,b" → a、b；"," / ["",""] → 空）
+  const parts = (rawIds ?? "").split(",").filter((part) => part !== "");
+  if (parts.length === 0) {
     res.status(400).json({ error: "invalid_request" });
     return;
   }
-  if (ids.length > MAX_IDS_LENGTH || ids.split(",").length > MAX_IDS) {
+  const ids = parts.join(",");
+  // 长度按「编码后实际发出去的字节数」算（中文等 1 个字会变成 9 个字符），不是 JS 字符串长度
+  let encodedLength: number;
+  try {
+    encodedLength = encodeURIComponent(ids).length;
+  } catch {
+    res.status(400).json({ error: "invalid_request" });
+    return;
+  }
+  if (encodedLength > MAX_IDS_LENGTH || parts.length > MAX_IDS) {
     res.status(400).json({ error: "too_many_ids" });
     return;
   }

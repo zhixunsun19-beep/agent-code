@@ -141,6 +141,35 @@ describe("状态接口转发（真实 IP）", () => {
     expect(f).not.toHaveBeenCalled();
   });
 
+  it("ids 长度按编码后算：「中」×2000 → 400，不请求上游；坏的代理对字符不崩", async () => {
+    const f = vi.fn().mockResolvedValue(okResponse());
+    vi.stubGlobal("fetch", f);
+    const cn = await run({ query: { ids: "中".repeat(2000) } });
+    expect(cn.status).toBe(400);
+    expect(cn.body).toEqual({ error: "too_many_ids" });
+    // 400 个字符的中文编码后 3600，仍在上限内
+    expect((await run({ query: { ids: "中".repeat(400) } })).status).toBe(200);
+    f.mockClear();
+    expect((await run({ query: { ids: "\ud800" } })).status).toBe(400);
+    expect(f).not.toHaveBeenCalled();
+  });
+
+  it("空项：先 split 再过滤；过滤后为空 → 400；a,,b 只把 a、b 带去上游", async () => {
+    const f = vi.fn().mockResolvedValue(okResponse());
+    vi.stubGlobal("fetch", f);
+    for (const ids of [",", ",,,", ["", ""], [","], ""] as Array<string | string[]>) {
+      const sent = await run({ query: { ids } });
+      expect(sent.status, JSON.stringify(ids)).toBe(400);
+      expect(sent.body).toEqual({ error: "invalid_request" });
+    }
+    expect(f).not.toHaveBeenCalled();
+    expect((await run({ query: { ids: "a,,b" } })).status).toBe(200);
+    expect(new URL(String(f.mock.calls[0]![0])).searchParams.getAll("ids")).toEqual(["a,b"]);
+    f.mockClear();
+    await run({ query: { ids: ["a,", ",b"] } });
+    expect(new URL(String(f.mock.calls[0]![0])).searchParams.getAll("ids")).toEqual(["a,b"]);
+  });
+
   it("fetch 带 redirect: manual 和 abort signal", async () => {
     const f = vi.fn().mockResolvedValue(okResponse());
     vi.stubGlobal("fetch", f);
