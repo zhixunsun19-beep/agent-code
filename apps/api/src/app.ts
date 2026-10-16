@@ -44,6 +44,13 @@ export type BuildAppOptions = {
   externalNow?: () => Date;
   /** C26c：头像状态接口的限流器 / 活动记录（测试可注入） */
   agentStatusRateLimiter?: RateLimiter;
+  /**
+   * 是否信任反向代理传来的 X-Forwarded-For（Fastify 的 trustProxy）。
+   * 默认 false（安全）：一律用 TCP 连接的真实对端地址，外部伪造 X-Forwarded-For 无效。
+   * 部署在 Next 转发后面时传 "loopback"：只有「直连对端是本机回环地址」时才采用该头，
+   * 并从右往左取第一个不受信的地址，所以请求里自带的伪造前缀没用。
+   */
+  trustProxy?: boolean | string | string[];
   agentActivity?: AgentActivityTracker;
   /** 私人助理对外 HTTP 的 fetch（测试用 inject 模拟） */
   assistantFetch?: typeof fetch;
@@ -103,6 +110,7 @@ export function buildApp(options: BuildAppOptions = {}) {
     // 注意：必须放在 routerOptions 下 —— 顶层的 maxParamLength 在 fastify@5 已弃用
     // （每次实例化都会打 FSTDEP022 警告），fastify@6 会移除。
     routerOptions: { maxParamLength: 1000 },
+    trustProxy: options.trustProxy ?? false,
   });
 
   app.setValidatorCompiler(createValidatorCompiler());

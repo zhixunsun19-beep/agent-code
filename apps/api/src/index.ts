@@ -21,6 +21,20 @@ if (!databaseUrl) {
 }
 
 /**
+ * 限速要按真实客户端 IP 分桶。web / admin / personal 的 Next 服务和 API 在同一台机器上，
+ * 请求经 Next 转发进来，对端是回环地址，真实 IP 在 X-Forwarded-For 里。
+ * 默认只信任回环对端（"loopback"）；直连 API 的外部请求带的 X-Forwarded-For 一律无效。
+ * API_TRUST_PROXY=off 关闭；也可填 proxy-addr 认的地址 / 网段（逗号分隔）。
+ */
+function resolveTrustProxy(raw: string | undefined): boolean | string[] {
+  const value = (raw ?? "loopback").trim();
+  if (value === "" || value === "off" || value === "false") {
+    return false;
+  }
+  return value.split(",").map((part) => part.trim()).filter(Boolean);
+}
+
+/**
  * 配置错了就在启动时退出并说清原因 —— 不然要等顾客发第一条消息才崩。
  *
  * 写成函数是为了让 TS 看清「要么返回、要么退出」，避免 `let` + 先声明后赋值
@@ -49,6 +63,7 @@ const app = buildApp({
   webBaseUrl: process.env.WEB_BASE_URL,
   apiBaseUrl: process.env.API_BASE_URL,
   chatModel,
+  trustProxy: resolveTrustProxy(process.env.API_TRUST_PROXY),
 });
 
 const start = async () => {

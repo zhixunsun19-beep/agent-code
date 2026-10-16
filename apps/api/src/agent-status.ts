@@ -5,8 +5,9 @@
  * - state ∈ idle | thinking | speaking | offline，**只有这两个字段**，不含订单 / 顾客 / 凭证 / 电话 / 调用参数。
  * - 一次最多 50 个 id，超过 400 too_many_ids；不是合法 uuid 的忽略。
  * - 不存在、或不是「商场里可被发现的餐厅/影院店铺」的 id 一律不返回（也不报错），防止探测。
- * - 限速：按来源 IP（request.ip）。本项目没开 trustProxy，经 Next 转发时同一台机器上的请求会共用一个桶，
- *   所以默认放得比较宽（每分钟 600 次）；超限 429。
+ * - 限速：按真实客户端 IP（request.ip）分桶，每 IP 每分钟 120 次；超限 429。
+ *   buildApp 默认不信任 X-Forwarded-For（伪造无效）；服务入口（index.ts）默认只信任回环对端，
+ *   即经本机 Next 转发时才采用该头，所以不同用户各用各的额度。
  * - 不进聊天工具白名单：模型不能调它。
  */
 import { agents, cinemas, restaurants, type Db } from "@agent-code/db";
@@ -18,7 +19,7 @@ import { createRateLimiter, type RateLimiter } from "./external-rate-limit";
 import { isMerchantOpenAt } from "./opening-at";
 
 export const AGENT_STATUS_MAX_IDS = 50;
-export const AGENT_STATUS_RATE_LIMIT_PER_MINUTE = 600;
+export const AGENT_STATUS_RATE_LIMIT_PER_MINUTE = 120;
 
 export type AgentAvatarState = "idle" | "thinking" | "speaking" | "offline";
 
