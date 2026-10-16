@@ -6,7 +6,8 @@
  *   --aa-wobble  轮廓起伏幅度：border-radius 偏移 = 幅度 × 40%
  *   --aa-wobble-s 起伏周期秒数 = 6 / 起伏速度
  *   --aa-spin-s  渐变旋转一圈秒数 = 12 / 旋转强度（0.05 ≈ 几乎不转）
- *   --aa-glow    光晕强度：模糊半径 = size × 强度 × 0.6；透明度 = 强度
+ *   --aa-glow    光晕强度：模糊半径 = size × 强度 × 0.9；透明度 = 强度
+ *                （第 2 版加强：idle 0.3 / thinking 0.75 / speaking 0.95，原来 0.25 / 0.45 / 0.6 太淡，实测肉眼几乎看不出）
  *   --aa-breath  呼吸缩放幅度（±）；--aa-breath-s 呼吸周期秒数
  *   speaking 的音量本期固定 0.5：起伏 = 0.06 + 0.5 × 0.16 = 0.14
  */
@@ -16,7 +17,7 @@
   --aa-wobble: 0.05;
   --aa-wobble-s: 17s;
   --aa-spin-s: 240s;
-  --aa-glow: 0.25;
+  --aa-glow: 0.3;
   --aa-breath: 0.035;
   --aa-breath-s: 4s;
   position: relative;
@@ -37,7 +38,7 @@
   --aa-wobble: 0.07;
   --aa-wobble-s: 3.75s;
   --aa-spin-s: 9.2s;
-  --aa-glow: 0.45;
+  --aa-glow: 0.75;
   --aa-breath: 0.02;
   --aa-breath-s: 2s;
 }
@@ -45,7 +46,7 @@
   --aa-wobble: 0.14;
   --aa-wobble-s: 6s;
   --aa-spin-s: 34s;
-  --aa-glow: 0.6;
+  --aa-glow: 0.95;
   --aa-breath: 0.01;
   --aa-breath-s: 1.2s;
 }
@@ -60,7 +61,7 @@
   inset: 0;
   background: conic-gradient(from 0deg, var(--aa-color), color-mix(in srgb, var(--aa-color) 35%, #fff), var(--aa-color));
   border-radius: 50%;
-  box-shadow: 0 0 calc(var(--aa-size) * var(--aa-glow) * 0.6)
+  box-shadow: 0 0 calc(var(--aa-size) * var(--aa-glow) * 0.9)
     color-mix(in srgb, var(--aa-color) calc(var(--aa-glow) * 100%), transparent);
   animation:
     aa-wobble var(--aa-wobble-s) ease-in-out infinite,

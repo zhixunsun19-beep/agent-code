@@ -104,6 +104,17 @@ export function MallBoard() {
   // 列表里几十个头像共用一个请求，每 5 秒问一次
   const avatarStates = useAgentStatuses(merchantIds);
 
+  // Logo 上传 / 删除失败的提示：显示在该店「上传 Logo」按钮旁边（不是页面最底下）
+  const [logoErrors, setLogoErrors] = useState<Record<string, string>>({});
+  function setLogoError(agentId: string, message: string | null) {
+    setLogoErrors((prev) => {
+      const next = { ...prev };
+      if (message === null) delete next[agentId];
+      else next[agentId] = message;
+      return next;
+    });
+  }
+
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [savedMessage, setSavedMessage] = useState<string | null>(null);
 
@@ -314,7 +325,7 @@ export function MallBoard() {
     try {
       ({ dataUrl } = await compressLogo(file));
     } catch (error) {
-      setErrorMessage(error instanceof Error ? error.message : "图片处理失败");
+      setLogoError(agentId, error instanceof Error ? error.message : "图片处理失败");
       return;
     }
     try {
@@ -331,20 +342,20 @@ export function MallBoard() {
         return;
       }
       if (response.status === 400) {
-        setErrorMessage("Logo 不符合要求（只收 PNG / JPG / WebP，不能太大）");
+        setLogoError(agentId, "Logo 不符合要求（只收 PNG / JPG / WebP，不能太大）");
         return;
       }
       if (!response.ok) {
-        setErrorMessage("上传 Logo 失败");
+        setLogoError(agentId, "上传 Logo 失败");
         return;
       }
       const body = (await response.json()) as { merchant: Merchant };
       replaceMerchant(body.merchant);
-      setErrorMessage(null);
+      setLogoError(agentId, null);
       setSavedMessage(`${body.merchant.shop_name} 的 Logo 已更新`);
       window.setTimeout(() => setSavedMessage(null), 2000);
     } catch {
-      setErrorMessage("上传 Logo 失败");
+      setLogoError(agentId, "上传 Logo 失败");
     }
   }
 
@@ -358,14 +369,14 @@ export function MallBoard() {
         headers: { Authorization: `Bearer ${token}` },
       });
       if (!response.ok) {
-        setErrorMessage("删除 Logo 失败");
+        setLogoError(agentId, "删除 Logo 失败");
         return;
       }
       const body = (await response.json()) as { merchant: Merchant };
       replaceMerchant(body.merchant);
-      setErrorMessage(null);
+      setLogoError(agentId, null);
     } catch {
-      setErrorMessage("删除 Logo 失败");
+      setLogoError(agentId, "删除 Logo 失败");
     }
   }
 
@@ -567,8 +578,8 @@ export function MallBoard() {
       <section className="mt-8">
         <h2 className="text-lg font-medium text-zinc-50">入驻商家</h2>
         <p className="mt-1 text-sm text-zinc-400">
-          餐厅与影院门店 Agent。商场 id 留空表示未入驻
-          {mallId ? `（当前商场 ${mallId.slice(0, 8)}…）` : ""}
+          餐厅与影院的店铺助手。「所在商场」选「未入驻」表示不在商场里
+          {mallId && name ? `（当前商场：${name}）` : ""}
         </p>
 
         <ul className="mt-4 space-y-6">
@@ -593,14 +604,19 @@ export function MallBoard() {
                   />
                   <span className="font-medium text-zinc-50">{merchant.shop_name}</span>
                   <span className="text-xs text-zinc-500">
-                    {merchant.business_type === "cinema" ? "影院" : "餐厅"} ·{" "}
-                    {merchant.agent_id.slice(0, 8)}…
+                    {merchant.business_type === "cinema" ? "影院" : "餐厅"}
                   </span>
+                  {avatarStates[merchant.agent_id] === "offline" ? (
+                    <span className="text-xs text-amber-400">
+                      当前离线：店铺休息中，或现在不在营业时间内（头像灰色）
+                    </span>
+                  ) : null}
                 </div>
                 <div className="grid gap-3 sm:grid-cols-2">
                   <label className="flex flex-col gap-1 text-sm text-zinc-300">
-                    商场 id（可空）
-                    <input
+                    所在商场
+                    <select
+                      aria-label={`所在商场 ${merchant.shop_name}`}
                       value={draft.mall_id}
                       onChange={(event) =>
                         setDrafts((prev) => ({
@@ -608,9 +624,14 @@ export function MallBoard() {
                           [merchant.agent_id]: { ...draft, mall_id: event.target.value },
                         }))
                       }
-                      placeholder={mallId ?? ""}
-                      className="rounded border border-zinc-700 bg-zinc-900 px-3 py-2 font-mono text-xs text-zinc-50"
-                    />
+                      className="rounded border border-zinc-700 bg-zinc-900 px-3 py-2 text-zinc-50"
+                    >
+                      <option value="">未入驻</option>
+                      {mallId ? <option value={mallId}>{name || "本商场"}</option> : null}
+                      {draft.mall_id && draft.mall_id !== mallId ? (
+                        <option value={draft.mall_id}>其他商场</option>
+                      ) : null}
+                    </select>
                   </label>
                   <label className="flex flex-col gap-1 text-sm text-zinc-300">
                     楼层
@@ -712,6 +733,11 @@ export function MallBoard() {
                   >
                     删除 Logo
                   </button>
+                  {logoErrors[merchant.agent_id] ? (
+                    <p role="alert" className="basis-full text-sm text-rose-400">
+                      {logoErrors[merchant.agent_id]}
+                    </p>
+                  ) : null}
                 </div>
                 <label className="flex items-center gap-2 text-sm text-zinc-300">
                   <input

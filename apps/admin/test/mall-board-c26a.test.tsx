@@ -37,13 +37,18 @@ const mall = {
 };
 
 let putStatus = 200;
+let statusState = "idle";
 
 beforeEach(() => {
   window.sessionStorage.setItem(ADMIN_TOKEN_KEY, "t-mall");
   putStatus = 200;
+  statusState = "idle";
   vi.stubGlobal(
     "fetch",
     vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+      if (url.startsWith("/api/agents/status")) {
+        return json(200, { statuses: [{ agent_id: merchant.agent_id, state: statusState }] });
+      }
       if (url === "/api/admin/mall") return json(200, { mall });
       if (url === "/api/admin/mall/merchants") return json(200, { merchants: [merchant] });
       if (url.endsWith("/avatar") && init?.method === "PUT") {
@@ -106,5 +111,42 @@ describe("C26a：Logo 前端校验函数", () => {
     await expect(real.compressLogo(big)).rejects.toThrow(/太大/);
     // svg 类型 → 拒绝
     await expect(real.compressLogo(new File(["<svg/>"], "c.svg", { type: "image/svg+xml" }))).rejects.toThrow(/PNG/);
+  });
+});
+
+describe("评审小问题：文案与提示位置", () => {
+  it("Logo 被拒的提示紧挨「上传 Logo」按钮（同一行容器里），不在页面最底下", async () => {
+    putStatus = 400;
+    const { MallBoard } = await import("../src/components/MallBoard");
+    render(<MallBoard />);
+    const input = (await screen.findByLabelText("上传 Logo 樱花寿司")) as HTMLInputElement;
+    fireEvent.change(input, { target: { files: [new File(["x"], "a.png", { type: "image/png" })] } });
+    const msg = await screen.findByText(/Logo 不符合要求/);
+    expect(msg.closest("div")).toBe(input.closest("div"));
+  });
+
+  it("店铺离线时，名字旁说明「休息中或不在营业时间」；空闲时没有这行", async () => {
+    statusState = "offline";
+    const { MallBoard } = await import("../src/components/MallBoard");
+    render(<MallBoard />);
+    expect(await screen.findByText(/当前离线：店铺休息中，或现在不在营业时间内/, undefined, { timeout: 3000 })).toBeTruthy();
+    cleanup();
+    statusState = "idle";
+    render(<MallBoard />);
+    await screen.findByLabelText("上传 Logo 樱花寿司");
+    expect(screen.queryByText(/当前离线/)).toBeNull();
+  });
+
+  it("界面上没有英文 Agent 字样，也不直接展示内部 id；商场用下拉选店名", async () => {
+    const { MallBoard } = await import("../src/components/MallBoard");
+    const { container } = render(<MallBoard />);
+    await screen.findByLabelText("上传 Logo 樱花寿司");
+    const text = container.textContent ?? "";
+    expect(text).not.toMatch(/Agent/);
+    expect(text).not.toContain(merchant.agent_id.slice(0, 8));
+    expect(text).not.toContain("商场 id");
+    const select = screen.getByLabelText("所在商场 樱花寿司") as HTMLSelectElement;
+    expect([...select.options].map((o) => o.textContent)).toContain("未入驻");
+    expect([...select.options].map((o) => o.textContent)).toContain("M");
   });
 });

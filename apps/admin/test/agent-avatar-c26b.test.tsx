@@ -112,6 +112,26 @@ describe("C26b AgentAvatar", () => {
     }
   });
 
+  it("光晕：thinking / speaking 比 idle 明显更强，offline 为 0；静止（减少动画）时光晕仍保留", () => {
+    const block = avatarCssBlock(css);
+    const glow = (sel: string) => {
+      const m = block.match(new RegExp(`${sel}\\s*{[^}]*--aa-glow:\\s*([0-9.]+)`));
+      expect(m, sel).not.toBeNull();
+      return Number(m![1]);
+    };
+    const idle = glow("\\.agent-avatar");
+    const thinking = glow('\\.agent-avatar\\[data-state="thinking"\\]');
+    const speaking = glow('\\.agent-avatar\\[data-state="speaking"\\]');
+    expect(thinking).toBeGreaterThanOrEqual(0.7);
+    expect(speaking).toBeGreaterThan(thinking);
+    expect(speaking).toBeLessThanOrEqual(1);
+    expect(thinking).toBeGreaterThan(idle * 2);
+    expect(glow('\\.agent-avatar\\[data-state="offline"\\]')).toBe(0);
+    // 减少动画只关动画 / 过渡，没有去掉 box-shadow
+    const reduced = block.slice(block.indexOf("prefers-reduced-motion"));
+    expect(reduced).not.toContain("box-shadow");
+  });
+
   it("Logo 只呼吸缩放，不旋转：旋转只作用在光圈层", () => {
     const block = avatarCssBlock(css);
     expect(block).not.toMatch(/agent-avatar__logo\s*{[^}]*animation/);
