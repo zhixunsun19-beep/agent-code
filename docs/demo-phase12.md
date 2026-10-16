@@ -73,6 +73,6 @@ curl -s --interface 172.30.0.2 -H 'X-Forwarded-For: 6.6.6.6, 7.7.7.7' "http://17
 2. Next 那边设 `FORWARD_CLIENT_IP_CHAIN=1`：转发时保留上游链，并在右边追加「Next 看到的对端地址」（即 CDN/LB 地址）。
 3. API 设 `API_TRUST_PROXY=loopback,<CDN/LB 的地址或网段>`（逗号分隔，proxy-addr 格式，如 `loopback,10.0.0.0/8`）。API 从右往左跳过受信地址，取第一个不受信的，就是真实客户端 IP；链左边伪造的部分无效。
 4. 只有一层 Next、前面没有 CDN：什么都不用配（默认即可）。
+5. `API_TRUST_PROXY` 填 `true` / `1`，或任何合起来覆盖全部 IPv4 / 全部地址的写法（`0.0.0.0/0`、`::/0`、`::ffff:0.0.0.0/96`、拆开写的 `0.0.0.0/1,128.0.0.0/1` 等），都会被拒绝启动并提示（这等于信任任何人，限速会被绕过）；`off` / `false` / 空 = 完全不信代理。
 
 > ⚠️ 警告：如果 Next 前面还有 nginx 等反向代理，而没有设 `FORWARD_CLIENT_IP_CHAIN=1`（也没把代理的 `X-Forwarded-For` 链传下来），Next 看到的对端永远是该代理的地址，**所有用户会共用这一个地址、落进同一个限速桶**，一个人刷满就会让所有人 429。有反向代理就按上面 1–3 步配好。
-5. `API_TRUST_PROXY` 填 `true` / `1` 会被拒绝启动并提示（这等于信任任何人，限速会被绕过）；`off` / `false` / 空 = 完全不信代理。
