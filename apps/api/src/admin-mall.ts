@@ -105,66 +105,96 @@ async function loadMall(db: Db, mallId: string): Promise<MallView | null> {
   };
 }
 
+const MERCHANT_COLUMNS = {
+  agentId: agents.id,
+  businessType: agents.businessType,
+  mallId: agents.mallId,
+  floor: agents.floor,
+  unitNumber: agents.unitNumber,
+  tags: agents.tags,
+  discoverableInMall: agents.discoverableInMall,
+  category: agents.category,
+  avatarIcon: agents.avatarIcon,
+  avatarUrl: agents.avatarUrl,
+  restaurantName: restaurants.name,
+  cinemaName: cinemas.name,
+};
+
+type MerchantRow = {
+  agentId: string;
+  businessType: string | null;
+  mallId: string | null;
+  floor: number | null;
+  unitNumber: string | null;
+  tags: string[] | null;
+  discoverableInMall: boolean;
+  category: string;
+  avatarIcon: string | null;
+  avatarUrl: string | null;
+  restaurantName: string | null;
+  cinemaName: string | null;
+};
+
+function toMerchantView(row: MerchantRow): MallMerchantView | null {
+  if (row.businessType !== "restaurant" && row.businessType !== "cinema") {
+    return null;
+  }
+  const shopName = row.businessType === "restaurant" ? row.restaurantName : row.cinemaName;
+  if (!shopName) {
+    return null;
+  }
+  return {
+    agent_id: row.agentId,
+    business_type: row.businessType,
+    shop_name: shopName,
+    mall_id: row.mallId,
+    floor: row.floor,
+    unit_number: row.unitNumber,
+    tags: row.tags ?? [],
+    discoverable_in_mall: row.discoverableInMall,
+    category: row.category,
+    avatar_icon: row.avatarIcon,
+    avatar_url: row.avatarUrl,
+  };
+}
+
+const MERCHANT_BASE_FILTER = and(
+  eq(agents.kind, "venue"),
+  inArray(agents.businessType, ["restaurant", "cinema"]),
+);
+
 async function listMallMerchants(db: Db): Promise<MallMerchantView[]> {
   const rows = await db
-    .select({
-      agentId: agents.id,
-      businessType: agents.businessType,
-      mallId: agents.mallId,
-      floor: agents.floor,
-      unitNumber: agents.unitNumber,
-      tags: agents.tags,
-      discoverableInMall: agents.discoverableInMall,
-      category: agents.category,
-      avatarIcon: agents.avatarIcon,
-      avatarUrl: agents.avatarUrl,
-      restaurantName: restaurants.name,
-      cinemaName: cinemas.name,
-    })
+    .select(MERCHANT_COLUMNS)
     .from(agents)
     .leftJoin(restaurants, eq(restaurants.id, agents.restaurantId))
     .leftJoin(cinemas, eq(cinemas.id, agents.cinemaId))
-    .where(
-      and(
-        eq(agents.kind, "venue"),
-        inArray(agents.businessType, ["restaurant", "cinema"]),
-      ),
-    )
+    .where(MERCHANT_BASE_FILTER)
     .orderBy(asc(agents.createdAt));
 
   const result: MallMerchantView[] = [];
   for (const row of rows) {
-    if (row.businessType !== "restaurant" && row.businessType !== "cinema") {
-      continue;
+    const view = toMerchantView(row);
+    if (view) {
+      result.push(view);
     }
-    const shopName =
-      row.businessType === "restaurant" ? row.restaurantName : row.cinemaName;
-    if (!shopName) {
-      continue;
-    }
-    result.push({
-      agent_id: row.agentId,
-      business_type: row.businessType,
-      shop_name: shopName,
-      mall_id: row.mallId,
-      floor: row.floor,
-      unit_number: row.unitNumber,
-      tags: row.tags ?? [],
-      discoverable_in_mall: row.discoverableInMall,
-      category: row.category,
-      avatar_icon: row.avatarIcon,
-      avatar_url: row.avatarUrl,
-    });
   }
   return result;
 }
 
+/** 按 id 只查一行（不再读全部商家，更不会把别家的 Logo 大图一起读出来） */
 async function loadMerchant(
   db: Db,
   agentId: string,
 ): Promise<MallMerchantView | null> {
-  const list = await listMallMerchants(db);
-  return list.find((m) => m.agent_id === agentId) ?? null;
+  const [row] = await db
+    .select(MERCHANT_COLUMNS)
+    .from(agents)
+    .leftJoin(restaurants, eq(restaurants.id, agents.restaurantId))
+    .leftJoin(cinemas, eq(cinemas.id, agents.cinemaId))
+    .where(and(MERCHANT_BASE_FILTER, eq(agents.id, agentId)))
+    .limit(1);
+  return row ? toMerchantView(row) : null;
 }
 
 export function registerAdminMallOnScope(scope: FastifyInstance, db: Db): void {
