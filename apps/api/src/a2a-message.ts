@@ -38,9 +38,22 @@ export type MessageSendOptions = {
   apiBaseUrl: string;
   /** 可注入限流器（测试用）；不传就按环境变量 MALL_MESSAGE_RATE_LIMIT（默认 30）建一个 */
   rateLimiter?: RateLimiter;
+  /** 认证之前的「按 IP」限流（防无凭证洪水）；不传就按 MALL_MESSAGE_IP_RATE_LIMIT（默认 300/分钟）建一个 */
+  ipRateLimiter?: RateLimiter;
   now?: () => Date;
   activity?: AgentActivityTracker;
 };
+
+export const MESSAGE_SEND_DEFAULT_IP_RATE_LIMIT = 300;
+
+/** 洪水计数：401 / IP 限流只计数、不写库（写库会让攻击者白嫖磁盘） */
+export const messageSendStats = { unauthorized: 0, ipLimited: 0 };
+
+export function resolveMessageIpRateLimit(env: Record<string, string | undefined> = process.env): number {
+  const raw = env.MALL_MESSAGE_IP_RATE_LIMIT;
+  const parsed = raw ? Number.parseInt(raw, 10) : Number.NaN;
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : MESSAGE_SEND_DEFAULT_IP_RATE_LIMIT;
+}
 
 /** 每分钟限额：环境变量 MALL_MESSAGE_RATE_LIMIT，非正整数就用默认 30 */
 export function resolveMessageRateLimit(env: Record<string, string | undefined> = process.env): number {
@@ -103,7 +116,7 @@ export function parseSendMessageBody(body: unknown): ParsedMessage {
   if (!text) {
     return { ok: false, status: 400, error: "invalid_message", message: "问题不能为空" };
   }
-  if (text.length > MESSAGE_SEND_MAX_CHARS) {
+  if ([...text].length > MESSAGE_SEND_MAX_CHARS) {
     return {
       ok: false,
       status: 400,
@@ -131,6 +144,8 @@ export function registerMessageSendRoute(app: FastifyInstance, options: MessageS
   const { db, chatModel, apiBaseUrl } = options;
   const rateLimiter =
     options.rateLimiter ?? createRateLimiter({ limit: resolveMessageRateLimit() });
+  const ipLimiter =
+    options.ipRateLimiter ?? createRateLimiter({ limit: resolveMessageIpRateLimit() });
   const now = options.now ?? (() => new Date());
 
   // A2A 规范里的媒体类型是 application/a2a+json，当普通 JSON 收
@@ -173,9 +188,11 @@ export function registerMessageSendRoute(app: FastifyInstance, options: MessageS
         error: string,
         message: string,
         clientId: string | null,
+        logAgentId: string | null = agentId,
       ) => {
         await logExternalCall(db, {
           ...baseLog,
+          agentId: logAgentId,
           clientId,
           args: { question_summary: summary, tools_used: [] },
           result: "rejected",
@@ -185,19 +202,31 @@ export function registerMessageSendRoute(app: FastifyInstance, options: MessageS
         reply.code(status).send({ error, message });
       };
 
-      const venue = await loadActiveVenueAgent(db, agentId);
-      if (!venue || venue.businessType !== "mall" || !venue.mallId) {
-        await rejectWith(404, "agent_not_found", "没有这个商场 Agent", null);
+      // 1) 认证之前先按 IP 限流：无凭证洪水也会被挡住，而且不写库
+      if (!ipLimiter.tryConsume(`ip:${request.ip}`)) {
+        messageSendStats.ipLimited += 1;
+        reply.header("retry-after", "60");
+        reply.code(429).send({ error: "rate_limited", message: "请求太频繁，请稍后再试" });
         return;
       }
 
+      // 2) 先认证再查 agent：没凭证时，存在和不存在的 agent id 回应完全一样（都是 401）
       const auth = await resolveExternalClient(db, request.headers.authorization);
       if (!auth.ok) {
+        // 401 不落库，只计数（日志表会被无凭证请求撑爆）
+        messageSendStats.unauthorized += 1;
         reply.header("www-authenticate", 'Bearer realm="mall-message-send"');
-        await rejectWith(401, "unauthorized", "缺少或无效的凭证", null);
+        reply.code(401).send({ error: "unauthorized", message: "缺少或无效的凭证" });
         return;
       }
       const client = auth.client;
+
+      const venue = await loadActiveVenueAgent(db, agentId);
+      if (!venue || venue.businessType !== "mall" || !venue.mallId) {
+        // agent 不存在时 external_calls 的外键放不下这个 id，日志里 agent 记空
+        await rejectWith(404, "agent_not_found", "没有这个商场 Agent", client.id, venue ? agentId : null);
+        return;
+      }
 
       if (!client.allowedSkills.includes(MESSAGE_SEND_REQUIRED_SKILL)) {
         await rejectWith(403, "skill_forbidden", "这个凭证没有勾选 ask 能力", client.id);

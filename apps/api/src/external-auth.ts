@@ -54,16 +54,15 @@ export async function resolveExternalClient(
   }
 
   const tokenHash = hashToken(token);
-  const rows = await db.select().from(externalClients);
+  // token_hash 列有唯一索引：按哈希精确查一行，不再扫全表
+  const rows = await db
+    .select()
+    .from(externalClients)
+    .where(eq(externalClients.tokenHash, tokenHash))
+    .limit(1);
 
-  // 用常量时间比较哈希，避免按库里顺序短路泄露
-  let matched: (typeof rows)[number] | undefined;
-  for (const row of rows) {
-    if (hashesEqual(row.tokenHash, tokenHash)) {
-      matched = row;
-      // 不 break：故意扫完，减少时序差异（行数通常很少）
-    }
-  }
+  // 再做一次常量时间比较，作为最后把关
+  const matched = rows.find((row) => hashesEqual(row.tokenHash, tokenHash));
 
   if (!matched) {
     return { ok: false, reason: "invalid_token" };

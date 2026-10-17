@@ -43,6 +43,8 @@ export type BuildAppOptions = {
   externalRateLimiter?: RateLimiter;
   /** C28c：商场 message:send 的限流器（测试可注入；默认每凭证每分钟 30 次，环境变量 MALL_MESSAGE_RATE_LIMIT 可改） */
   messageRateLimiter?: RateLimiter;
+  /** message:send 认证前的按 IP 限流器（测试可注入；默认每 IP 每分钟 300，MALL_MESSAGE_IP_RATE_LIMIT 可改） */
+  messageIpRateLimiter?: RateLimiter;
   /** 外部能力可注入时钟 */
   externalNow?: () => Date;
   /** C26c：头像状态接口的限流器 / 活动记录（测试可注入） */
@@ -166,6 +168,7 @@ export function buildApp(options: BuildAppOptions = {}) {
       chatModel: options.chatModel ?? createFakeChatModel(),
       apiBaseUrl: options.apiBaseUrl ?? DEFAULT_API_BASE_URL,
       rateLimiter: options.messageRateLimiter,
+      ipRateLimiter: options.messageIpRateLimiter,
       now: options.externalNow,
       activity: agentActivity,
     });
