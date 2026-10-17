@@ -63,6 +63,9 @@ export const IMPORT_ERROR_MESSAGES: Record<string, string> = {
   name_too_long: "店名超过 100 字",
   name_invalid: "店名里不能有换行或控制字符",
   floor_invalid: "楼层要是整数（-10 ~ 200）",
+  tag_invalid: "标签里不能有换行或控制字符",
+  description_invalid: "简介里不能有控制字符",
+  unit_number_invalid: "铺位号里不能有换行或控制字符",
   tags_too_many: "标签超过 20 个",
   tag_too_long: "有标签超过 40 字",
   description_too_long: "简介超过 1000 字",
@@ -196,7 +199,9 @@ export function parseImportText(raw: string): ParsedImportText {
 
 /* ---------------- 校验 ---------------- */
 
-const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
+const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
+/** 简介允许普通换行 / 制表，其余控制字符一律拒 */
+const CONTROL_CHARS_TEXT = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u2028\u2029]/;
 
 function splitTags(value: unknown): string[] {
   if (Array.isArray(value)) {
@@ -214,7 +219,7 @@ export function validateImportRow(input: ImportRowInput): { data: ImportRowData 
   const errors: string[] = [];
   const name = typeof input.name === "string" ? input.name.trim() : "";
   if (!name) errors.push("name_required");
-  else if (name.length > 100) errors.push("name_too_long");
+  else if ([...name].length > 100) errors.push("name_too_long");
   else if (CONTROL_CHARS.test(name)) errors.push("name_invalid");
 
   let floor: number | null = null;
@@ -230,17 +235,20 @@ export function validateImportRow(input: ImportRowInput): { data: ImportRowData 
 
   const tags = [...new Set(splitTags(input.tags))];
   if (tags.length > 20) errors.push("tags_too_many");
-  if (tags.some((t) => t.length > 40)) errors.push("tag_too_long");
+  if (tags.some((t) => [...t].length > 40)) errors.push("tag_too_long");
+  if (tags.some((t) => CONTROL_CHARS.test(t))) errors.push("tag_invalid");
 
   const description = typeof input.description === "string" ? input.description.trim() : "";
-  if (description.length > 1000) errors.push("description_too_long");
+  if ([...description].length > 1000) errors.push("description_too_long");
+  else if (CONTROL_CHARS_TEXT.test(description)) errors.push("description_invalid");
 
   const urlRaw = typeof input.external_url === "string" ? input.external_url.trim() : input.external_url;
   const url = normalizeExternalUrl(urlRaw === undefined ? null : urlRaw);
   if (!url.ok) errors.push("external_url_invalid");
 
   const unit = typeof input.unit_number === "string" ? input.unit_number.trim() : "";
-  if (unit.length > 40) errors.push("unit_number_too_long");
+  if ([...unit].length > 40) errors.push("unit_number_too_long");
+  else if (CONTROL_CHARS.test(unit)) errors.push("unit_number_invalid");
 
   if (errors.length > 0) {
     return { data: null, errors };
