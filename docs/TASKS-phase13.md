@@ -63,4 +63,5 @@
 ## 与旧总表关系
 
 - Phase 1 旧总表仍见 `docs/TASKS.md`（历史）。
+- Phase 14 见 `docs/TASKS-phase14.md`。
 - 本文件为连接优先当前总表；`docs/PROJECT.md` §1.0 / §61 链到此处。

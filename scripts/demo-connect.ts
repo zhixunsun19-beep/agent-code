@@ -137,6 +137,114 @@ export async function runDemoConnect(options: DemoConnectOptions): Promise<DemoC
   };
 }
 
+export type DemoMessageSendResult = {
+  contextId: string;
+  firstReply: string;
+  firstMerchants: Array<{ id: string; name: string; type: string; floor: number | null }>;
+  followupReply: string;
+  followupResolved: { id: string; name: string } | null;
+  followupContextId: string;
+};
+
+type MessageSendBody = {
+  message: {
+    contextId: string;
+    parts: Array<{ text?: string; data?: Record<string, unknown> }>;
+  };
+};
+
+/**
+ * Phase 14 外部凭证客户端：读 /.well-known/agent-card.json → message:send 问一句 →
+ * 带 contextId 追问「那家在几楼」→ 打印结构化结果。只读，不下单不付款。
+ */
+export async function runDemoMessageSend(options: {
+  apiBase: string;
+  clientToken: string;
+  fetchImpl?: typeof fetch;
+  log?: (line: string) => void;
+  question?: string;
+  followup?: string;
+}): Promise<DemoMessageSendResult> {
+  const fetchImpl = options.fetchImpl ?? fetch;
+  const log = options.log ?? console.log;
+  const base = options.apiBase.replace(/\/$/, "");
+  const question = options.question ?? "有没有安静的服装店";
+  const followup = options.followup ?? "那家在几楼";
+
+  log("A) 读商场名片 /.well-known/agent-card.json …");
+  const cardRes = await requestJson(fetchImpl, `${base}/.well-known/agent-card.json`);
+  if (cardRes.status !== 200) {
+    throw new Error(`agent-card ${cardRes.status}`);
+  }
+  const card = cardRes.body as {
+    name?: string;
+    skills?: Array<{ id?: string }>;
+    message_send_url?: string;
+    supportedInterfaces?: Array<{ url?: string }>;
+  };
+  const sendUrl = card.message_send_url ?? card.supportedInterfaces?.[0]?.url;
+  if (!sendUrl) {
+    throw new Error("名片里没有提问入口地址");
+  }
+  log(`   名片：${card.name ?? "?"}；能力：${(card.skills ?? []).map((s) => s.id).join("、")}`);
+  log(`   提问入口：${sendUrl}`);
+  const target = sendUrl.startsWith("http") ? sendUrl : `${base}${sendUrl}`;
+
+  const post = (text: string, contextId?: string) =>
+    requestJson(fetchImpl, target.replace(/^https?:\/\/[^/]+/, base), {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${options.clientToken}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        message: {
+          messageId: `demo-${Date.now()}`,
+          role: "ROLE_USER",
+          ...(contextId ? { contextId } : {}),
+          parts: [{ text }],
+        },
+      }),
+    });
+  const readMessage = (res: { status: number; body: unknown }) => {
+    if (res.status !== 200) {
+      throw new Error(`message:send ${res.status}: ${JSON.stringify(res.body)}`);
+    }
+    const message = (res.body as MessageSendBody).message;
+    const text = message.parts.find((p) => typeof p.text === "string")?.text ?? "";
+    const data = (message.parts.find((p) => p.data)?.data ?? {}) as {
+      merchants?: Array<{ id: string; name: string; type: string; floor: number | null }>;
+      resolved_merchant?: { id: string; name: string };
+    };
+    return { contextId: message.contextId, text, data };
+  };
+
+  log(`B) 问：「${question}」…`);
+  const first = readMessage(await post(question));
+  log(`   回复：${first.text}`);
+  for (const m of first.data.merchants ?? []) {
+    log(`   · ${m.name}（${m.type}，${m.floor ?? "?"} 楼）`);
+  }
+  log(`   contextId：${first.contextId}`);
+
+  log(`C) 同一个 contextId 追问：「${followup}」…`);
+  const second = readMessage(await post(followup, first.contextId));
+  log(`   回复：${second.text}`);
+  if (second.data.resolved_merchant) {
+    log(`   「那家」指的是：${second.data.resolved_merchant.name}`);
+  }
+
+  log("D) 本段只读：不下单、不付款。结束。");
+  return {
+    contextId: first.contextId,
+    firstReply: first.text,
+    firstMerchants: first.data.merchants ?? [],
+    followupReply: second.text,
+    followupResolved: second.data.resolved_merchant ?? null,
+    followupContextId: second.contextId,
+  };
+}
+
 async function main(): Promise<void> {
   const apiBase = process.env.AGENTCODE_API_BASE ?? "http://localhost:4000";
   const clientToken = process.env.AGENTCODE_CLIENT_TOKEN;
@@ -146,6 +254,8 @@ async function main(): Promise<void> {
     return;
   }
   await runDemoConnect({ apiBase, clientToken });
+  console.log("\n—— 外部凭证客户端：名片 → 提问 → 追问 ——");
+  await runDemoMessageSend({ apiBase, clientToken });
 }
 
 const isDirect =

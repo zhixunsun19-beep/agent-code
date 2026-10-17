@@ -9,7 +9,7 @@ import { eq } from "drizzle-orm";
 import { config } from "dotenv";
 import { afterAll, describe, expect, it } from "vitest";
 
-import { runDemoConnect } from "../../../scripts/demo-connect";
+import { runDemoConnect, runDemoMessageSend } from "../../../scripts/demo-connect";
 import { buildApp } from "../src/app";
 import { createRateLimiter } from "../src/external-rate-limit";
 import { beijingWallToUtc } from "../src/opening-at";
@@ -47,6 +47,50 @@ afterAll(async () => {
   }
   await db.$client.end();
   await app.close();
+});
+
+function injectFetch(): typeof fetch {
+  return async (input, init) => {
+    const url = typeof input === "string" ? input : input.toString();
+    const pathOnly = url.replace(/^https?:\/\/[^/]+/, "");
+    const injected = await app.inject({
+      method: (init?.method as "GET" | "POST" | undefined) ?? "GET",
+      url: pathOnly,
+      headers: init?.headers as Record<string, string> | undefined,
+      payload: init?.body ? JSON.parse(String(init.body)) : undefined,
+    });
+    return new Response(injected.body, {
+      status: injected.statusCode,
+      headers: { "content-type": "application/json" },
+    });
+  };
+}
+
+describe("C28f：demo:connect 外部凭证段", () => {
+  it("名片 → message:send 提问 → 带 contextId 追问，那家被解析，不下单", async () => {
+    const created = await app.inject({
+      method: "POST",
+      url: "/api/admin/external-clients",
+      headers: { authorization: `Bearer ${ADMIN_TOKEN}` },
+      payload: { name: `demo-connect-p14-${Date.now()}`, allowedSkills: ["ask"] },
+    });
+    expect(created.statusCode).toBe(201);
+    const cred = created.json() as { id: string; token: string };
+    createdClientIds.push(cred.id);
+
+    const lines: string[] = [];
+    const result = await runDemoMessageSend({
+      apiBase: API_BASE,
+      clientToken: cred.token,
+      log: (line) => lines.push(line),
+      fetchImpl: injectFetch(),
+    });
+    expect(result.firstMerchants.some((m) => m.id === CLOTHING_AGENT_ID)).toBe(true);
+    expect(result.followupContextId).toBe(result.contextId);
+    expect(result.followupResolved?.id).toBe(CLOTHING_AGENT_ID);
+    expect(result.followupReply).toContain("2 楼");
+    expect(lines.some((l) => l.includes("不下单"))).toBe(true);
+  });
 });
 
 describe("C27f：demo:connect", () => {

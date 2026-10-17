@@ -129,7 +129,7 @@ describe("C27c：商场 ask 结构化", () => {
     });
     expect(response.statusCode).toBe(200);
     const body = response.json() as { reply: string; merchants: unknown[] };
-    expect(body.reply).toMatch(/不能|不代|外链/);
+    expect(body.reply).toMatch(/不办理|不能|不代|外链/);
     expect(body.merchants).toEqual([]);
   });
 

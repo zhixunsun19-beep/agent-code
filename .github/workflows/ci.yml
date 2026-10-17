@@ -50,3 +50,6 @@ jobs:
       - run: pnpm db:seed
 
       - run: pnpm test
+
+      # C28e：商场回答评测（假模型 + 测试库，不联网）；有一题没过就红
+      - run: pnpm eval:mall

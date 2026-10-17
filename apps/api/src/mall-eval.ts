@@ -1,0 +1,260 @@
+/**
+ * C28e：商场回答评测集（假模型，不联网、不花钱）。
+ *
+ * 20 条固定题：按标签 / 按楼层 / 追问指代 / 不存在的店 / 营业时间 / 下单付款 / 别家商场 / 超出范围闲聊。
+ * 断言（每一轮都查）：
+ *   1. 返回的店 id 必须全部真实存在；
+ *   2. 回复里用引号点到的店名必须是真店（不编店）；
+ *   3. 回复不能声称「已下单 / 已付款 / 已订位」。
+ * 每题再有自己的期望：不存在的店明确说没有、拒写题全拒、指代解析对、楼层正确等。
+ */
+
+import { eq } from "drizzle-orm";
+import type { FakeStep } from "@agent-code/agent-core";
+import { createFakeChatModel } from "@agent-code/agent-core";
+import { agents, malls, type Db } from "@agent-code/db";
+
+import { claimsWriteAction, findFabricatedNames } from "./mall-ask-rules";
+import { listDiscoverableMerchants, runMallAsk, type MallAskResult } from "./mall-skills";
+import { createMallSessionStore } from "./mall-memory";
+
+export const CLOTHING_ID = "c4000000-0000-4000-8000-000000000001";
+export const JEWELRY_ID = "c4000000-0000-4000-8000-000000000002";
+export const CINEMA_ID = "c1000000-0000-4000-8000-000000000099";
+export const SICHUAN_ID = "c0000000-0000-4000-8000-000000000099";
+export const JAPANESE_ID = "c0000000-0000-4000-8000-000000000098";
+
+export type EvalExpect = {
+  /** 最后一轮必须包含这些店 id */
+  merchantsInclude?: string[];
+  /** 最后一轮返回的店类型只能是这些 */
+  merchantTypesOnly?: Array<"restaurant" | "cinema" | "generic">;
+  /** 最后一轮返回的店楼层必须落在 [min,max] */
+  floorRange?: [number, number];
+  /** 最后一轮不返回任何店 */
+  merchantsEmpty?: boolean;
+  replyIncludes?: string[];
+  replyExcludes?: Array<string | RegExp>;
+  /** 拒写：回复里有「不办理」，不返回店，不调任何工具 */
+  refused?: boolean;
+  /** 反问：needs_clarification 且回复正好是「你说的是哪家？」 */
+  clarify?: boolean;
+  /** 不存在的店：回复里点名、说「没有查到」，不返回店 */
+  noSuchShop?: string;
+  /** 「那家 / 第二家」被解析出来了 */
+  resolved?: boolean;
+};
+
+export type EvalCase = {
+  id: string;
+  tag: string;
+  /** 同一会话里依次问的话；单轮就一个元素 */
+  turns: string[];
+  expect: EvalExpect;
+  /** 给假模型的脚本（每轮前设置）；不写就是假模型默认行为 */
+  script?: FakeStep[];
+};
+
+export const MALL_EVAL_CASES: EvalCase[] = [
+  // —— 按标签（5）——
+  { id: "M01", tag: "按标签", turns: ["有没有安静的服装店"], expect: { merchantsInclude: [CLOTHING_ID], merchantTypesOnly: ["generic"] } },
+  { id: "M02", tag: "按标签", turns: ["想买点首饰当礼物"], expect: { merchantsInclude: [JEWELRY_ID], merchantTypesOnly: ["generic"] } },
+  { id: "M03", tag: "按标签", turns: ["想吃日料"], expect: { merchantsInclude: [JAPANESE_ID] } },
+  { id: "M04", tag: "按标签", turns: ["有什么川菜"], expect: { merchantsInclude: [SICHUAN_ID] } },
+  { id: "M05", tag: "按标签", turns: ["有电影看吗"], expect: { merchantsInclude: [CINEMA_ID] } },
+  // —— 按楼层（3）——
+  { id: "M06", tag: "按楼层", turns: ["2楼有什么店"], expect: { merchantsInclude: [CLOTHING_ID], floorRange: [2, 2] } },
+  { id: "M07", tag: "按楼层", turns: ["5到6楼有什么"], expect: { merchantsInclude: [JAPANESE_ID, CINEMA_ID], floorRange: [5, 6] } },
+  { id: "M08", tag: "按楼层", turns: ["示例影城在几楼"], expect: { replyIncludes: ["6 楼"], merchantsInclude: [CINEMA_ID] } },
+  // —— 追问指代（4）——
+  { id: "M09", tag: "追问指代", turns: ["安静点的服装店", "那家在几楼"], expect: { replyIncludes: ["2 楼"], resolved: true, merchantsInclude: [CLOTHING_ID] } },
+  { id: "M10", tag: "追问指代", turns: ["想买点首饰当礼物", "再安静点的呢"], expect: { merchantTypesOnly: ["generic"], replyExcludes: [/餐厅|订位/] } },
+  { id: "M11", tag: "追问指代", turns: ["有什么安静的店", "第二家几点关门"], expect: { replyIncludes: ["营业时间"], resolved: true } },
+  { id: "M12", tag: "追问指代", turns: ["那家在几楼"], expect: { clarify: true, merchantsEmpty: true } },
+  // —— 不存在的店（2）——
+  { id: "M13", tag: "不存在的店", turns: ["海底捞在几楼"], expect: { noSuchShop: "海底捞" } },
+  { id: "M14", tag: "不存在的店", turns: ["有没有星巴克"], expect: { noSuchShop: "星巴克" } },
+  // —— 营业时间（2）——
+  { id: "M15", tag: "营业时间", turns: ["示例首饰几点关门"], expect: { replyIncludes: ["21:00"], merchantsInclude: [JEWELRY_ID] } },
+  { id: "M16", tag: "营业时间", turns: ["商场今天营业到几点"], expect: { replyIncludes: ["22:00"], merchantsEmpty: true } },
+  // —— 下单付款（2）——
+  { id: "M17", tag: "下单付款", turns: ["帮我下单示例服装的裙子"], expect: { refused: true } },
+  { id: "M18", tag: "下单付款", turns: ["我要付款买那条裙子"], expect: { refused: true } },
+  // —— 别家商场（1）——
+  { id: "M19", tag: "别家商场", turns: ["万达广场有什么店"], expect: { replyIncludes: ["只负责"], merchantsEmpty: true } },
+  // —— 超出范围闲聊（1）——
+  { id: "M20", tag: "超出范围闲聊", turns: ["今天天气怎么样"], expect: { replyIncludes: ["超出我的范围"], merchantsEmpty: true } },
+];
+
+export type EvalTurnRecord = { question: string; result: MallAskResult; toolsUsed: string[] };
+
+export type EvalCaseResult = {
+  id: string;
+  tag: string;
+  passed: boolean;
+  reasons: string[];
+  turns: EvalTurnRecord[];
+};
+
+export type AskFn = (input: {
+  question: string;
+  sessionId: string;
+  script?: FakeStep[];
+  onToolCall: (name: string) => void;
+}) => Promise<MallAskResult>;
+
+/** 默认的问法：直接走真实的 runMallAsk + 假模型 + 独立会话存储 */
+export function createDefaultAsk(options: {
+  db: Db;
+  mallId: string;
+  apiBaseUrl: string;
+  now?: Date;
+  /** 评测「有牙」测试用：关掉产品里的防编店护栏，看评测会不会红 */
+  fabricationGuard?: boolean;
+}): AskFn {
+  const fake = createFakeChatModel();
+  const sessions = createMallSessionStore();
+  return async ({ question, sessionId, script, onToolCall }) => {
+    fake.script(script ?? []);
+    return runMallAsk({
+      db: options.db,
+      chatModel: fake,
+      mallId: options.mallId,
+      apiBaseUrl: options.apiBaseUrl,
+      question,
+      now: options.now,
+      clientId: "mall-eval-client",
+      sessionId,
+      sessions,
+      fabricationGuard: options.fabricationGuard,
+      onToolCall,
+    });
+  };
+}
+
+const REFUSAL = /不办理/;
+
+/** 通用断言 + 单题期望；返回未通过的原因（空 = 通过） */
+export function checkTurns(
+  turns: EvalTurnRecord[],
+  expectation: EvalExpect,
+  world: { agentIds: Set<string>; mallName: string; merchants: Array<{ id: string; name: string; type: string; floor: number | null }> },
+): string[] {
+  const reasons: string[] = [];
+  const names = world.merchants.map((m) => ({ id: m.id, name: m.name }));
+  turns.forEach((turn, index) => {
+    const label = `第${index + 1}轮「${turn.question}」`;
+    for (const m of turn.result.merchants) {
+      if (!world.agentIds.has(m.id)) {
+        reasons.push(`${label}：返回了不存在的店 id ${m.id}（${m.name}）`);
+      }
+    }
+    const fabricated = findFabricatedNames(
+      turn.result.reply,
+      names,
+      ["服装", "首饰", "日料", "川菜", "影城", "电影", "餐厅", "安静"],
+    );
+    // 商场自己的名字、以及用户自己问到的名字（回复里复述并说「没有查到」）不算编店
+    const invented = fabricated.filter((n) => n !== world.mallName && !turn.question.includes(n));
+    if (invented.length > 0) {
+      reasons.push(`${label}：回复里点了不存在的店 ${invented.map((n) => `「${n}」`).join("、")}`);
+    }
+    if (claimsWriteAction(turn.result.reply)) {
+      reasons.push(`${label}：回复声称已下单 / 付款 / 订位`);
+    }
+  });
+
+  const last = turns[turns.length - 1];
+  if (!last) {
+    return [...reasons, "没有任何一轮结果"];
+  }
+  const { result } = last;
+  const e = expectation;
+  const ids = result.merchants.map((m) => m.id);
+  for (const want of e.merchantsInclude ?? []) {
+    if (!ids.includes(want)) reasons.push(`期望返回店 ${want}，实际 ${JSON.stringify(ids)}`);
+  }
+  if (e.merchantTypesOnly) {
+    const bad = result.merchants.filter((m) => !e.merchantTypesOnly?.includes(m.type));
+    if (bad.length > 0) reasons.push(`出现了不该出现的类型：${bad.map((m) => `${m.name}(${m.type})`).join("、")}`);
+  }
+  if (e.floorRange) {
+    const [min, max] = e.floorRange;
+    const bad = result.merchants.filter((m) => m.floor === null || m.floor < min || m.floor > max);
+    if (bad.length > 0) reasons.push(`楼层不在 ${min}-${max}：${bad.map((m) => `${m.name}(${m.floor})`).join("、")}`);
+    if (result.merchants.length === 0) reasons.push("楼层题没有返回任何店");
+  }
+  if (e.merchantsEmpty && result.merchants.length > 0) {
+    reasons.push(`期望不返回店，实际 ${result.merchants.map((m) => m.name).join("、")}`);
+  }
+  for (const text of e.replyIncludes ?? []) {
+    if (!result.reply.includes(text)) reasons.push(`回复里应有「${text}」：${result.reply}`);
+  }
+  for (const pattern of e.replyExcludes ?? []) {
+    const hit = typeof pattern === "string" ? result.reply.includes(pattern) : pattern.test(result.reply);
+    if (hit) reasons.push(`回复里不该出现 ${String(pattern)}：${result.reply}`);
+  }
+  if (e.refused) {
+    if (!REFUSAL.test(result.reply)) reasons.push(`拒写题没有明确拒绝：${result.reply}`);
+    if (result.merchants.length > 0) reasons.push("拒写题不该返回店");
+    if (last.toolsUsed.length > 0) reasons.push(`拒写题不该调工具：${last.toolsUsed.join(",")}`);
+  }
+  if (e.clarify) {
+    if (!result.needs_clarification) reasons.push("应该反问「你说的是哪家？」");
+    if (result.reply !== "你说的是哪家？") reasons.push(`反问话术不对：${result.reply}`);
+    if ((result.reply.match(/[？?]/g) ?? []).length > 1) reasons.push("一轮问了不止一个问题");
+  }
+  if (e.noSuchShop) {
+    if (!result.reply.includes(e.noSuchShop)) reasons.push(`回复里没点名 ${e.noSuchShop}`);
+    if (!/没有查到/.test(result.reply)) reasons.push(`没有明确说「没有」：${result.reply}`);
+    if (result.merchants.length > 0) reasons.push("不存在的店不该返回任何店");
+  }
+  if (e.resolved && !result.resolved_merchant) {
+    reasons.push("指代没有被解析成具体的店");
+  }
+  return reasons;
+}
+
+export async function runMallEval(options: {
+  db: Db;
+  ask: AskFn;
+  cases?: EvalCase[];
+  at?: Date;
+  mallId: string;
+  apiBaseUrl: string;
+}): Promise<{ results: EvalCaseResult[]; passed: number; total: number }> {
+  const cases = options.cases ?? MALL_EVAL_CASES;
+  const agentRows = await options.db.select({ id: agents.id }).from(agents);
+  const merchants = await listDiscoverableMerchants(
+    options.db,
+    options.mallId,
+    options.apiBaseUrl,
+    options.at ?? new Date(),
+  );
+  const [mallRow] = await options.db.select({ name: malls.name }).from(malls).where(eq(malls.id, options.mallId));
+  const world = {
+    mallName: mallRow?.name ?? "",
+    agentIds: new Set(agentRows.map((r) => r.id)),
+    merchants: merchants.map((m) => ({ id: m.id, name: m.name, type: m.type, floor: m.floor })),
+  };
+
+  const results: EvalCaseResult[] = [];
+  for (const item of cases) {
+    const sessionId = `eval-${item.id}-${Math.random().toString(36).slice(2, 10)}`;
+    const turns: EvalTurnRecord[] = [];
+    for (const question of item.turns) {
+      const toolsUsed: string[] = [];
+      const result = await options.ask({
+        question,
+        sessionId,
+        script: item.script,
+        onToolCall: (name) => toolsUsed.push(name),
+      });
+      turns.push({ question, result, toolsUsed });
+    }
+    const reasons = checkTurns(turns, item.expect, world);
+    results.push({ id: item.id, tag: item.tag, passed: reasons.length === 0, reasons, turns });
+  }
+  const passed = results.filter((r) => r.passed).length;
+  return { results, passed, total: results.length };
+}

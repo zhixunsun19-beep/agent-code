@@ -19,6 +19,7 @@ import type { FastifyInstance } from "fastify";
 
 import { normalizeExternalUrl } from "./external-url";
 import { isValidLogoDataUrl } from "./image-data-url";
+import { registerMallImportRoutes } from "./admin-mall-import";
 import { normalizeWalkingConfig } from "./mall-walking";
 
 /** C26a：头像品类 / 图标的固定可选值 */
@@ -784,4 +785,6 @@ export function registerAdminMallOnScope(scope: FastifyInstance, db: Db): void {
     },
   );
 
+  // C28d：批量导入薄店家 / 导出 CSV
+  registerMallImportRoutes(scope, db);
 }

@@ -21,4 +21,11 @@ describe("C27d personal 主路径", () => {
     expect(connect).toContain("external_url");
     expect(connect).toContain("旧演示：约会");
   });
+
+  it("C28a：带会话标识、有「新开对话」按钮", () => {
+    const connect = readFileSync(path.join(root, "src/components/MallConnectClient.tsx"), "utf8");
+    expect(connect).toContain("session_id");
+    expect(connect).toContain("新开对话");
+    expect(connect).toContain("startNewConversation");
+  });
 });
