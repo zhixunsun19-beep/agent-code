@@ -23,6 +23,7 @@
     "personal:init": "tsx scripts/personal-init.ts",
     "personal:wallet-reset": "tsx scripts/personal-wallet-reset.ts",
     "eval:restaurant": "tsx scripts/eval-restaurant.ts",
+    "eval:mall": "tsx scripts/eval-mall.ts",
     "check:assistant-secrets": "tsx scripts/check-no-assistant-secrets.ts",
     "demo:connect": "tsx scripts/demo-connect.ts"
   },

@@ -53,7 +53,7 @@ const MALL_ASK_SYSTEM = `你是商场导览助手（演示用）。只能用只�
 
 type MerchantType = "restaurant" | "cinema" | "generic";
 
-type DiscoverableMerchant = {
+export type DiscoverableMerchant = {
   id: string;
   name: string;
   type: MerchantType;
@@ -138,7 +138,7 @@ async function loadEnabledMall(
   return row;
 }
 
-async function listDiscoverableMerchants(
+export async function listDiscoverableMerchants(
   db: Db,
   mallId: string,
   apiBaseUrl: string,
@@ -865,6 +865,16 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
   if (needsTarget) {
     // 解析不了：只反问一句，不瞎猜
     return plain(CLARIFY_REPLY, { needs_clarification: true }, [], []);
+  }
+
+  // 问「营业到几点」又没指哪家店：答商场自己的营业时间（库里的真数据）
+  if (targets.length === 0 && askedHours && reference.kind === "none" && !questionCategory) {
+    const hours = formatOpeningHours(mall?.openingHours ?? null);
+    return plain(
+      hours
+        ? `「${mallName}」营业时间：${hours}。想知道某家店几点关门，可以直接问我，比如「示例首饰几点关门」。`
+        : `「${mallName}」的营业时间还没登记。`,
+    );
   }
 
   // 指到了具体某家（按名字 / 那家 / 第二家）：用库里的真数据答，不交给模型编
