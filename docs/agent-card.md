@@ -194,39 +194,63 @@ AGENTCODE_CLIENT_TOKEN=你的凭证 pnpm demo:mall
 
 约会演示步骤见 [`docs/demo-phase7.md`](demo-phase7.md)；命令行：`pnpm demo:date`。
 
-## 与官方 A2A 规范的对齐情况
+## 与官方 A2A 规范的对齐情况（C28b 更新）
 
-参考：
+**核对依据**：写码员 2026-10-17 实际读了 [A2A 规范 v1.0.0（最新发布版）](https://a2a-protocol.org/latest/specification/) 的 §4.4 AgentCard、§4.5 SecurityScheme、§5.3 方法映射、§6 示例。
+下面每条都标明三种情况之一，**不假装完全符合标准**：
 
-- [A2A Protocol 文档站](https://a2a-protocol.org/)（教程：[Agent Skills & Agent Card](https://a2a-protocol.org/latest/tutorials/python/3-agent-skills-and-card)）
-- 官方仓库：[a2aproject/A2A](https://github.com/a2aproject/A2A)
-- 项目内最低要求：`docs/PROJECT.md` §40
+- 🟢 **对齐标准**：字段名和形状与规范一致；
+- 🟡 **形状相近**：思路一样，但名字 / 取值是我们自己的；
+- 🔵 **自研扩展**：规范里没有，我们自己加的（走规范允许的 `capabilities.extensions` 或顶层附加字段）；
+- ⚪ **没做 / 没核对到**：不写，也不编。
 
-**对齐了的：**
+项目内最低要求仍是 `docs/PROJECT.md` §40。
 
-| 概念 | 本包做法 |
-|---|---|
-| 发现入口 | `GET /.well-known/agent.json`（平台列表）；单 Agent 另有 `/api/agents/:id/card` |
-| `name` / `description` / `version` | Card 含这些字段 |
-| `skills` | 能力清单（name、description、入参 schema、返回说明） |
-| 鉴权提示 | `authentication.schemes: ["Bearer"]` |
+### 发现位置
 
-**未对齐 / 刻意不做的：**
+| 位置 | 内容 | 与标准关系 |
+|---|---|---|
+| `GET /.well-known/agent-card.json`（C28b 新增） | **商场 Agent 的 Card**，与 `GET /api/agents/<商场>/card` 内容完全一致（自动化测试逐字段比对） | 🟢 位置对齐规范 §6.9 示例里的 `/.well-known/agent-card.json` |
+| `GET /api/agents/<商场>/card` | 同上，旧路径保留 | 🔵 自研路径 |
+| `GET /.well-known/agent.json` | **平台列表**（所有门店 Agent），旧路径不改；C28b 只新增一个可选字段 `agent_card` 指向上面的新位置 | 🔵 自研；它是「列表」不是「单张 Card」，所以和新路径内容**不同**，不能硬合并（会破坏旧演示脚本） |
 
-| A2A 字段/能力 | 原因 |
-|---|---|
-| `/.well-known/agent-card.json` 单卡路径 | 本包用平台列表 + `/api/agents/:id/card`；列表仍走 `agent.json`（与 PROJECT §40 一致） |
-| `supported_interfaces` / JSON-RPC `url` | 本包不实现 A2A JSON-RPC，调用走 REST `POST .../skills/:skill` |
-| `capabilities.streaming` / pushNotifications | 未做流式与推送 |
-| `default_input_modes` / `default_output_modes` | 未声明 MIME；实际为 JSON |
-| `provider` / `icon_url` / 签名 Agent Card | 未实现 |
-| 官方「商家类型」字段 | **不存在**；本包用顶层 `business_type` + `capabilities.extensions` |
-| 完整 A2A JSON-RPC 消息 / Task 生命周期 | Phase 7 仍不做；私人助理用 REST 技能调用编排约会 |
-| Agent 层级官方 parent/child | 无；商场用扩展 + `merchants[]` / 商家 `mall` 字段表示发现关系 |
-| 私人助理作为「远程 Agent」注册进 Card 图 | 私人助理是调用方，不出现在商家 Card 的 skills 里 |
+### 商场 Card 字段对照（A2A AgentCard，规范 §4.4）
 
-规范细节以官方站点当前版本为准；本包产品语义以 PROJECT §40 与 Phase 4–7 任务卡为准。查不到的协议细节如实不编。
+| 字段 | 我们的值 | 与标准关系 |
+|---|---|---|
+| `name` / `description` / `version` | 商场名 + Agent、一句话简介、`1.0.0` | 🟢 对齐（规范里三者必填） |
+| `supportedInterfaces[]`：`url` / `protocolBinding` / `protocolVersion` | `url=<API>/api/agents/<商场>`，`protocolBinding="HTTP+JSON"`，`protocolVersion="1.0"` | 🟢 字段对齐；🟡 实现只是 **子集**：只有 `POST {url}/message:send`（C28c），没有 Task、流式、推送，其余 A2A 端点不存在 |
+| `capabilities.streaming` / `pushNotifications` / `extendedAgentCard` | 三项都明确写 `false` | 🟢 对齐 |
+| `capabilities.extensions[]`（`uri` / `description` / `required` / `params`） | 放商家类型、层级、`mall-message-send` 问答入口说明 | 🟢 扩展点对齐；🔵 扩展内容自研 |
+| `securitySchemes` | `{ bearer: { httpAuthSecurityScheme: { scheme: "Bearer", description } } }` | 🟢 形状对齐（规范 §4.5.1 / §4.5.3） |
+| `defaultInputModes` / `defaultOutputModes` | `["text/plain"]` / `["text/plain","application/json"]` | 🟢 对齐（规范里必填） |
+| `skills[]`：`id` / `name` / `description` / `tags` / `examples` | `id`、`name` 都用能力名（如 `search_merchants`），`tags` 含商家类型与 `readonly` | 🟢 字段对齐；🟡 `name` 在规范里是「人类可读名」，我们直接用能力名，不另起中文名 |
+| `skills[]` 上的 `readonly` / `input_schema` / `returns` | C27e 的只读标记、入参 schema、返回说明 | 🔵 自研 |
+| `message_send_url` | 提问入口完整地址 | 🔵 自研（省得客户端自己拼） |
+| `business_type` / `merchants` / `url`（带 `{skill}` 的模板）/ `authentication` / `protocol` | 旧字段，保留不动，老客户端照旧可用 | 🔵 自研（旧） |
+| `provider`（含必填 `url`）/ `documentationUrl` / `iconUrl` / `signatures` | 不写 | ⚪ 没有对应的真实网址 / 没做签名，不编 |
+| `securityRequirements` | 不写 | ⚪ 规范页里只列了字段名，没读到它的具体写法，**不猜** |
 
+### 问答入口（C28c）与 A2A `message:send`
+
+| A2A（规范 §5.3 / §6.1） | 我们 | 关系 |
+|---|---|---|
+| `POST /message:send` | `POST /api/agents/<商场>/message:send` | 🟢 路径形状对齐（基地址 + `/message:send`） |
+| 请求 `message{ messageId, role:"ROLE_USER", parts:[{text}], contextId }` | 同；`messageId` 可缺（宽松），只收 `text` 类 Part，其他类型 400 | 🟢 形状对齐；🟡 比规范宽松 / 窄 |
+| 响应 `message` 或 `task` | 只回 `message{ role:"ROLE_AGENT", parts:[{text},{data}] }`，**永远不返回 Task** | 🟡 只实现规范允许的「直接回 Message」那一支 |
+| `contextId` | 多轮会话标识；不带则服务端生成并回传；会话内记忆见 C28a | 🟢 语义对齐 |
+| 错误：HTTP 401 / 403 / 400 / 404 | 同样的状态码；错误体是 `{ error, message }`（不是 `application/problem+json`） | 🟡 状态码对齐、错误体自研 |
+| 限流 429 | 每凭证每分钟 30 次（可配置） | 🔵 规范没规定具体数字 |
+| `Content-Type: application/a2a+json` | 请求两种都收；响应用 `application/json` | 🟡 |
+| `A2A-Version` 请求头 | 不校验 | ⚪ |
+| Task 生命周期 / `GET /tasks` / 流式 / 推送 / extendedAgentCard | 不做 | ⚪ 明确不做 |
+
+规范细节以官方站点当前版本为准；产品语义以 PROJECT §40 与 Phase 4–14 任务卡为准。查不到的协议细节如实不编。
+
+### skills 与真实工具一致（自动化）
+
+`apps/api/test/a2a-card-c28b.test.ts` 逐项对比：Card `skills` = `GET .../skills` 清单 = 注册表 = 已注册 handler = 模型真实能调的只读工具（字段名 / 类型 / 必填一致）；
+并有「故意改坏」用例（多写一个 `place_order`、少一个工具、改 schema、标成非只读）证明对比函数能抓到。
 
 ## 能力可发现清单（C27e · 轻量 JSON）
 

@@ -1,9 +1,13 @@
 import { agents, cinemas, genericMerchants, halls, malls, restaurants, tables, type Db } from "@agent-code/db";
-import { and, count, eq, inArray, isNotNull } from "drizzle-orm";
+import { and, asc, count, eq, inArray, isNotNull } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 
 import {
-  listExternalSkillsForCard,
+  buildA2aSkills,
+  buildMallA2aFields,
+  buildMallMessageExtension,
+} from "./a2a-card";
+import {
   SKILL_DEFINITIONS_BY_TYPE,
   type BusinessType,
 } from "./external-skills";
@@ -371,7 +375,10 @@ export async function buildAgentCard(
 
   const businessType = row.businessType;
   const base = apiBaseUrl.replace(/\/$/, "");
-  const skills = listExternalSkillsForCard(businessType);
+  // C28b：沿用 C27e 清单，只加 A2A 形状字段（id / tags / readonly），旧字段不动
+  const skills = buildA2aSkills(businessType, (name) =>
+    isExternalSkillReadonly(businessType, name),
+  );
 
   const extras: Record<string, unknown> = {};
   if (businessType === "restaurant" && row.restaurantId) {
@@ -393,6 +400,10 @@ export async function buildAgentCard(
       params: { business_type: businessType },
     },
   ];
+
+  if (businessType === "mall") {
+    extensions.push(buildMallMessageExtension(base, row.agentId));
+  }
 
   if (businessType === "mall" && row.mallId) {
     const merchants = await listDiscoverableMallMerchants(db, row.mallId, base);
@@ -448,8 +459,13 @@ export async function buildAgentCard(
     version: AGENT_CARD_VERSION,
     protocol: "agent-code-external-skills/v1",
     capabilities: {
+      // 对齐 A2A AgentCapabilities：这三项我们都明确不支持
+      streaming: false,
+      pushNotifications: false,
+      extendedAgentCard: false,
       extensions,
     },
+    ...(businessType === "mall" ? buildMallA2aFields(base, row.agentId) : {}),
   };
 }
 
@@ -553,6 +569,8 @@ export function registerAgentCardRoutes(app: FastifyInstance, options: AgentCard
       description:
         "门店 Agent 发现入口（演示用）。列出启用中的门店 Agent 及其 Agent Card 地址与商家类型。",
       version: AGENT_CARD_VERSION,
+      // C28b（新增、可选）：A2A 标准位置的商场名片
+      ...(mallAgentIds.size > 0 ? { agent_card: `${base}/.well-known/agent-card.json` } : {}),
       agents: rows.map((row) => {
         const venueName =
           row.businessType === "cinema"
@@ -587,6 +605,33 @@ export function registerAgentCardRoutes(app: FastifyInstance, options: AgentCard
         return entry;
       }),
     };
+  });
+
+  /**
+   * C28b：A2A 约定的标准发现位置。内容 = 商场 Agent 的 Card
+   * （和 /api/agents/<商场>/card 完全一致）；旧的 /.well-known/agent.json 平台列表不动。
+   */
+  app.get("/.well-known/agent-card.json", async (_request, reply) => {
+    const [mallAgent] = await db
+      .select({ id: agents.id })
+      .from(agents)
+      .innerJoin(malls, eq(malls.id, agents.mallId))
+      .where(
+        and(
+          eq(agents.kind, "venue"),
+          eq(agents.businessType, "mall"),
+          eq(agents.status, "active"),
+          eq(malls.isEnabled, true),
+        ),
+      )
+      .orderBy(asc(agents.createdAt))
+      .limit(1);
+    const card = mallAgent ? await buildAgentCard(db, mallAgent.id, base) : null;
+    if (!card) {
+      reply.code(404).send({ error: "agent_not_found" });
+      return;
+    }
+    return card;
   });
 
   app.get<{ Params: { agentId: string } }>(
