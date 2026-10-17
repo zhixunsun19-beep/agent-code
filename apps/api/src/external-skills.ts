@@ -470,11 +470,13 @@ export const MALL_SKILL_DEFINITIONS: ExternalSkillDefinition[] = [
       required: ["question"],
       properties: {
         question: { type: "string", minLength: 1, maxLength: 200 },
+        /** C28a：可选会话标识；带上同一个就能连问「那家在几楼」 */
+        session_id: { type: "string", pattern: "^[A-Za-z0-9_-]{8,64}$" },
       },
       additionalProperties: false,
     },
     returns:
-      "{ reply, answer, merchants: [{ id, name, type, floor, tags, reason, card_url, external_url, avatar_state }], followups, rejected_tools }",
+      "{ reply, answer, merchants: [{ id, name, type, floor, tags, reason, card_url, external_url, avatar_state }], followups, rejected_tools, session_id?, needs_clarification?, resolved_merchant? }",
   },
 ];
 

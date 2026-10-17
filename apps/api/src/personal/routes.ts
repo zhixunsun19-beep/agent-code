@@ -126,7 +126,7 @@ export function registerPersonalRoutes(app: FastifyInstance, options: PersonalRo
   /**
    * C27d：个人演示主路径 —— 只问商场，拿结构化反馈（不走约会下单）。
    */
-  app.post<{ Body: { question?: string } }>(
+  app.post<{ Body: { question?: string; session_id?: string } }>(
     "/api/personal/mall-ask",
     {
       schema: {
@@ -136,6 +136,8 @@ export function registerPersonalRoutes(app: FastifyInstance, options: PersonalRo
           additionalProperties: false,
           properties: {
             question: { type: "string", minLength: 1, maxLength: 200 },
+            /** C28a：可选会话标识（前端每次「新开对话」换一个新的） */
+            session_id: { type: "string", pattern: "^[A-Za-z0-9_-]{8,64}$" },
           },
         },
       },
@@ -183,6 +185,8 @@ export function registerPersonalRoutes(app: FastifyInstance, options: PersonalRo
         apiBaseUrl: options.apiBaseUrl,
         question,
         now: options.now?.(),
+        clientId: auth.client.id,
+        sessionId: request.body.session_id ?? null,
       });
 
       reply.send({

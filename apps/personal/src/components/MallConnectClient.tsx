@@ -26,6 +26,31 @@ type Turn = {
 
 const MALL_AGENT_ID = "c2000000-0000-4000-8000-000000000099";
 const HISTORY_KEY = "personal_mall_connect_v1";
+/** C28a：会话标识；「新开对话」换一个新的，商场就把之前聊的忘掉 */
+const SESSION_KEY = "personal_mall_connect_session_v1";
+
+function newSessionId(): string {
+  try {
+    if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+      return crypto.randomUUID();
+    }
+  } catch {
+    // fall through
+  }
+  return `s${Date.now().toString(36)}${Math.random().toString(36).slice(2, 12)}`;
+}
+
+function loadSessionId(): string {
+  try {
+    const existing = sessionStorage.getItem(SESSION_KEY);
+    if (existing && /^[A-Za-z0-9_-]{8,64}$/.test(existing)) return existing;
+    const fresh = newSessionId();
+    sessionStorage.setItem(SESSION_KEY, fresh);
+    return fresh;
+  } catch {
+    return newSessionId();
+  }
+}
 
 function loadHistory(): Turn[] {
   try {
@@ -45,10 +70,26 @@ export function MallConnectClient() {
   const [error, setError] = useState<string | null>(null);
   const [mallAvatar, setMallAvatar] = useState<AgentAvatarState>("idle");
   const [hint, setHint] = useState<string | null>(null);
+  const [sessionId, setSessionId] = useState<string | null>(null);
 
   useEffect(() => {
     setHistory(loadHistory());
+    setSessionId(loadSessionId());
   }, []);
+
+  function startNewConversation() {
+    const fresh = newSessionId();
+    try {
+      sessionStorage.setItem(SESSION_KEY, fresh);
+      sessionStorage.removeItem(HISTORY_KEY);
+    } catch {
+      // ignore
+    }
+    setSessionId(fresh);
+    setHistory([]);
+    setError(null);
+    setHint(null);
+  }
 
   useEffect(() => {
     try {
@@ -83,7 +124,7 @@ export function MallConnectClient() {
       const response = await fetch("/api/personal/mall-ask", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ question: q }),
+        body: JSON.stringify({ question: q, ...(sessionId ? { session_id: sessionId } : {}) }),
       });
       if (response.status === 503) {
         const body = (await response.json()) as { hint?: string };
@@ -138,6 +179,14 @@ export function MallConnectClient() {
           </div>
         </div>
         <nav className="flex flex-wrap gap-2 text-sm">
+          <button
+            type="button"
+            onClick={startNewConversation}
+            className="rounded border border-neutral-300 px-2 py-1 hover:bg-white"
+            title="清空这一轮聊天，商场不再记得刚才说过的店"
+          >
+            新开对话
+          </button>
           <a className="rounded border border-neutral-300 px-2 py-1 hover:bg-white" href="/wallet">
             钱包
           </a>

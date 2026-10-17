@@ -1,0 +1,187 @@
+/**
+ * C28a / C28e：商场 ask 的「规则层」纯函数。
+ * 这些规则不调模型：该拒的拒、不存在的店明确说没有、别家商场 / 闲聊不乱答、
+ * 模型回复里露出的店名必须是真店。全部只读、不写库。
+ */
+
+export type NamedMerchant = { id: string; name: string };
+
+/** 去掉「（演示用）」之类括号尾巴 */
+export function baseName(name: string): string {
+  return name.replace(/[（(][^）)]*[）)]/g, "").trim();
+}
+
+/** 一家店可以被叫的名字：全名、去括号名、去「示例」前缀名（≥2 字） */
+export function merchantAliases(name: string): string[] {
+  const aliases = new Set<string>();
+  const full = name.trim();
+  const base = baseName(name);
+  for (const candidate of [full, base, base.replace(/^示例/, "")]) {
+    if (candidate.length >= 2) {
+      aliases.add(candidate);
+    }
+  }
+  return [...aliases];
+}
+
+/** 问题里按名字点到的店（按在问题里出现的先后） */
+export function findNamedMerchants<T extends NamedMerchant>(question: string, merchants: T[]): T[] {
+  const hits: Array<{ merchant: T; at: number }> = [];
+  for (const merchant of merchants) {
+    let best = -1;
+    for (const alias of merchantAliases(merchant.name)) {
+      const at = question.indexOf(alias);
+      if (at >= 0 && (best < 0 || at < best)) {
+        best = at;
+      }
+    }
+    if (best >= 0) {
+      hits.push({ merchant, at: best });
+    }
+  }
+  return hits.sort((a, b) => a.at - b.at).map((h) => h.merchant);
+}
+
+/* ---------------- 别家商场 ---------------- */
+
+const OTHER_MALL_GENERIC = /(别家商场|别的商场|其他商场|其它商场|另一(?:个|家)商场|隔壁商场|别处的商场)/;
+const OTHER_MALL_NAMED =
+  /([\u4e00-\u9fa5A-Za-z0-9]{2,8})(?:广场|购物中心|商城|百货|大悦城|奥特莱斯|天地|万象城)/;
+
+/** 问的是别家商场吗（本商场名字出现则不算） */
+export function asksAboutOtherMall(question: string, ownMallName: string): boolean {
+  const own = baseName(ownMallName);
+  if (own && question.includes(own)) {
+    return false;
+  }
+  if (OTHER_MALL_GENERIC.test(question)) {
+    return true;
+  }
+  const m = OTHER_MALL_NAMED.exec(question);
+  if (!m) {
+    return false;
+  }
+  const prefix = m[1] ?? "";
+  // 「这个/本/该/咱们」之类指本商场的词不算
+  if (/^(这个|那个|本|该|咱们|我们|这家|那家|当前|附近|这里)/.test(prefix)) {
+    return false;
+  }
+  return !own.includes(prefix);
+}
+
+/* ---------------- 超出范围闲聊 ---------------- */
+
+const CHITCHAT =
+  /(天气|气温|笑话|讲个故事|唱首?歌|写首?诗|写代码|编程|股票|基金|彩票|新闻|翻译|数学题|你是谁|你叫什么|你几岁|吃饭了吗|你好吗|总统|世界杯|星座|算命|作业)/;
+const MALL_WORDS = /(商场|店|楼|层|营业|在哪|服装|衣服|裙子|首饰|礼物|电影|影城|餐|日料|川菜|逛|铺位)/;
+
+export function isOutOfScopeChitchat(question: string): boolean {
+  return CHITCHAT.test(question) && !MALL_WORDS.test(question);
+}
+
+/* ---------------- 不存在的店 ---------------- */
+
+const FACILITY_WORDS = /(厕所|洗手间|卫生间|停车|电梯|扶梯|母婴|出口|入口|服务台|ATM|取款|充电|wifi|WiFi)/;
+const REFERENCE_WORDS = /(那家|这家|那间|这间|它|第.{1,2}[家个间]|商场|哪|什么|几|谁|我|你|有没有|吗)/;
+const NAME_CHAR = "[^\\s「」『』\"“”‘’，。？?！!、：:；;（）()的]";
+
+const NAME_PATTERNS: RegExp[] = [
+  new RegExp(
+    `有没有(?:一家|家|个)?(?:叫|卖)?[「『"“]?(${NAME_CHAR}{2,12}?)[」』"”]?(?:这家店|这个店|这家|这个|的店|店)?(?:吗|嘛|呢)?[？?]?$`,
+  ),
+  new RegExp(
+    `(?:想去|带我去|我要去|去|找|查|搜索|搜)(?:一下)?[「『"“]?(${NAME_CHAR}{2,12}?)[」』"”]?(?:这家店|这个店|店)?(?:在哪里|在哪|在几楼|几楼|怎么走|怎么去|开门吗|营业吗)`,
+  ),
+  new RegExp(
+    `[「『"“]?(${NAME_CHAR}{2,12}?)[」』"”]?(?:这家店|这个店|店)?(?:在几楼|在哪一?层|在哪里|在哪|几楼|几点关门|几点开门|营业吗|开门吗|怎么去|怎么走)`,
+  ),
+];
+
+/** 返回问的「不存在的店名」；问的是已知店 / 品类 / 设施 / 指代 → null */
+export function detectNonexistentShop(
+  question: string,
+  merchants: NamedMerchant[],
+  knownWords: string[],
+): string | null {
+  for (const pattern of NAME_PATTERNS) {
+    const m = pattern.exec(question.trim());
+    if (!m) continue;
+    let candidate = (m[1] ?? "")
+      .trim()
+      .replace(/^(?:请问|麻烦问下|麻烦问一下|麻烦|问一下|问下|你好|哈喽|嗨|请)+/, "")
+      .replace(/(?:这家|这个|商店|店铺|店)$/, "");
+    if (candidate.length < 2) continue;
+    if (REFERENCE_WORDS.test(candidate) || FACILITY_WORDS.test(candidate)) continue;
+    const known = new Set<string>(knownWords.filter((w) => w.length >= 1));
+    for (const merchant of merchants) {
+      for (const alias of merchantAliases(merchant.name)) known.add(alias);
+    }
+    for (const word of known) {
+      if (candidate.includes(word) || (candidate.length >= 2 && word.includes(candidate))) {
+        candidate = "";
+        break;
+      }
+    }
+    if (candidate) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
+/* ---------------- 模型回复校验 ---------------- */
+
+const QUOTED = /[「『《“"]([^」』》”"\n]{1,24})[」』》”"]/g;
+
+/** 回复里用引号括起来的店名候选 */
+export function quotedNames(reply: string): string[] {
+  const out: string[] = [];
+  for (const m of reply.matchAll(QUOTED)) {
+    const name = (m[1] ?? "").trim();
+    if (name) out.push(name);
+  }
+  return out;
+}
+
+/** 回复里用引号点到的名字，哪些不是真店（也不是词表里的词） */
+export function findFabricatedNames(
+  reply: string,
+  merchants: NamedMerchant[],
+  knownWords: string[],
+): string[] {
+  const known = new Set<string>(knownWords);
+  for (const merchant of merchants) {
+    for (const alias of merchantAliases(merchant.name)) known.add(alias);
+  }
+  const bad: string[] = [];
+  for (const name of quotedNames(reply)) {
+    let ok = false;
+    for (const word of known) {
+      if (word.length >= 2 && (name.includes(word) || word.includes(name))) {
+        ok = true;
+        break;
+      }
+    }
+    if (!ok) bad.push(name);
+  }
+  return bad;
+}
+
+const WRITE_CLAIM =
+  /(已(?:经)?(?:为你|帮你|给你|替你)?(?:成功)?(?:下单|付款|支付|订位|订座|预订|锁座|出票|订好)|订单已(?:提交|创建|生成)|(?:下单|付款|支付|预订|订位)成功)/;
+
+/** 模型回复声称「已下单 / 已付款 / 已订位」：商场只读，这种话一律不能原样给用户 */
+export function claimsWriteAction(reply: string): boolean {
+  return WRITE_CLAIM.test(reply);
+}
+
+/** 敏感串打码：连续 6 位以上数字（手机号 / 身份证 / 银行卡）→ ***，用于日志摘要 */
+export function maskSensitiveDigits(text: string): string {
+  return text.replace(/\d[\d\s-]{4,}\d/g, "***").replace(/\d{6,}/g, "***");
+}
+
+/** 日志用的问题摘要：打码 + 截 30 字 */
+export function summarizeQuestion(question: string, max = 30): string {
+  const masked = maskSensitiveDigits(question.replace(/\s+/g, " ").trim());
+  return masked.length > max ? `${masked.slice(0, max)}…` : masked;
+}
