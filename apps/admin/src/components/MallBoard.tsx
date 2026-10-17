@@ -38,6 +38,24 @@ type Merchant = {
 
 const AVATAR_OPTIONS = ["餐厅", "影院", "商场", "其他"] as const;
 
+/** C28d：批量导入预览里的一行 */
+type ImportPreviewRow = {
+  row: number;
+  status: "new" | "exists" | "error";
+  errors: string[];
+  error_messages: string[];
+  data: { name: string; floor: number | null; tags: string[]; external_url: string | null } | null;
+};
+
+type ImportSummary = { total: number; new: number; exists: number; error: number; created?: number };
+
+const IMPORT_MAX_ROWS = 100;
+const IMPORT_STATUS_LABEL: Record<ImportPreviewRow["status"], string> = {
+  new: "将新增",
+  exists: "已存在（跳过）",
+  error: "有错（不写入）",
+};
+
 function hoursToText(hours: Record<string, string> | null): string {
   if (!hours) {
     return "";
@@ -94,6 +112,13 @@ export function MallBoard() {
   const [newGenericUrl, setNewGenericUrl] = useState("https://example.com/");
   const [newGenericTags, setNewGenericTags] = useState("服装");
   const [creatingGeneric, setCreatingGeneric] = useState(false);
+
+  // C28d：批量导入
+  const [importText, setImportText] = useState("");
+  const [importRows, setImportRows] = useState<ImportPreviewRow[] | null>(null);
+  const [importSummary, setImportSummary] = useState<ImportSummary | null>(null);
+  const [importBusy, setImportBusy] = useState(false);
+  const [importMessage, setImportMessage] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<
     Record<
       string,
@@ -471,6 +496,85 @@ export function MallBoard() {
     }
   }
 
+  /** C28d：预览 / 确认共用；预览不写库，确认只写「将新增」的行 */
+  async function runImport(mode: "preview" | "confirm") {
+    if (!token) {
+      return;
+    }
+    if (!importText.trim()) {
+      setErrorMessage("请先粘贴要导入的表格");
+      return;
+    }
+    setImportBusy(true);
+    setErrorMessage(null);
+    setImportMessage(null);
+    try {
+      const response = await fetch(`/api/admin/mall/generic-merchants/import/${mode}`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify({ text: importText, ...(mallId ? { mall_id: mallId } : {}) }),
+      });
+      if (response.status === 401) {
+        clearStoredToken();
+        setToken(null);
+        setAuthNeeded(true);
+        setErrorMessage("口令错误或已失效，请重新输入");
+        return;
+      }
+      if (!response.ok) {
+        const body = (await response.json().catch(() => ({}))) as { error?: string };
+        setErrorMessage(
+          body.error === "too_many_rows"
+            ? `一次最多导入 ${IMPORT_MAX_ROWS} 行，请分批`
+            : body.error === "no_rows"
+              ? "没有读到任何行"
+              : "导入失败",
+        );
+        return;
+      }
+      const body = (await response.json()) as { summary: ImportSummary; rows: ImportPreviewRow[] };
+      setImportRows(body.rows);
+      setImportSummary(body.summary);
+      if (mode === "confirm") {
+        setImportMessage(
+          `已写入 ${body.summary.created ?? 0} 家；跳过已存在 ${body.summary.exists} 行；有错 ${body.summary.error} 行未写入`,
+        );
+        // 刷新入驻商家列表，让新店出现
+        await load(token);
+      }
+    } catch {
+      setErrorMessage("网络异常");
+    } finally {
+      setImportBusy(false);
+    }
+  }
+
+  async function exportGenericCsv() {
+    if (!token) {
+      return;
+    }
+    try {
+      const response = await fetch(
+        `/api/admin/mall/generic-merchants/export.csv${mallId ? `?mall_id=${mallId}` : ""}`,
+        { headers: { authorization: `Bearer ${token}` } },
+      );
+      if (!response.ok) {
+        setErrorMessage("导出失败");
+        return;
+      }
+      const text = await response.text();
+      const blob = new Blob([text], { type: "text/csv;charset=utf-8" });
+      const href = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = href;
+      link.download = "generic-merchants.csv";
+      link.click();
+      URL.revokeObjectURL(href);
+    } catch {
+      setErrorMessage("导出失败");
+    }
+  }
+
   async function createGenericMerchant() {
     if (!token || !newGenericName.trim()) {
       setErrorMessage("请填写店名");
@@ -696,6 +800,86 @@ export function MallBoard() {
             </button>
           </div>
         </div>
+      </section>
+
+      <section className="mt-8 space-y-3 rounded border border-zinc-800 bg-zinc-950/40 p-4" data-testid="import-section">
+        <h2 className="text-lg font-medium text-zinc-50">批量导入薄店家</h2>
+        <p className="text-xs text-zinc-500">
+          从表格里复制粘贴（也可以粘 CSV）。列：店名、楼层、标签（用「、」分隔）、简介、外链（可空，只许 http/https）。
+          一次最多 {IMPORT_MAX_ROWS} 行；只新增通用店家，不会改已有的餐厅、影院或店；同名店只会跳过，重复导入不会出现重复店。
+          先「预览」检查，再「确认写入」。
+        </p>
+        <textarea
+          className="h-40 w-full rounded border border-zinc-700 bg-zinc-900 px-3 py-2 font-mono text-xs text-zinc-50"
+          value={importText}
+          onChange={(e) => {
+            setImportText(e.target.value);
+            setImportRows(null);
+            setImportSummary(null);
+            setImportMessage(null);
+          }}
+          placeholder={"店名\t楼层\t标签\t简介\t外链\n示例鞋店\t2\t鞋靴、安静\t安静的小鞋店\thttps://example.com/shoes"}
+          aria-label="批量导入内容"
+        />
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            disabled={importBusy}
+            onClick={() => void runImport("preview")}
+            className="rounded bg-zinc-100 px-4 py-2 text-sm font-medium text-zinc-900 disabled:opacity-50"
+          >
+            预览
+          </button>
+          <button
+            type="button"
+            disabled={importBusy || !importSummary || importSummary.new === 0}
+            onClick={() => void runImport("confirm")}
+            className="rounded bg-emerald-500 px-4 py-2 text-sm font-medium text-zinc-950 disabled:opacity-40"
+          >
+            确认写入{importSummary ? `（${importSummary.new} 家）` : ""}
+          </button>
+          <button
+            type="button"
+            onClick={() => void exportGenericCsv()}
+            className="rounded border border-zinc-600 px-4 py-2 text-sm text-zinc-200"
+          >
+            导出当前通用店 CSV
+          </button>
+        </div>
+        {importSummary ? (
+          <p className="text-sm text-zinc-300" data-testid="import-summary">
+            共 {importSummary.total} 行：将新增 {importSummary.new}，已存在 {importSummary.exists}，有错 {importSummary.error}
+          </p>
+        ) : null}
+        {importMessage ? <p className="text-sm text-emerald-400">{importMessage}</p> : null}
+        {importRows ? (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs text-zinc-300">
+              <thead className="text-zinc-500">
+                <tr>
+                  <th className="px-2 py-1">行</th>
+                  <th className="px-2 py-1">店名</th>
+                  <th className="px-2 py-1">状态</th>
+                  <th className="px-2 py-1">说明</th>
+                </tr>
+              </thead>
+              <tbody>
+                {importRows.map((r) => (
+                  <tr
+                    key={r.row}
+                    className={r.status === "error" ? "bg-rose-950/40" : r.status === "exists" ? "bg-zinc-900" : ""}
+                    data-status={r.status}
+                  >
+                    <td className="px-2 py-1">{r.row}</td>
+                    <td className="px-2 py-1">{r.data?.name ?? "（空）"}</td>
+                    <td className="px-2 py-1">{IMPORT_STATUS_LABEL[r.status]}</td>
+                    <td className="px-2 py-1 text-rose-300">{r.error_messages.join("；")}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : null}
       </section>
 
         <h2 className="text-lg font-medium text-zinc-50">入驻商家</h2>
