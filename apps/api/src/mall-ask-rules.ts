@@ -179,8 +179,21 @@ const WRITE_CLAIM = new RegExp(
 const WRITE_INTENT = new RegExp(
   `(?:帮我|帮忙|给我|替我|麻烦|我要|我想|想|请)[^，。！？,.!?]{0,4}?(?:${WRITE_VERBS})|(?:${WRITE_VERBS})(?:一下|一张|两张|\\d+张|一个|个位|座位|位子|桌子)|^(?:${WRITE_VERBS})`,
 );
+/** 「想买 / 我要买 / 想订 / 买两张 / 订…位」这类没带完整动词词的购买意图 */
+const BUY_INTENT = new RegExp(
+  [
+    "(?:我?想要?|我要|要|帮我|帮忙|给我|替我|麻烦|请)(?:再|先)?订",
+    "^买(?:(?:一|两|二|三|四|\\d+|几)?(?:张|个|份|间|位|套))",
+    "^订[^，。！？,.!?]{0,20}(?:位|座|桌|票|房)",
+  ].join("|"),
+);
+/** 带「去哪层 / 在哪 / 哪家 / 吗」的是在问位置或有没有，属于纯查询，不拦 */
+const BUY_QUERY_HINT = /去哪|哪层|哪里|哪儿|在哪|几楼|哪家|哪个|怎么走|吗|有没有|有卖/;
+
 export function asksWriteAction(question: string): boolean {
-  return WRITE_INTENT.test(question.trim());
+  const q = question.trim();
+  if (WRITE_INTENT.test(q)) return true;
+  return BUY_INTENT.test(q) && !BUY_QUERY_HINT.test(q);
 }
 
 /** 按「字」数（emoji 等算一个字），不是 UTF-16 码元数 */

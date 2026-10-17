@@ -155,6 +155,47 @@ describe("回复侧：无「已」的写操作声称", () => {
   });
 });
 
+describe("购买意图硬拒（餐厅/影城无外链，想买/想订）", () => {
+  const askText = async (token: string, text: string) => {
+    const res = await app.inject({
+      method: "POST",
+      url: SEND(MALL_AGENT_ID),
+      headers: { authorization: `Bearer ${token}` },
+      payload: { message: { messageId: "m-1", role: "ROLE_USER", parts: [{ text }] } },
+    });
+    const body = res.json() as { message: { parts: Array<{ text?: string; data?: { merchants?: unknown[] } }> } };
+    return {
+      reply: body.message.parts.find((p) => p.text)?.text ?? "",
+      merchants: body.message.parts.find((p) => p.data)?.data?.merchants ?? [],
+    };
+  };
+
+  it("提问侧：想买/我要买/买一下/想订/我要订/买两张/订…位 都命中", () => {
+    for (const q of ["我想订示例日料今晚七点的位", "买两张电影票", "我想订个位", "我要订票", "订示例日料今晚七点的位"]) {
+      expect(asksWriteAction(q), q).toBe(true);
+    }
+  });
+
+  it("纯查询不误伤", () => {
+    for (const q of ["有卖衣服的吗", "买衣服去哪层", "哪里可以买衣服", "我想买衣服，去哪层比较好", "有没有卖电影周边的", "示例日料在哪"]) {
+      expect(asksWriteAction(q), q).toBe(false);
+    }
+  });
+
+  it("餐厅/影城：走固定话术，不调模型，不含链接/按钮暗示", async () => {
+    const c = await credential();
+    for (const q of ["我想订示例日料今晚七点的位", "买两张电影票"]) {
+      const before = fake.calls.length;
+      const { reply, merchants } = await askText(c.token, q);
+      expect(reply, q).toContain("这个我这边不办理，我没有找到这家店的小程序入口");
+      expect(reply, q).not.toContain("给你");
+      expect(reply, q).not.toMatch(/https?:\/\/|按钮|店卡/);
+      expect(merchants).toEqual([]);
+      expect(fake.calls.length, q).toBe(before);
+    }
+  });
+});
+
 describe("审查 2：无凭证洪水", () => {
   it("连发 401：日志行数不增长，超过 IP 上限后 429（也不写库）", async () => {
     const flood = makeApp({ ip: 10 });
