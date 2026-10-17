@@ -328,7 +328,8 @@ describe("拒绝话术：带商家小程序入口，不编造", () => {
     for (const q of ["帮我买示例服装的票", "帮我预定示例服装", "我想购买示例服装的裙子"]) {
       const { reply, merchants } = await askText(c.token, q);
       expect(reply, q).toContain("这个我这边不办理");
-      expect(reply, q).toContain("小程序入口");
+      expect(reply, q).toContain("给你商家的小程序入口");
+      expect(reply, q).not.toContain("没有找到");
       expect(reply, q).toContain(shop!.externalUrl!);
       expect(merchants).toEqual([]);
     }
@@ -347,8 +348,9 @@ describe("拒绝话术：带商家小程序入口，不编造", () => {
     const c = await credential();
     const { reply } = await askText(c.token, "帮我订位川味小馆");
     expect(reply).toContain("这个我这边不办理");
-    expect(reply).toContain("川味小馆");
-    expect(reply).toContain("我没有找到「川味小馆」这家店的小程序入口");
+    expect(reply).toContain("我没有找到这家店的小程序入口");
+    expect(reply).not.toContain("给你");
+    expect(reply).not.toContain("给你商家的小程序入口");
     expect(reply).not.toContain("店家自己的渠道");
     expect(reply).not.toMatch(/https?:\/\//);
   });
@@ -357,7 +359,8 @@ describe("拒绝话术：带商家小程序入口，不编造", () => {
     const c = await credential();
     const { reply } = await askText(c.token, "帮我订票");
     expect(reply).toContain("这个我这边不办理");
-    expect(reply).toContain("没有找到对应店家的小程序入口");
+    expect(reply).toContain("我没有找到这家店的小程序入口");
+    expect(reply).not.toContain("给你");
     expect(reply).not.toContain("店家自己的渠道");
     expect(reply).not.toMatch(/https?:\/\//);
   });

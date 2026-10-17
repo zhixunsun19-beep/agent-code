@@ -727,19 +727,21 @@ const WRITE_REFUSAL_HEAD = "这个我这边不办理";
 const WRITE_REFUSAL_TAIL = "我只能帮你搜店、介绍店和指路。";
 
 /**
- * 拒绝话术：问到了具体某家店 → 该店有外链就把外链带出来，没有就如实说没有；
- * 没问到具体店 → 说没有找到对应店家的小程序入口。外链只用库里登记的，绝不编造。
+ * 拒绝话术（我们只做连接，购买/预约/支付不管）：
+ * 有外链的店 → 「这个我这边不办理，给你商家的小程序入口：<外链>」；
+ * 没外链 / 没指明店 → 「这个我这边不办理，我没有找到这家店的小程序入口」（不含任何链接）。
+ * 外链只用库里登记的，绝不编造。
  */
 export function buildWriteRefusal(targets: Array<{ name: string; external_url: string | null }>): string {
-  if (targets.length === 0) {
-    return `${WRITE_REFUSAL_HEAD}，而且我没有找到对应店家的小程序入口。${WRITE_REFUSAL_TAIL}`;
+  const linked = targets.filter((m) => m.external_url).slice(0, 2);
+  if (linked.length === 0) {
+    return `${WRITE_REFUSAL_HEAD}，我没有找到这家店的小程序入口。${WRITE_REFUSAL_TAIL}`;
   }
-  const parts = targets.slice(0, 2).map((m) =>
-    m.external_url
-      ? `「${m.name}」的小程序入口：${m.external_url}`
-      : `我没有找到「${m.name}」这家店的小程序入口`,
-  );
-  return `${WRITE_REFUSAL_HEAD}，给你商家的小程序入口。${parts.join("；")}。${WRITE_REFUSAL_TAIL}`;
+  const body =
+    linked.length === 1
+      ? linked[0]!.external_url
+      : linked.map((m) => `「${m.name}」${m.external_url}`).join("；");
+  return `${WRITE_REFUSAL_HEAD}，给你商家的小程序入口：${body}。${WRITE_REFUSAL_TAIL}`;
 }
 
 function ownMallLabel(mallName: string): string {
