@@ -449,3 +449,25 @@ describe("拒绝话术：带商家小程序入口，不编造", () => {
     fake.script([]);
   });
 });
+
+describe("编码官复审 f1ab573 三个小点", () => {
+  it("想订/想预订 + 位座桌票房 一律硬拒，哪怕带「哪家/安静」", async () => {
+    const { asksWriteAction } = await import("../src/mall-ask-rules.js");
+    for (const q of ["我想订个位,哪家好", "想订个位,安静点的", "我想预订一张票,有没有", "想订个包间"]) {
+      expect(asksWriteAction(q), q).toBe(true);
+    }
+    expect(asksWriteAction("哪家衣服好看")).toBe(false);
+    expect(asksWriteAction("想买点首饰当礼物")).toBe(false);
+  });
+  it("回复侧「已帮你锁定座位 / 已预留」被拦", async () => {
+    const { claimsWriteAction } = await import("../src/mall-ask-rules.js");
+    expect(claimsWriteAction("已帮你锁定座位")).toBe(true);
+    expect(claimsWriteAction("座位已预留")).toBe(true);
+  });
+  it("「买好了吗 / 订好了没」是询问，不被当成办成", async () => {
+    const { claimsWriteAction } = await import("../src/mall-ask-rules.js");
+    expect(claimsWriteAction("你买好了吗")).toBe(false);
+    expect(claimsWriteAction("订好了没")).toBe(false);
+    expect(claimsWriteAction("已经订好了")).toBe(true);
+  });
+});
