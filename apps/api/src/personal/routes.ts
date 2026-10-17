@@ -185,7 +185,10 @@ export function registerPersonalRoutes(app: FastifyInstance, options: PersonalRo
         apiBaseUrl: options.apiBaseUrl,
         question,
         now: options.now?.(),
-        clientId: auth.client.id,
+        // 3002 入口所有人共用同一张服务端凭证：记忆分桶不能只看凭证，
+        // 否则任何人猜到会话标识就能读别人的上下文，也会互相挤占会话上限。
+        // 按「凭证 + 访问者 IP」分桶（每个访问者各自一份，各自 20 个会话上限）。
+        clientId: `personal:${auth.client.id}:${request.ip}`,
         sessionId: request.body.session_id ?? null,
       });
 

@@ -12,6 +12,8 @@ export const MALL_MEMORY_MAX_TURNS = 6;
 export const MALL_MEMORY_TTL_MS = 30 * 60 * 1000;
 /** 内存里最多同时记多少个会话（超了踢最久没动的） */
 export const MALL_MEMORY_MAX_SESSIONS = 500;
+/** 单个凭证最多占多少个会话（防止一个凭证把别人的会话挤掉） */
+export const MALL_MEMORY_MAX_SESSIONS_PER_CLIENT = 20;
 
 /** 会话标识：只收字母数字下划线横线，8~64 位（A2A 的 contextId 不透明，这里限制字符集防注入） */
 export const SESSION_ID_PATTERN = /^[A-Za-z0-9_-]{8,64}$/;
@@ -54,11 +56,13 @@ export function createMallSessionStore(options?: {
   now?: () => number;
   ttlMs?: number;
   maxSessions?: number;
+  maxSessionsPerClient?: number;
   maxTurns?: number;
 }): MallSessionStore {
   const now = options?.now ?? (() => Date.now());
   const ttlMs = options?.ttlMs ?? MALL_MEMORY_TTL_MS;
   const maxSessions = options?.maxSessions ?? MALL_MEMORY_MAX_SESSIONS;
+  const maxPerClient = options?.maxSessionsPerClient ?? MALL_MEMORY_MAX_SESSIONS_PER_CLIENT;
   const maxTurns = options?.maxTurns ?? MALL_MEMORY_MAX_TURNS;
   const sessions = new Map<string, MallSession>();
 
@@ -99,6 +103,19 @@ export function createMallSessionStore(options?: {
         focusId: focusId === undefined ? (existing?.focusId ?? null) : focusId,
         lastAt: t,
       });
+      // 单凭证上限：只淘汰这个凭证自己最旧的会话，不动别人的
+      const prefix = `${clientId}\u0000`;
+      let own = 0;
+      for (const k of sessions.keys()) if (k.startsWith(prefix)) own += 1;
+      if (own > maxPerClient) {
+        for (const k of sessions.keys()) {
+          if (own <= maxPerClient) break;
+          if (k.startsWith(prefix) && k !== key) {
+            sessions.delete(k);
+            own -= 1;
+          }
+        }
+      }
       while (sessions.size > maxSessions) {
         const oldest = sessions.keys().next().value;
         if (oldest === undefined) break;
