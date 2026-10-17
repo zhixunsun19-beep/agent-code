@@ -7,7 +7,7 @@
 import path from "node:path";
 
 import { createFakeChatModel } from "@agent-code/agent-core";
-import { createDb, externalCalls, externalClients } from "@agent-code/db";
+import { createDb, externalCalls, externalClients, genericMerchants } from "@agent-code/db";
 import { count, eq, isNull } from "drizzle-orm";
 import { config } from "dotenv";
 import { afterAll, describe, expect, it } from "vitest";
@@ -114,7 +114,7 @@ describe("审查 1：写操作拒绝词", () => {
       expect(res.statusCode, q).toBe(200);
       const body = res.json() as { message: { parts: Array<{ text?: string; data?: { merchants?: unknown[] } }> } };
       const reply = body.message.parts.find((p) => p.text)?.text ?? "";
-      expect(reply, q).toMatch(/不能代你/);
+      expect(reply, q).toMatch(/不办理/);
       expect(body.message.parts.find((p) => p.data)?.data?.merchants ?? [], q).toEqual([]);
       expect(fake.calls.length, `${q} 不该调模型`).toBe(before);
     }
@@ -289,5 +289,74 @@ describe("审查 7：个人入口（3002）按访问者隔离会话", () => {
     } finally {
       await personal.close();
     }
+  });
+});
+
+describe("拒绝话术：带商家小程序入口，不编造", () => {
+  const askText = async (token: string, text: string, contextId?: string) => {
+    const res = await app.inject({
+      method: "POST",
+      url: SEND(MALL_AGENT_ID),
+      headers: { authorization: `Bearer ${token}` },
+      payload: { message: { messageId: "m-1", role: "ROLE_USER", ...(contextId ? { contextId } : {}), parts: [{ text }] } },
+    });
+    const body = res.json() as { message: { contextId: string; parts: Array<{ text?: string; data?: { merchants?: unknown[] } }> } };
+    return {
+      reply: body.message.parts.find((p) => p.text)?.text ?? "",
+      merchants: body.message.parts.find((p) => p.data)?.data?.merchants ?? [],
+      contextId: body.message.contextId,
+    };
+  };
+
+  it("被拒的是有外链的店：回复里带出库里登记的那条外链", async () => {
+    const c = await credential();
+    const [shop] = await db.select().from(genericMerchants).where(eq(genericMerchants.name, "示例服装"));
+    expect(shop?.externalUrl).toMatch(/^https?:\/\//);
+    for (const q of ["帮我买示例服装的票", "帮我预定示例服装", "我想购买示例服装的裙子"]) {
+      const { reply, merchants } = await askText(c.token, q);
+      expect(reply, q).toContain("这个我这边不办理");
+      expect(reply, q).toContain("小程序入口");
+      expect(reply, q).toContain(shop!.externalUrl!);
+      expect(merchants).toEqual([]);
+    }
+  });
+
+  it("追问式：先问到某家店，再说「那家帮我预定」→ 带出那家的外链", async () => {
+    const c = await credential();
+    const [shop] = await db.select().from(genericMerchants).where(eq(genericMerchants.name, "示例服装"));
+    const first = await askText(c.token, "有没有安静的服装店");
+    const second = await askText(c.token, "那家帮我预定", first.contextId);
+    expect(second.reply).toContain("这个我这边不办理");
+    expect(second.reply).toContain(shop!.externalUrl!);
+  });
+
+  it("被拒的是没有外链的店（餐厅）：明确说没找到小程序入口，回复里没有任何链接", async () => {
+    const c = await credential();
+    const { reply } = await askText(c.token, "帮我订位川味小馆");
+    expect(reply).toContain("这个我这边不办理");
+    expect(reply).toContain("川味小馆");
+    expect(reply).toContain("我没有找到「川味小馆」这家店的小程序入口");
+    expect(reply).not.toContain("店家自己的渠道");
+    expect(reply).not.toMatch(/https?:\/\//);
+  });
+
+  it("没说是哪家店：说没找到小程序入口，不编任何链接", async () => {
+    const c = await credential();
+    const { reply } = await askText(c.token, "帮我订票");
+    expect(reply).toContain("这个我这边不办理");
+    expect(reply).toContain("没有找到对应店家的小程序入口");
+    expect(reply).not.toContain("店家自己的渠道");
+    expect(reply).not.toMatch(/https?:\/\//);
+  });
+
+  it("模型回复里声称「已帮你预定」被替换时，同样按被问到的店带外链", async () => {
+    const c = await credential();
+    const [shop] = await db.select().from(genericMerchants).where(eq(genericMerchants.name, "示例服装"));
+    fake.script([{ content: "好的，已帮你预定了示例服装。" }]);
+    const { reply } = await askText(c.token, "示例服装怎么样");
+    expect(reply).not.toContain("已帮你预定");
+    expect(reply).toContain("这个我这边不办理");
+    expect(reply).toContain(shop!.externalUrl!);
+    fake.script([]);
   });
 });

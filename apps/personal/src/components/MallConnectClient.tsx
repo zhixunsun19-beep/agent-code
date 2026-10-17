@@ -174,7 +174,7 @@ export function MallConnectClient() {
           <div>
             <h1 className="text-xl font-semibold tracking-tight">跟商场聊聊</h1>
             <p className="text-sm text-neutral-500">
-              连接优先演示：你只问商场，商场搜店并带回店卡与外链。不代下单、不付款。
+              连接优先演示：你只问商场，商场搜店并带回店卡与外链。办理请到商家自己的小程序入口。
             </p>
           </div>
         </div>

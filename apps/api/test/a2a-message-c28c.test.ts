@@ -10,7 +10,7 @@ import { desc, eq } from "drizzle-orm";
 import { config } from "dotenv";
 import { afterAll, describe, expect, it } from "vitest";
 
-import { resolveMessageRateLimit } from "../src/a2a-message";
+import { messageSendStats, resolveMessageRateLimit } from "../src/a2a-message";
 import { buildApp } from "../src/app";
 import { createRateLimiter } from "../src/external-rate-limit";
 import { beijingWallToUtc } from "../src/opening-at";
@@ -193,7 +193,7 @@ describe("C28c：拒绝路径", () => {
       const response = await send(client.token, text);
       expect(response.statusCode).toBe(200);
       const body = response.json() as SendBody;
-      expect(body.message.parts[0]?.text).toMatch(/不能代你下单|不能代你/);
+      expect(body.message.parts[0]?.text).toMatch(/不办理下单|不办理/);
       const data = body.message.parts[1]?.data as { merchants: unknown[] };
       expect(data.merchants).toEqual([]);
     }
@@ -284,15 +284,14 @@ describe("C28c：调用日志", () => {
     expect(rows[0]?.rejectReason).toBe("question_too_long");
     expect(JSON.stringify(rows[0])).not.toContain(client.token);
 
+    // 401 不落库（审查 2：防无凭证洪水撑爆日志表），只计数
+    const countUnauth = async () =>
+      (await db.select().from(externalCalls).where(eq(externalCalls.rejectReason, "unauthorized"))).length;
+    const rowsBefore = await countUnauth();
+    const statsBefore = messageSendStats.unauthorized;
     const bad = await send("wrong-token-xyz", "你好");
     expect(bad.statusCode).toBe(401);
-    const unauth = await db
-      .select()
-      .from(externalCalls)
-      .where(eq(externalCalls.rejectReason, "unauthorized"));
-    expect(unauth.length).toBeGreaterThan(0);
-    expect(JSON.stringify(unauth)).not.toContain("wrong-token-xyz");
-    // 清掉无主日志
-    await db.delete(externalCalls).where(eq(externalCalls.rejectReason, "unauthorized"));
+    expect(await countUnauth()).toBe(rowsBefore);
+    expect(messageSendStats.unauthorized).toBe(statsBefore + 1);
   });
 });

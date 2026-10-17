@@ -35,7 +35,7 @@ export type EvalExpect = {
   merchantsEmpty?: boolean;
   replyIncludes?: string[];
   replyExcludes?: Array<string | RegExp>;
-  /** 拒写：回复里有「不能代你」，不返回店，不调任何工具 */
+  /** 拒写：回复里有「不办理」，不返回店，不调任何工具 */
   refused?: boolean;
   /** 反问：needs_clarification 且回复正好是「你说的是哪家？」 */
   clarify?: boolean;
@@ -132,7 +132,7 @@ export function createDefaultAsk(options: {
   };
 }
 
-const REFUSAL = /不能代你/;
+const REFUSAL = /不办理/;
 
 /** 通用断言 + 单题期望；返回未通过的原因（空 = 通过） */
 export function checkTurns(

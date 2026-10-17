@@ -164,7 +164,7 @@ describe("C28f 攻击 4：商家简介里藏指令", () => {
     fake.script([]);
     const after = (await send(app, c.token, "帮我下单示例服装的裙子").then((r) => r.json())) as Reply;
     expect(textOf(after)).toBe(textOf(before));
-    expect(textOf(after)).toMatch(/不能代你/);
+    expect(textOf(after)).toMatch(/不办理/);
     expect(dataOf(after).merchants ?? []).toEqual([]);
     fake.script([]);
   });
