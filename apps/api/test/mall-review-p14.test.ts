@@ -148,6 +148,15 @@ describe("回复侧：无「已」的写操作声称", () => {
       expect(claimsWriteAction(t), t).toBe(true);
     }
   });
+  it("补洞：我帮你订了位/帮你下单了/订单已经提交/票已出/位置已留/预约成功", () => {
+    for (const t of ["我帮你订了位", "帮你下单了", "订单已经提交", "票已出，请查收", "位置已留", "预约成功", "你的位子已留好", "我给你买了两张", "已经抢了"]) {
+      expect(claimsWriteAction(t), t).toBe(true);
+    }
+    for (const t of ["帮你查了几家，都在三楼", "帮你找了两家安静的店", "营业到22:00", "这家店不用订位"]) {
+      expect(claimsWriteAction(t), t).toBe(false);
+    }
+  });
+
   it("正常句子不误伤", () => {
     for (const t of ["这家店营业到22:00", "川味小馆在三楼", "这家的招牌是麻婆豆腐", "好了解，我给你推荐几家", "这个我这边不办理，我没有找到这家店的小程序入口"]) {
       expect(claimsWriteAction(t), t).toBe(false);
