@@ -55,6 +55,8 @@ export type ImportRowResult = {
   status: ImportRowStatus;
   errors: string[];
   error_messages: string[];
+  /** 用户填的店名原样（去首尾空白、最多 100 字）；出错行 data 为空时界面靠它显示店名 */
+  input_name: string;
   data: ImportRowData | null;
 };
 
@@ -271,6 +273,12 @@ export type ExistingShops = {
   byName: Map<string, "generic" | "restaurant" | "cinema">;
 };
 
+/** 出错行也要看得见用户填的店名：去控制字符、截 100 字 */
+function displayInputName(value: unknown): string {
+  const text = typeof value === "string" ? value.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, " ").trim() : "";
+  return [...text].slice(0, 100).join("");
+}
+
 /** 逐行分类：error / exists（已有 generic，跳过）/ new（会写入） */
 export function classifyRows(inputs: ImportRowInput[], existing: ExistingShops): ImportRowResult[] {
   const seen = new Set<string>();
@@ -281,6 +289,7 @@ export function classifyRows(inputs: ImportRowInput[], existing: ExistingShops):
       status: "new",
       errors: [...errors],
       error_messages: [],
+      input_name: displayInputName(input.name),
       data,
     };
     if (data) {

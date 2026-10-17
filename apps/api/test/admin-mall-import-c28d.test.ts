@@ -308,3 +308,17 @@ describe("C28d：导出 CSV", () => {
     expect(summary.exists).toBeGreaterThanOrEqual(10);
   });
 });
+
+describe("C28d：出错行也显示用户填的店名", () => {
+  it("外链是 javascript: 的行，预览里 input_name 是用户填的店名；店名为空才是空", async () => {
+    const text = [
+      "店名\t楼层\t标签\t简介\t外链",
+      `${PREFIX}坏链接店\t2\t服装\t外链有毒\tjavascript:alert(1)`,
+      "\t2\t服装\t没有店名\thttps://example.com/x",
+    ].join("\n");
+    const preview = await post("preview", { text });
+    const rows = (preview.json() as { rows: Array<{ status: string; input_name: string; data: unknown }> }).rows;
+    expect(rows[0]).toMatchObject({ status: "error", input_name: `${PREFIX}坏链接店`, data: null });
+    expect(rows[1]).toMatchObject({ status: "error", input_name: "" });
+  });
+});

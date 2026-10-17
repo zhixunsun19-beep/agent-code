@@ -24,6 +24,7 @@ const previewRows = [
     status: "error",
     errors: ["external_url_invalid"],
     error_messages: ["外链只允许 http / https"],
+    input_name: "坏链接店",
     data: null,
   },
   { row: 3, status: "exists", errors: [], error_messages: [], data: { name: "示例服装", floor: 2, tags: [], external_url: null } },
@@ -78,6 +79,8 @@ describe("C28d：后台批量导入界面", () => {
     const table = screen.getByRole("table");
     const errorRow = table.querySelector('tr[data-status="error"]') as HTMLElement;
     expect(within(errorRow).getByText("外链只允许 http / https")).toBeTruthy();
+    expect(within(errorRow).getByText("坏链接店")).toBeTruthy();
+    expect(errorRow.textContent).not.toContain("（空）");
     expect(table.querySelector('tr[data-status="exists"]')).toBeTruthy();
     expect(calls[0]?.url).toBe("/api/admin/mall/generic-merchants/import/preview");
 

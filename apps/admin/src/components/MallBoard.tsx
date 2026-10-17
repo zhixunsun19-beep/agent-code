@@ -44,6 +44,7 @@ type ImportPreviewRow = {
   status: "new" | "exists" | "error";
   errors: string[];
   error_messages: string[];
+  input_name?: string;
   data: { name: string; floor: number | null; tags: string[]; external_url: string | null } | null;
 };
 
@@ -871,7 +872,7 @@ export function MallBoard() {
                     data-status={r.status}
                   >
                     <td className="px-2 py-1">{r.row}</td>
-                    <td className="px-2 py-1">{r.data?.name ?? "（空）"}</td>
+                    <td className="px-2 py-1">{r.data?.name ?? (r.input_name ? r.input_name : "（空）")}</td>
                     <td className="px-2 py-1">{IMPORT_STATUS_LABEL[r.status]}</td>
                     <td className="px-2 py-1 text-rose-300">{r.error_messages.join("；")}</td>
                   </tr>
