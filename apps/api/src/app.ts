@@ -5,6 +5,7 @@ import addFormats from "ajv-formats";
 import Fastify from "fastify";
 
 import { createAgentActivityTracker, type AgentActivityTracker } from "./agent-activity";
+import { registerMessageSendRoute } from "./a2a-message";
 import { registerAgentStatusRoutes } from "./agent-status";
 import { registerAdminRoutes } from "./admin";
 import { registerAgentCardRoutes } from "./agent-card";
@@ -40,6 +41,8 @@ export type BuildAppOptions = {
   chatModel?: ChatModel;
   /** 外部能力限流器（测试可注入更小限额） */
   externalRateLimiter?: RateLimiter;
+  /** C28c：商场 message:send 的限流器（测试可注入；默认每凭证每分钟 30 次，环境变量 MALL_MESSAGE_RATE_LIMIT 可改） */
+  messageRateLimiter?: RateLimiter;
   /** 外部能力可注入时钟 */
   externalNow?: () => Date;
   /** C26c：头像状态接口的限流器 / 活动记录（测试可注入） */
@@ -157,6 +160,14 @@ export function buildApp(options: BuildAppOptions = {}) {
       apiBaseUrl: options.apiBaseUrl ?? DEFAULT_API_BASE_URL,
       rateLimiter: options.externalRateLimiter,
       now: options.externalNow,
+    });
+    registerMessageSendRoute(app, {
+      db: options.db,
+      chatModel: options.chatModel ?? createFakeChatModel(),
+      apiBaseUrl: options.apiBaseUrl ?? DEFAULT_API_BASE_URL,
+      rateLimiter: options.messageRateLimiter,
+      now: options.externalNow,
+      activity: agentActivity,
     });
     registerReservationConfirmRoutes(app, {
       db: options.db,

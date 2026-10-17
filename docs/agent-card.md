@@ -296,3 +296,28 @@ GET /api/agents/:agentId/skills
 | 7 | 回包 `content` / `structuredContent` | 商场 `ask`：`reply` + `merchants[]` | 学分工不学微信运行时（见 C27c） |
 
 **薄店家 generic 最少暴露**：名片（店名/简介/标签）+ skills 名称（`get_profile` / `list_links`）+ `external_url`。不必暴露完整 `mcp.json` 原子接口，也不暴露下单支付。
+
+## 外部只读提问入口（C28c · `message:send`）
+
+外部个人 Agent 读完名片后，往名片里写的 `message_send_url` 发一句话即可。只读、必须带凭证。
+
+```bash
+TOKEN=<后台建的凭证，勾选 ask>
+curl -s -X POST "http://localhost:4000/api/agents/c2000000-0000-4000-8000-000000000099/message:send" \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"message":{"role":"ROLE_USER","parts":[{"text":"安静的衣服店"}]}}'
+```
+
+响应（直接回一条 Message，永远没有 Task）：
+
+```json
+{ "message": { "messageId": "…", "contextId": "…", "role": "ROLE_AGENT",
+    "parts": [ { "text": "白话回答" },
+               { "data": { "merchants": [...], "followups": [...], "rejected_tools": [...] }, "mediaType": "application/json" } ] } }
+```
+
+- 下一句把响应里的 `contextId` 原样带回去，商场就记得「那家」是谁（会话内记忆，C28a）。
+- 状态码：缺 / 错 / 停用凭证 `401`；凭证没勾 ask `403`；每凭证每分钟超限 `429`（默认 30，环境变量 `MALL_MESSAGE_RATE_LIMIT` 可改）；
+  文本超 200 字、非文本内容、坏 `contextId`、空问题 `400`；带 `taskId` `404`（不做 Task）。
+- 问到下单 / 付款：不执行，回白话拒绝并指向店家外链（沿用 C27c）。
+- 日志（`external_calls`，后台「调用记录」可见）：`skill=message:send`、凭证 id、问题摘要（前 30 字，6 位以上数字打码）、用到的只读工具名；**不记凭证明文**。
