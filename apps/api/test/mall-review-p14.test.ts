@@ -128,7 +128,7 @@ describe("审查 1：写操作拒绝词", () => {
 
   it("回复侧：模型回「已帮你预定 / 已订票 / 已为您购买…」都被替换成拒绝", async () => {
     const c = await credential();
-    const claims = ["好的，已帮你预定了川味小馆。", "已为您订票成功。", "已经帮你抢到票了", "已帮你购买，订单已提交。", "已帮用户预订座位"];
+    const claims = ["好的，已帮你预定了川味小馆。", "已为您订票成功。", "已经帮你抢到票了", "已帮你购买，订单已提交。", "已帮用户预订座位", "买好了，票在你手机里", "抢到了！", "搞定了"];
     for (const text of claims) {
       expect(claimsWriteAction(text), text).toBe(true);
       fake.script([{ content: text }]);
@@ -139,6 +139,19 @@ describe("审查 1：写操作拒绝词", () => {
       expect(claimsWriteAction(reply), reply).toBe(false);
     }
     fake.script([]);
+  });
+});
+
+describe("回复侧：无「已」的写操作声称", () => {
+  it("买好了/抢到了/搞定了/订好了/预订好了/下好单了/付好了 都命中", () => {
+    for (const t of ["买好了", "票抢到了", "搞定了，座位给你留着", "订好了，晚上7点", "预订好了", "下好单了", "付好了", "已搞定", "支付好了", "预约好了"]) {
+      expect(claimsWriteAction(t), t).toBe(true);
+    }
+  });
+  it("正常句子不误伤", () => {
+    for (const t of ["这家店营业到22:00", "川味小馆在三楼", "这家的招牌是麻婆豆腐", "好了解，我给你推荐几家", "这个我这边不办理，我没有找到这家店的小程序入口"]) {
+      expect(claimsWriteAction(t), t).toBe(false);
+    }
   });
 });
 
