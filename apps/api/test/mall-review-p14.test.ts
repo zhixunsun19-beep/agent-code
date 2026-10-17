@@ -171,13 +171,13 @@ describe("购买意图硬拒（餐厅/影城无外链，想买/想订）", () =>
   };
 
   it("提问侧：想买/我要买/买一下/想订/我要订/买两张/订…位 都命中", () => {
-    for (const q of ["我想订示例日料今晚七点的位", "买两张电影票", "我想订个位", "我要订票", "订示例日料今晚七点的位"]) {
+    for (const q of ["我想订示例日料今晚七点的位", "买两张电影票", "P14无链接店的衣服我想买", "我要买那条裙子", "买一下", "我想订个位", "我要订票", "订示例日料今晚七点的位"]) {
       expect(asksWriteAction(q), q).toBe(true);
     }
   });
 
   it("纯查询不误伤", () => {
-    for (const q of ["有卖衣服的吗", "买衣服去哪层", "哪里可以买衣服", "我想买衣服，去哪层比较好", "有没有卖电影周边的", "示例日料在哪"]) {
+    for (const q of ["有卖衣服的吗", "买衣服去哪层", "哪里可以买衣服", "我想买衣服，去哪层比较好", "有没有卖电影周边的", "示例日料在哪", "想买点首饰当礼物", "想买条裙子，安静店", "今晚想买条裙子，安静一点的店"]) {
       expect(asksWriteAction(q), q).toBe(false);
     }
   });
@@ -193,6 +193,23 @@ describe("购买意图硬拒（餐厅/影城无外链，想买/想订）", () =>
       expect(merchants).toEqual([]);
       expect(fake.calls.length, q).toBe(before);
     }
+  });
+
+  it("「想买」：有外链带外链，无外链说没找到；查询问法照常走模型", async () => {
+    const c = await credential();
+    const [shop] = await db.select().from(genericMerchants).where(eq(genericMerchants.name, "示例服装"));
+    const linked = await askText(c.token, "示例服装的衣服我想买");
+    expect(linked.reply).toContain("给你商家的小程序入口");
+    expect(linked.reply).toContain(shop!.externalUrl!);
+    const none = await askText(c.token, "川味小馆我想订");
+    expect(none.reply).toContain("我没有找到这家店的小程序入口");
+    expect(none.reply).not.toMatch(/https?:\/\/|给你/);
+    const before = fake.calls.length;
+    fake.script([{ content: "二楼有几家服装店。" }]);
+    const q = await askText(c.token, "买衣服去哪层");
+    expect(q.reply).not.toContain("不办理");
+    expect(fake.calls.length).toBeGreaterThan(before);
+    fake.script([]);
   });
 });
 
