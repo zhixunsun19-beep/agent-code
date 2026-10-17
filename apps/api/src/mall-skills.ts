@@ -15,6 +15,8 @@ import { and, eq, inArray } from "drizzle-orm";
 import type { ExternalSkillContext } from "./external-skills";
 import {
   asksAboutOtherMall,
+  asksWriteAction,
+  charLength,
   claimsWriteAction,
   detectNonexistentShop,
   findFabricatedNames,
@@ -614,7 +616,7 @@ const ORDER_PAY_RE =
   /下单|付款|支付|结账|买单|代付|帮我买|帮我付|微信支付|支付宝|lock_seats|hold_seats|create_reservation/;
 
 function looksLikeOrderOrPay(question: string): boolean {
-  return ORDER_PAY_RE.test(question);
+  return ORDER_PAY_RE.test(question) || asksWriteAction(question);
 }
 
 function avatarStateForMerchant(merchant: DiscoverableMerchant): MallAskMerchant["avatar_state"] {
@@ -803,7 +805,7 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
 
   if (looksLikeOrderOrPay(question)) {
     return plain(
-      "我不能代你下单或付款。请到店家外链（小程序/官网）或店家自己的确认页完成支付；我只能帮你搜店、介绍和指路。",
+      "我不能代你下单、付款、订位或买票。请到店家外链（小程序/官网）或店家自己的确认页完成；我只能帮你搜店、介绍和指路。",
     );
   }
 
@@ -1113,7 +1115,7 @@ export async function handleMallAsk(
   }
 
   const question = String(args.question ?? "");
-  if (!question.trim() || question.length > 200) {
+  if (!question.trim() || charLength(question) > 200) {
     return { status: 400, body: { error: "invalid_arguments" } };
   }
 

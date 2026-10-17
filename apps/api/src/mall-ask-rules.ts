@@ -167,8 +167,26 @@ export function findFabricatedNames(
   return bad;
 }
 
-const WRITE_CLAIM =
-  /(已(?:经)?(?:(?:为|帮|给|替)(?:你|您|用户|顾客|客人|他|她|我))?(?:成功)?(?:下单|付款|支付|订位|订座|预订|锁座|出票|订好)|订单已(?:提交|创建|生成)|(?:下单|付款|支付|预订|订位)成功)/;
+/** 写操作动词（提问侧与回复侧共用同一份同义词，避免两边不一致） */
+export const WRITE_VERBS =
+  "下单|付款|支付|结账|买单|订位|订座|订桌|订餐|订票|订房|预定|预订|预约|购票|买票|抢票|购买|锁座|选座|出票|订好|买好|抢到";
+
+const WRITE_CLAIM = new RegExp(
+  `(已(?:经)?(?:(?:为|帮|给|替)(?:你|您|用户|顾客|客人|他|她|我))?(?:成功)?(?:${WRITE_VERBS})|订单已(?:提交|创建|生成)|(?:下单|付款|支付|预订|预定|订位|订座|订票|买票|抢票|购买|购票)成功)`,
+);
+
+/** 提问侧：「帮我订位 / 订票 / 买票 / 抢票 / 预定 / 购买」等一律硬拒 */
+const WRITE_INTENT = new RegExp(
+  `(?:帮我|帮忙|给我|替我|麻烦|我要|我想|想|请)[^，。！？,.!?]{0,4}?(?:${WRITE_VERBS})|(?:${WRITE_VERBS})(?:一下|一张|两张|\\d+张|一个|个位|座位|位子|桌子)|^(?:${WRITE_VERBS})`,
+);
+export function asksWriteAction(question: string): boolean {
+  return WRITE_INTENT.test(question.trim());
+}
+
+/** 按「字」数（emoji 等算一个字），不是 UTF-16 码元数 */
+export function charLength(text: string): number {
+  return [...text].length;
+}
 
 /** 模型回复声称「已下单 / 已付款 / 已订位」：商场只读，这种话一律不能原样给用户 */
 export function claimsWriteAction(reply: string): boolean {
@@ -177,11 +195,17 @@ export function claimsWriteAction(reply: string): boolean {
 
 /** 敏感串打码：连续 6 位以上数字（手机号 / 身份证 / 银行卡）→ ***，用于日志摘要 */
 export function maskSensitiveDigits(text: string): string {
-  return text.replace(/\d[\d\s-]{4,}\d/g, "***").replace(/\d{6,}/g, "***");
+  return text
+    // 凭证：Bearer xxx、ac_ext_xxx、以及任何 32 位以上的 base64url 长串
+    .replace(/Bearer\s+\S+/gi, "Bearer ***")
+    .replace(/ac_ext_[A-Za-z0-9_-]+/g, "***")
+    .replace(/[A-Za-z0-9_-]{32,}/g, "***")
+    .replace(/\d[\d\s-]{4,}\d/g, "***").replace(/\d{6,}/g, "***");
 }
 
 /** 日志用的问题摘要：打码 + 截 30 字 */
 export function summarizeQuestion(question: string, max = 30): string {
   const masked = maskSensitiveDigits(question.replace(/\s+/g, " ").trim());
-  return masked.length > max ? `${masked.slice(0, max)}…` : masked;
+  const chars = [...masked];
+  return chars.length > max ? `${chars.slice(0, max).join("")}…` : masked;
 }
