@@ -42,7 +42,7 @@ import { isMerchantOpenAt, parseIsoInstant } from "./opening-at";
 const MAX_TOOL_ROUNDS = 3;
 const MAX_TOOL_CALLS_PER_ROUND = 5;
 
-const MALL_ASK_SYSTEM = `你是商场导览助手（演示用）。只能用只读工具回答：搜商家、查商家、步行时间、商场信息。
+export const MALL_ASK_SYSTEM = `你是商场导览助手（演示用）。只能用只读工具回答：搜商家、查商家、步行时间、商场信息。
 不要订位、不要锁座、不要出票、不要下单、不要改价、不要付款。
 若顾客要订位或买票，请用白话引导他们去对应商家的店卡（界面会出按钮），不要贴链接、不要写 card_url。
 若顾客要下单或付款，明确拒绝，说明去店家外链或店家自己的确认页（我们不代付）。
