@@ -127,6 +127,25 @@ export function registerPersonalRoutes(app: FastifyInstance, options: PersonalRo
 
 
   /**
+   * C29b：连接页发现商场 Card。服务端转发 `/.well-known/agent-card.json`，
+   * 失败明确返回，不静默改走内部捷径。
+   */
+  app.get("/api/personal/mall-card", async (_request, reply) => {
+    const cardRes = await app.inject({
+      method: "GET",
+      url: "/.well-known/agent-card.json",
+    });
+    if (cardRes.statusCode !== 200) {
+      reply.code(cardRes.statusCode === 404 ? 404 : 502).send({
+        error: "mall_card_unavailable",
+        message: "商场名片暂时读不到，没有改走内部捷径",
+      });
+      return;
+    }
+    reply.send(cardRes.json());
+  });
+
+  /**
    * C29a：个人演示主路径 —— 同源 BFF 转发到商场 `POST …/message:send`。
    * 禁止再直接 runMallAsk；鉴权 / 限流 / skill=message:send 日志都走 C28c。
    */

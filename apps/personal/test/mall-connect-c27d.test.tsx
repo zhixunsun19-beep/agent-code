@@ -28,4 +28,14 @@ describe("C27d personal 主路径", () => {
     expect(connect).toContain("新开对话");
     expect(connect).toContain("startNewConversation");
   });
+
+  it("C29b：加载时发现 Card，失败明确提示，不静默退回内部捷径", () => {
+    const connect = readFileSync(path.join(root, "src/components/MallConnectClient.tsx"), "utf8");
+    expect(connect).toContain("/.well-known/agent-card.json");
+    expect(connect).toContain("/api/personal/mall-card");
+    expect(connect).toContain("没有改走内部捷径");
+    expect(connect).not.toContain("runMallAsk");
+    const nextConfig = readFileSync(path.join(root, "next.config.ts"), "utf8");
+    expect(nextConfig).toContain("/.well-known/agent-card.json");
+  });
 });

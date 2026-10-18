@@ -78,6 +78,23 @@ type A2aCard = {
   merchants: unknown[];
 };
 
+describe("C29b：3002 发现商场 Card", () => {
+  it("GET /api/personal/mall-card 与 /.well-known/agent-card.json 一致，提问入口对得上 message:send", async () => {
+    const wellKnown = await app.inject({ method: "GET", url: "/.well-known/agent-card.json" });
+    const proxied = await app.inject({ method: "GET", url: "/api/personal/mall-card" });
+    expect(proxied.statusCode).toBe(200);
+    expect(proxied.json()).toEqual(wellKnown.json());
+    const card = proxied.json() as {
+      name: string;
+      skills: Array<{ id: string; readonly?: boolean }>;
+      message_send_url: string;
+    };
+    expect(card.name.length).toBeGreaterThan(0);
+    expect(card.skills.some((s) => s.id === "ask" && s.readonly !== false)).toBe(true);
+    expect(card.message_send_url).toBe(`${API_BASE}/api/agents/${MALL_AGENT_ID}/message:send`);
+  });
+});
+
 describe("C28b：/.well-known/agent-card.json", () => {
   it("返回商场名片，A2A 必填字段齐全", async () => {
     const response = await app.inject({ method: "GET", url: "/.well-known/agent-card.json" });
