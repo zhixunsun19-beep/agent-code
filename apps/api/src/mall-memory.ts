@@ -233,6 +233,11 @@ export function asksShopProfile(text: string): boolean {
   return /(简介|小程序|外链|详情|名片|链接|官网|入口)/.test(text);
 }
 
+/** 对比多家薄店（C31b）：应对最多 3 家 generic 各调 ask_shop_agent */
+export function asksCompareShops(text: string): boolean {
+  return /(对比|比较|哪家更|哪个更|谁有小程序|这两家|这几家|服装和首饰)/.test(text);
+}
+
 export type Reference =
   | { kind: "none" }
   /** 那家 / 这家 / 它 / 刚才那家 */

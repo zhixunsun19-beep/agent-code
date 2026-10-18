@@ -27,6 +27,7 @@ import {
   summarizeQuestion,
 } from "./mall-ask-rules";
 import {
+  asksCompareShops,
   asksFloor,
   asksHours,
   asksShopProfile,
@@ -481,6 +482,67 @@ export async function handleAskShopAgent(
       merchant: { ...merchant, external_url: url, description: shop.reply },
     },
   };
+}
+
+export type CompareShopAsk = {
+  id: string;
+  name: string;
+  shop_reply: string;
+  external_url: string | null;
+};
+
+/** 对比路径只收 generic，最多 ASK_SHOP_MAX_PER_TURN 家（测试可注入假列表） */
+export function pickCompareGenericMerchants<T extends { id: string; type: string }>(
+  candidates: T[],
+  max: number = ASK_SHOP_MAX_PER_TURN,
+): T[] {
+  const seen = new Set<string>();
+  const out: T[] = [];
+  for (const item of candidates) {
+    if (item.type !== "generic" || seen.has(item.id)) continue;
+    seen.add(item.id);
+    out.push(item);
+    if (out.length >= max) break;
+  }
+  return out;
+}
+
+function mallAskSkillContext(
+  options: MallAskOptions,
+  at: Date,
+): ExternalSkillContext {
+  return {
+    db: options.db,
+    agentId: "",
+    businessType: "mall",
+    restaurantId: null,
+    cinemaId: null,
+    mallId: options.mallId,
+    genericMerchantId: null,
+    clientId: options.clientId ?? "",
+    chatModel: options.chatModel,
+    webBaseUrl: "",
+    apiBaseUrl: options.apiBaseUrl,
+    now: at,
+  };
+}
+
+async function askGenericShopOnce(
+  merchant: DiscoverableMerchant,
+  question: string,
+  context: ExternalSkillContext,
+): Promise<CompareShopAsk | null> {
+  const outcome = await handleAskShopAgent(
+    { merchant_id: merchant.id, question },
+    context,
+  );
+  if (outcome.status !== 200 || outcome.body.ok !== true) {
+    return null;
+  }
+  const url = safeShopUrl(outcome.body.external_url);
+  const reply =
+    typeof outcome.body.shop_reply === "string" ? outcome.body.shop_reply : merchant.description;
+  return { id: merchant.id, name: merchant.name, shop_reply: reply, external_url: url };
 }
 
 export async function handleWalkingMinutes(
@@ -1041,6 +1103,87 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
     return plain(
       `「${missingShop}」我在${mallName}里没有查到这家店，所以不能乱说它在哪。你可以按标签或楼层让我帮你找，比如「有没有安静的服装店」。`,
     );
+  }
+
+  // C31b：对比意图优先于「那家」单店解析（规则层，CI 假模型也稳）
+  if (asksCompareShops(question) && clientId) {
+    const byIdEarly = new Map(allMerchants.map((m) => [m.id, m]));
+    const named = findNamedMerchants(question, allMerchants);
+    const earlyMemory = mergeMemory(earlySession);
+    const lastIds = earlyMemory.lastMerchantIds;
+    const fromLast = lastIds
+      .map((id) => byIdEarly.get(id))
+      .filter((m): m is DiscoverableMerchant => Boolean(m));
+    let compareTargets = pickCompareGenericMerchants([...named, ...fromLast]);
+    if (compareTargets.length === 0) {
+      const search = await handleSearchMerchants({ type: "generic" }, mallAskSkillContext(options, at));
+      options.onToolCall?.("search_merchants");
+      const found = Array.isArray(search.body.merchants)
+        ? (search.body.merchants as DiscoverableMerchant[])
+        : [];
+      compareTargets = pickCompareGenericMerchants(found);
+    }
+    if (compareTargets.length === 0) {
+      return plain(`我在${mallName}里没有查到可对比的薄店。`);
+    }
+    const skillCtx = mallAskSkillContext(options, at);
+    const asked: CompareShopAsk[] = [];
+    for (const merchant of compareTargets) {
+      const one = await askGenericShopOnce(merchant, question, skillCtx);
+      if (one) {
+        options.onToolCall?.("ask_shop_agent");
+        asked.push(one);
+      }
+    }
+    const lines = asked.map((shop) => {
+      const urlBit = shop.external_url ? `外链 ${shop.external_url}` : "没找到入口";
+      return `「${shop.name}」：${sanitizeMallReply(shop.shop_reply)} ${urlBit}`;
+    });
+    const text = sanitizeMallReply(
+      asked.length === 0
+        ? `这几家薄店这次没答上来。`
+        : `对比了 ${asked.length} 家薄店（同进程只读问答，不是浏览器直连店家）。${lines.join("。")}。`,
+    );
+    const merchants = asked.map((shop) => {
+      const raw = byIdEarly.get(shop.id);
+      const card = raw
+        ? toAskMerchant(raw, question)
+        : {
+            id: shop.id,
+            name: shop.name,
+            type: "generic" as const,
+            floor: null,
+            tags: [],
+            reason: "对比询问",
+            card_url: "",
+            external_url: shop.external_url,
+            avatar_state: "idle" as const,
+          };
+      card.external_url = shop.external_url;
+      return card;
+    });
+    if (memoryOn && merchants.length > 0) {
+      store.record(
+        clientId as string,
+        sessionId as string,
+        {
+          merchantIds: merchants.map((m) => m.id),
+          tags: extractPreferenceTags(question, tagVocabulary),
+          category: detectCategory(question) ?? earlyMemory.category,
+          floorRange: null,
+        },
+        merchants[0]?.id ?? null,
+      );
+    }
+    return {
+      reply: text,
+      answer: text,
+      merchants,
+      followups: buildFollowups(question, merchants, detectCategory(question) ?? earlyMemory.category),
+      rejected_tools: [],
+      ...(asked.length === 1 ? { asked_shop: { id: asked[0]!.id, name: asked[0]!.name } } : {}),
+      ...echoSession,
+    };
   }
 
   // 记忆与指代
