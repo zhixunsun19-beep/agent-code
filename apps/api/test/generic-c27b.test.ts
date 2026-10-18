@@ -103,7 +103,7 @@ describe("C27b：generic 种子与 Card", () => {
     expect(merchants.some((m) => m.name === "示例首饰" && m.type === "generic")).toBe(true);
   });
 
-  it("generic Card 能力只有 get_profile / list_links", async () => {
+  it("generic Card 能力为 get_profile / list_links / ask（全部只读）", async () => {
     const response = await app.inject({
       method: "GET",
       url: `/api/agents/${CLOTHING_AGENT_ID}/card`,
@@ -116,7 +116,7 @@ describe("C27b：generic 种子与 Card", () => {
     };
     expect(card.business_type).toBe("generic");
     expect(card.skills.map((s) => s.name)).toEqual(listExternalSkillNamesForType("generic"));
-    expect(card.skills.map((s) => s.name)).toEqual(["get_profile", "list_links"]);
+    expect(card.skills.map((s) => s.name)).toEqual(["get_profile", "list_links", "ask"]);
     expect(card.external_url).toMatch(/^https:\/\//);
   });
 });

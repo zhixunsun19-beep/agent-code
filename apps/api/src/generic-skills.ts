@@ -1,12 +1,16 @@
 /**
  * C27b：通用薄模板店家对外能力（只读：名片 / 外链）。
+ * C30a：只读 message:send / ask，答案只来自名片与外链。
  * 不暴露点餐、锁座、付款。
  */
 
 import { agents, genericMerchants, malls, type Db } from "@agent-code/db";
 import { and, eq } from "drizzle-orm";
 
+import { asksWriteAction } from "./mall-ask-rules";
 import type { ExternalSkillContext } from "./external-skills";
+import { isAllowedExternalUrl } from "./external-url";
+import { isMerchantOpenAt } from "./opening-at";
 
 async function loadGenericProfile(
   db: Db,
@@ -64,7 +68,7 @@ async function loadGenericProfile(
     tags: row.tags ?? [],
     floor: row.floor,
     unit_number: row.unitNumber,
-    external_url: row.externalUrl,
+    external_url: safeShopUrl(row.externalUrl),
     opening_hours: row.openingHours,
     is_open: row.isOpen,
     mall: row.mallId && row.mallName ? { id: row.mallId, name: row.mallName } : null,
@@ -134,6 +138,178 @@ export async function handleListLinks(
     body: {
       name: profile.name,
       links,
+    },
+  };
+}
+
+const WRITE_REFUSAL_HEAD = "这个我这边不办理";
+const WRITE_REFUSAL_TAIL = "我只能介绍店的名片和外链。";
+const NO_MINIAPP = "我没有找到这家店的小程序入口";
+
+export function safeShopUrl(value: unknown): string | null {
+  if (!isAllowedExternalUrl(value)) {
+    return null;
+  }
+  return value.trim();
+}
+
+function stripUnsafeUrlSchemes(text: string): string {
+  return text.replace(/\b(?:javascript|data):[^\s)）】>，。；]*/gi, "").trim();
+}
+
+function formatOpeningHours(hours: Record<string, string> | null): string | null {
+  if (!hours) {
+    return null;
+  }
+  const labels: Record<string, string> = {
+    "mon-sun": "每天",
+    "mon-fri": "周一至周五",
+    "sat-sun": "周六、周日",
+  };
+  const parts = Object.entries(hours).map(([key, value]) => `${labels[key] ?? key} ${value}`);
+  return parts.length > 0 ? parts.join("；") : null;
+}
+
+function floorLine(profile: { floor: number | null; unit_number: string | null }): string {
+  if (profile.floor === null) {
+    return "楼层没登记";
+  }
+  const unit = profile.unit_number ? `（铺位 ${profile.unit_number}）` : "";
+  return `在 ${profile.floor} 楼${unit}`;
+}
+
+function miniappLine(url: string | null): string {
+  return url ? `给你商家的小程序入口：${url}` : NO_MINIAPP;
+}
+
+export type GenericAskMerchant = {
+  id: string;
+  name: string;
+  type: "generic";
+  floor: number | null;
+  tags: string[];
+  reason: string;
+  card_url: string;
+  external_url: string | null;
+  avatar_state: "idle" | "offline";
+};
+
+export type GenericAskResult = {
+  reply: string;
+  answer: string;
+  merchants: GenericAskMerchant[];
+  followups: string[];
+  rejected_tools: Array<{ name: string; status: string; errorCode: string | null }>;
+  tools_used: string[];
+};
+
+function cardUrl(apiBaseUrl: string, agentId: string): string {
+  return `${apiBaseUrl.replace(/\/$/, "")}/api/agents/${agentId}/card`;
+}
+
+function looksLikeWrite(question: string): boolean {
+  return asksWriteAction(question) || /下单|付款|支付|结账|买单|锁座|出票/.test(question);
+}
+
+/**
+ * 薄店家只读问答：只用 get_profile / list_links 的数据拼答案（规则模板，不调模型）。
+ * 想买/订一律硬拒；非 http(s) 外链不出现在回复里。
+ */
+export async function runGenericAsk(options: {
+  db: Db;
+  agentId: string;
+  genericMerchantId: string;
+  apiBaseUrl: string;
+  question: string;
+  now?: Date;
+}): Promise<GenericAskResult | null> {
+  const profile = await loadGenericProfile(options.db, options.agentId, options.genericMerchantId);
+  if (!profile) {
+    return null;
+  }
+  const at = options.now ?? new Date();
+  const isOpen = isMerchantOpenAt({
+    isOpen: profile.is_open,
+    openingHours: profile.opening_hours,
+    at,
+  });
+  const url = profile.external_url;
+  const merchant: GenericAskMerchant = {
+    id: options.agentId,
+    name: profile.name,
+    type: "generic",
+    floor: profile.floor,
+    tags: profile.tags,
+    reason: "店家名片",
+    card_url: cardUrl(options.apiBaseUrl, options.agentId),
+    external_url: url,
+    avatar_state: isOpen ? "idle" : "offline",
+  };
+  const toolsUsed = ["get_profile", "list_links"];
+
+  if (looksLikeWrite(options.question)) {
+    const reply = url
+      ? `${WRITE_REFUSAL_HEAD}，${miniappLine(url)}。${WRITE_REFUSAL_TAIL}`
+      : `${WRITE_REFUSAL_HEAD}，${NO_MINIAPP}。${WRITE_REFUSAL_TAIL}`;
+    return {
+      reply,
+      answer: reply,
+      merchants: [],
+      followups: [],
+      rejected_tools: [],
+      tools_used: [],
+    };
+  }
+
+  const hours = formatOpeningHours(profile.opening_hours);
+  const description = stripUnsafeUrlSchemes(profile.description || "这家店还没有写简介。");
+  const bits = [
+    `「${profile.name}」${floorLine(profile)}`,
+    description,
+    hours ? `营业时间 ${hours}（现在${isOpen ? "营业中" : "没营业"}）` : "营业时间没登记",
+    miniappLine(url),
+  ];
+  const reply = stripUnsafeUrlSchemes(bits.join("。") + "。");
+  return {
+    reply,
+    answer: reply,
+    merchants: [merchant],
+    followups: url ? ["想看小程序入口吗？"] : ["还有别的想了解的吗？"],
+    rejected_tools: [],
+    tools_used: toolsUsed,
+  };
+}
+
+export async function handleGenericAsk(
+  args: Record<string, unknown>,
+  context: ExternalSkillContext,
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  if (context.businessType !== "generic" || !context.genericMerchantId) {
+    return { status: 404, body: { error: "generic_not_found" } };
+  }
+  const question = String(args.question ?? "").trim();
+  if (!question) {
+    return { status: 400, body: { error: "invalid_arguments" } };
+  }
+  const result = await runGenericAsk({
+    db: context.db,
+    agentId: context.agentId,
+    genericMerchantId: context.genericMerchantId,
+    apiBaseUrl: context.apiBaseUrl,
+    question,
+    now: context.now,
+  });
+  if (!result) {
+    return { status: 404, body: { error: "generic_not_found" } };
+  }
+  return {
+    status: 200,
+    body: {
+      reply: result.reply,
+      answer: result.answer,
+      merchants: result.merchants,
+      followups: result.followups,
+      rejected_tools: result.rejected_tools,
     },
   };
 }

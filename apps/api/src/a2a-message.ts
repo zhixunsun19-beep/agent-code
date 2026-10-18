@@ -4,7 +4,7 @@
  * - 必须带凭证（复用外部凭证机制，凭证要勾选 ask）；无 / 错 / 停用 → 401。
  * - 每凭证每分钟限流（默认 30，可配置）→ 429。
  * - 文本超过 200 字 / 非文本内容 → 400。
- * - 全程只读：只会走商场的只读工具；问到下单付款一律拒绝。
+ * - 全程只读：商场走只读工具；薄店家 generic 只读名片/外链。问到下单付款一律拒绝。
  * - 每次调用写日志：凭证 id、问题摘要（已打码）、用了哪些只读工具；绝不写凭证明文（路由里根本不碰它）。
  * 不实现 Task / 流式 / 推送：响应永远是直接回一条 Message。
  */
@@ -24,6 +24,7 @@ import { resolveExternalClient, touchExternalClient } from "./external-auth";
 import { logExternalCall } from "./external-call-log";
 import { createRateLimiter, type RateLimiter } from "./external-rate-limit";
 import { loadActiveVenueAgent } from "./external-skills-builtin";
+import { runGenericAsk } from "./generic-skills";
 import { summarizeQuestion } from "./mall-ask-rules";
 import { isValidSessionId } from "./mall-memory";
 import { runMallAsk } from "./mall-skills";
@@ -222,7 +223,9 @@ export function registerMessageSendRoute(app: FastifyInstance, options: MessageS
       const client = auth.client;
 
       const venue = await loadActiveVenueAgent(db, agentId);
-      if (!venue || venue.businessType !== "mall" || !venue.mallId) {
+      const isMall = Boolean(venue && venue.businessType === "mall" && venue.mallId);
+      const isGeneric = Boolean(venue && venue.businessType === "generic" && venue.genericMerchantId);
+      if (!isMall && !isGeneric) {
         // agent 不存在时 external_calls 的外键放不下这个 id，日志里 agent 记空
         await rejectWith(404, "agent_not_found", "没有这个商场 Agent", client.id, venue ? agentId : null);
         return;
@@ -248,10 +251,55 @@ export function registerMessageSendRoute(app: FastifyInstance, options: MessageS
       const toolsUsed: string[] = [];
       const endActivity = options.activity?.begin(agentId);
       try {
+        if (isGeneric && venue?.genericMerchantId) {
+          const result = await runGenericAsk({
+            db,
+            agentId,
+            genericMerchantId: venue.genericMerchantId,
+            apiBaseUrl,
+            question: parsed.text,
+            now: now(),
+          });
+          if (!result) {
+            await rejectWith(404, "agent_not_found", "没有这个商场 Agent", client.id, agentId);
+            return;
+          }
+          toolsUsed.push(...result.tools_used);
+
+          await touchExternalClient(db, client.id, now());
+          await logExternalCall(db, {
+            ...baseLog,
+            clientId: client.id,
+            args: { question_summary: summary, tools_used: toolsUsed },
+            result: "success",
+            durationMs: Date.now() - started,
+          });
+
+          reply.send({
+            message: {
+              messageId: randomUUID(),
+              contextId,
+              role: "ROLE_AGENT",
+              parts: [
+                { text: result.reply },
+                {
+                  data: {
+                    merchants: result.merchants,
+                    followups: result.followups,
+                    rejected_tools: result.rejected_tools,
+                  },
+                  mediaType: "application/json",
+                },
+              ],
+            },
+          });
+          return;
+        }
+
         const result = await runMallAsk({
           db,
           chatModel,
-          mallId: venue.mallId,
+          mallId: venue!.mallId as string,
           apiBaseUrl,
           question: parsed.text,
           now: now(),
@@ -285,6 +333,7 @@ export function registerMessageSendRoute(app: FastifyInstance, options: MessageS
                   rejected_tools: result.rejected_tools,
                   ...(result.needs_clarification ? { needs_clarification: true } : {}),
                   ...(result.resolved_merchant ? { resolved_merchant: result.resolved_merchant } : {}),
+                  ...(result.asked_shop ? { asked_shop: result.asked_shop } : {}),
                 },
                 mediaType: "application/json",
               },

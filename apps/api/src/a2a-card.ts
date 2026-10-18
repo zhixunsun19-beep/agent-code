@@ -22,6 +22,9 @@ export const MESSAGE_SEND_MAX_CHARS = 200;
 
 /** 自研扩展：商场只读文本问答入口 */
 export const MALL_MESSAGE_EXTENSION_URI = "https://agent-code.local/extensions/mall-message-send/v1";
+/** 自研扩展：薄店家只读文本问答入口（C30a；凭证勾选 ask 与商场相同） */
+export const GENERIC_MESSAGE_EXTENSION_URI =
+  "https://agent-code.local/extensions/generic-message-send/v1";
 
 /** 商场 message:send 的基地址（A2A HTTP+JSON 绑定的 url；真实端点 = 基地址 + /message:send） */
 export function messageInterfaceBase(apiBaseUrl: string, agentId: string): string {
@@ -49,11 +52,14 @@ export type A2ASkill = {
 };
 
 const SKILL_EXAMPLES: Record<string, string[]> = {
-  ask: ["今晚想买条裙子，安静一点的店", "那家在几楼", "示例影城几点关门"],
+  ask: ["今晚想买条裙子，安静一点的店", "那家在几楼", "你们简介是什么"],
   search_merchants: ["按标签 / 类型 / 关键词搜本商场的店"],
   get_merchant: ["查某家店的名片和营业状态"],
   walking_minutes: ["两家店之间步行几分钟"],
   get_mall_info: ["商场营业时间与各楼层店数"],
+  ask_shop_agent: ["问示例服装有没有小程序", "问那家的简介"],
+  get_profile: ["店名、楼层、简介"],
+  list_links: ["有没有小程序外链"],
 };
 
 /** 把 C27e 能力清单改成 A2A AgentSkill 形状（只加字段，不删旧字段） */
@@ -120,6 +126,50 @@ export function buildMallMessageExtension(apiBaseUrl: string, agentId: string): 
       max_chars: MESSAGE_SEND_MAX_CHARS,
       default_rate_limit_per_minute: MESSAGE_SEND_DEFAULT_RATE_LIMIT,
       context_id: "可选。同一个 contextId 的多轮问答共享会话内记忆；不带则服务端生成并在响应里回传",
+    },
+  };
+}
+
+/** 薄店家 Card 上的 A2A 形状提问入口（与商场对称的小子集；勾选 ask） */
+export function buildGenericA2aFields(apiBaseUrl: string, agentId: string): Record<string, unknown> {
+  return {
+    supportedInterfaces: [
+      {
+        url: messageInterfaceBase(apiBaseUrl, agentId),
+        protocolBinding: "HTTP+JSON",
+        protocolVersion: A2A_PROTOCOL_VERSION,
+      },
+    ],
+    securitySchemes: {
+      bearer: {
+        httpAuthSecurityScheme: {
+          scheme: "Bearer",
+          description:
+            "向商场后台申请外部调用凭证（只读），请求头 Authorization: Bearer <token>；凭证需勾选 ask 能力（与商场 ask 同一勾选）。",
+        },
+      },
+    },
+    defaultInputModes: ["text/plain"],
+    defaultOutputModes: ["text/plain", "application/json"],
+    message_send_url: messageSendUrl(apiBaseUrl, agentId),
+  };
+}
+
+export function buildGenericMessageExtension(
+  apiBaseUrl: string,
+  agentId: string,
+): Record<string, unknown> {
+  return {
+    uri: GENERIC_MESSAGE_EXTENSION_URI,
+    description:
+      "薄店家只读文本问答入口：POST {url}/message:send 的子集。答案只来自名片/外链；无 Task / 流式 / 推送；不下单不付款。",
+    required: false,
+    params: {
+      endpoint: messageSendUrl(apiBaseUrl, agentId),
+      text_only: true,
+      readonly: true,
+      max_chars: MESSAGE_SEND_MAX_CHARS,
+      default_rate_limit_per_minute: MESSAGE_SEND_DEFAULT_RATE_LIMIT,
     },
   };
 }

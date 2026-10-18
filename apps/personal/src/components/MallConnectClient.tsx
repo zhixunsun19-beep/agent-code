@@ -6,6 +6,7 @@ import { AgentAvatar, type AgentAvatarState } from "./AgentAvatar";
 import {
   NO_MINIAPP_HINT,
   parseMallAskResponse,
+  shopAskedHint,
   type MallMerchantView,
 } from "../lib/mall-ask-response";
 import { useAgentStatuses } from "../lib/useAgentStatuses";
@@ -31,6 +32,7 @@ type Turn = {
   content: string;
   merchants?: MallMerchantCard[];
   followups?: string[];
+  shopHint?: string | null;
 };
 
 const MALL_AGENT_ID = "c2000000-0000-4000-8000-000000000099";
@@ -206,6 +208,7 @@ export function MallConnectClient() {
           content: parsed.reply,
           merchants: parsed.merchants,
           followups: parsed.followups,
+          shopHint: shopAskedHint(parsed.asked_shop),
         },
       ]);
     } catch {
@@ -324,6 +327,9 @@ export function MallConnectClient() {
                 <AgentAvatar category="商场" state="idle" size={20} label="商场" />
                 {mallCard?.name ?? "示例商场"}
               </div>
+            ) : null}
+            {turn.shopHint ? (
+              <p className="text-xs text-sky-800">{turn.shopHint}</p>
             ) : null}
             <p className="whitespace-pre-wrap">{turn.content}</p>
             {turn.merchants && turn.merchants.length > 0 ? (

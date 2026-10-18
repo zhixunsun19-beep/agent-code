@@ -228,6 +228,11 @@ export function asksHours(text: string): boolean {
   return /(营业|几点(?:关门|开门|打烊|结束|开始)?|关门|开门|打烊|开到|营业到)/.test(text);
 }
 
+/** 追问某家薄店的简介 / 小程序 / 外链（C30c：应走 ask_shop_agent） */
+export function asksShopProfile(text: string): boolean {
+  return /(简介|小程序|外链|详情|名片|链接|官网|入口)/.test(text);
+}
+
 export type Reference =
   | { kind: "none" }
   /** 那家 / 这家 / 它 / 刚才那家 */
