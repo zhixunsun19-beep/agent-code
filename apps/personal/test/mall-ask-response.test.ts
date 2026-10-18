@@ -1,0 +1,69 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  NO_MINIAPP_HINT,
+  missingMiniappHint,
+  parseMallAskResponse,
+  safeExternalUrl,
+} from "../src/lib/mall-ask-response";
+
+describe("C29d：解析 parts 与外链", () => {
+  it("从 message.parts 读 reply 和 merchants，只留 http(s) 外链", () => {
+    const parsed = parseMallAskResponse({
+      message: {
+        role: "ROLE_AGENT",
+        parts: [
+          { text: "可以去示例服装。" },
+          {
+            data: {
+              merchants: [
+                {
+                  id: "c1",
+                  name: "示例服装",
+                  type: "generic",
+                  floor: 2,
+                  tags: ["服装"],
+                  reason: "安静",
+                  card_url: "/x",
+                  external_url: "https://example.com/demo-clothing",
+                  avatar_state: "idle",
+                },
+                {
+                  id: "c2",
+                  name: "无链店",
+                  type: "restaurant",
+                  floor: 1,
+                  tags: [],
+                  reason: "",
+                  card_url: "/y",
+                  external_url: null,
+                },
+                {
+                  id: "c3",
+                  name: "坏链",
+                  type: "generic",
+                  external_url: "javascript:alert(1)",
+                },
+              ],
+              followups: ["那家在几楼"],
+            },
+          },
+        ],
+      },
+    });
+    expect(parsed.reply).toBe("可以去示例服装。");
+    expect(parsed.merchants[0]?.external_url).toBe("https://example.com/demo-clothing");
+    expect(parsed.merchants[1]?.external_url).toBeNull();
+    expect(parsed.merchants[2]?.external_url).toBeNull();
+    expect(missingMiniappHint(parsed.merchants[1]?.external_url ?? null)).toBe(NO_MINIAPP_HINT);
+    expect(parsed.followups).toEqual(["那家在几楼"]);
+  });
+
+  it("无外链不强行给假 URL；javascript: / 相对路径丢掉", () => {
+    expect(safeExternalUrl(null)).toBeNull();
+    expect(safeExternalUrl("")).toBeNull();
+    expect(safeExternalUrl("/mall/shop")).toBeNull();
+    expect(safeExternalUrl("javascript:alert(1)")).toBeNull();
+    expect(safeExternalUrl("https://example.com/ok")).toBe("https://example.com/ok");
+  });
+});

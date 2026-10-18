@@ -3,19 +3,14 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
 
 import { AgentAvatar, type AgentAvatarState } from "./AgentAvatar";
+import {
+  NO_MINIAPP_HINT,
+  parseMallAskResponse,
+  type MallMerchantView,
+} from "../lib/mall-ask-response";
 import { useAgentStatuses } from "../lib/useAgentStatuses";
 
-type MallMerchantCard = {
-  id: string;
-  name: string;
-  type: string;
-  floor: number | null;
-  tags: string[];
-  reason: string;
-  card_url: string;
-  external_url: string | null;
-  avatar_state: AgentAvatarState;
-};
+type MallMerchantCard = MallMerchantView;
 
 type MallSkill = {
   id?: string;
@@ -201,20 +196,16 @@ export function MallConnectClient() {
         setMallAvatar("idle");
         return;
       }
-      const body = (await response.json()) as {
-        reply: string;
-        merchants: MallMerchantCard[];
-        followups: string[];
-      };
+      const parsed = parseMallAskResponse(await response.json());
       setMallAvatar("speaking");
       window.setTimeout(() => setMallAvatar("idle"), 2500);
       setHistory((prev) => [
         ...prev,
         {
           role: "assistant",
-          content: body.reply,
-          merchants: body.merchants ?? [],
-          followups: body.followups ?? [],
+          content: parsed.reply,
+          merchants: parsed.merchants,
+          followups: parsed.followups,
         },
       ]);
     } catch {
@@ -368,7 +359,9 @@ export function MallConnectClient() {
                               >
                                 打开外链
                               </a>
-                            ) : null}
+                            ) : (
+                              <p className="text-xs text-neutral-500">{NO_MINIAPP_HINT}</p>
+                            )}
                             <a
                               href={`/merchant/${m.id}`}
                               className="rounded border border-neutral-300 px-2 py-1 text-xs"

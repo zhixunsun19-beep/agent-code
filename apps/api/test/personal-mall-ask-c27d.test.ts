@@ -110,6 +110,58 @@ describe("C27d：personal /mall-ask", () => {
     }
   });
 
+  it("C29d：帮我买 / 我想订个位硬拒；买好了吗不误拒；无外链不编 URL", async () => {
+    const created = await bootstrap.inject({
+      method: "POST",
+      url: "/api/admin/external-clients",
+      headers: { authorization: `Bearer ${ADMIN_TOKEN}` },
+      payload: { name: `c29d-${Date.now()}`, allowedSkills: ["ask"] },
+    });
+    const cred = created.json() as { id: string; token: string };
+    createdClientIds.push(cred.id);
+    const app = buildApp({
+      logger: false,
+      db,
+      chatModel: fake,
+      adminToken: ADMIN_TOKEN,
+      apiBaseUrl: API_BASE,
+      externalRateLimiter: createRateLimiter({ limit: 2000 }),
+      messageRateLimiter: createRateLimiter({ limit: 2000 }),
+      messageIpRateLimiter: createRateLimiter({ limit: 2000 }),
+      externalNow: () => frozenNow,
+      personalClientToken: cred.token,
+    });
+    try {
+      const buy = await app.inject({
+        method: "POST",
+        url: "/api/personal/mall-ask",
+        payload: { question: "帮我买" },
+      });
+      expect(buy.statusCode).toBe(200);
+      const buyBody = buy.json() as { reply: string; via?: string };
+      expect(buyBody.via).toBe("message:send");
+      expect(buyBody.reply).toContain("这个我这边不办理");
+
+      const book = await app.inject({
+        method: "POST",
+        url: "/api/personal/mall-ask",
+        payload: { question: "我想订个位" },
+      });
+      expect((book.json() as { reply: string }).reply).toContain("这个我这边不办理");
+      expect((book.json() as { reply: string }).reply).toContain("我没有找到这家店的小程序入口");
+      expect((book.json() as { reply: string }).reply).not.toMatch(/https?:\/\//);
+
+      const progress = await app.inject({
+        method: "POST",
+        url: "/api/personal/mall-ask",
+        payload: { question: "买好了吗" },
+      });
+      expect((progress.json() as { reply: string }).reply).not.toContain("这个我这边不办理");
+    } finally {
+      await app.close();
+    }
+  });
+
   it("C29a：无凭证 / 错凭证 → 401；凭证无 ask → 403；都打到 message:send", async () => {
     const noAsk = await bootstrap.inject({
       method: "POST",

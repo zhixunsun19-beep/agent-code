@@ -1,0 +1,93 @@
+/**
+ * C29d：解析商场 message:send / mall-ask BFF 的 parts，只展示真外链。
+ */
+
+export type MallMerchantView = {
+  id: string;
+  name: string;
+  type: string;
+  floor: number | null;
+  tags: string[];
+  reason: string;
+  card_url: string;
+  external_url: string | null;
+  avatar_state: "idle" | "thinking" | "speaking" | "offline";
+};
+
+export type ParsedMallAsk = {
+  reply: string;
+  merchants: MallMerchantView[];
+  followups: string[];
+};
+
+export const NO_MINIAPP_HINT = "我没有找到这家店的小程序入口";
+
+/** 只认 http(s)；其它一律丢掉，禁止编造 */
+export function safeExternalUrl(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  if (!/^https?:\/\//i.test(trimmed)) return null;
+  try {
+    const url = new URL(trimmed);
+    if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+    return trimmed;
+  } catch {
+    return null;
+  }
+}
+
+export function missingMiniappHint(externalUrl: string | null): string | null {
+  return externalUrl ? null : NO_MINIAPP_HINT;
+}
+
+function asMerchant(raw: unknown): MallMerchantView | null {
+  if (!raw || typeof raw !== "object") return null;
+  const m = raw as Record<string, unknown>;
+  if (typeof m.id !== "string" || typeof m.name !== "string") return null;
+  return {
+    id: m.id,
+    name: m.name,
+    type: typeof m.type === "string" ? m.type : "generic",
+    floor: typeof m.floor === "number" ? m.floor : null,
+    tags: Array.isArray(m.tags) ? m.tags.filter((t): t is string => typeof t === "string") : [],
+    reason: typeof m.reason === "string" ? m.reason : "",
+    card_url: typeof m.card_url === "string" ? m.card_url : "",
+    external_url: safeExternalUrl(m.external_url),
+    avatar_state:
+      m.avatar_state === "thinking" || m.avatar_state === "speaking" || m.avatar_state === "offline"
+        ? m.avatar_state
+        : "idle",
+  };
+}
+
+export function parseMallAskResponse(body: unknown): ParsedMallAsk {
+  const raw = (body ?? {}) as {
+    message?: { parts?: Array<{ text?: unknown; data?: { merchants?: unknown; followups?: unknown } }> };
+    reply?: unknown;
+    merchants?: unknown;
+    followups?: unknown;
+  };
+  const parts = raw.message?.parts;
+  const fromPartsText = Array.isArray(parts)
+    ? parts.find((p) => typeof p.text === "string")?.text
+    : undefined;
+  const fromPartsData = Array.isArray(parts) ? parts.find((p) => p.data)?.data : undefined;
+  const reply =
+    typeof fromPartsText === "string"
+      ? fromPartsText
+      : typeof raw.reply === "string"
+        ? raw.reply
+        : "";
+  const merchantRaw = fromPartsData?.merchants ?? raw.merchants;
+  const followRaw = fromPartsData?.followups ?? raw.followups;
+  const merchants = Array.isArray(merchantRaw)
+    ? merchantRaw.map(asMerchant).filter((m): m is MallMerchantView => m !== null)
+    : [];
+  return {
+    reply,
+    merchants,
+    followups: Array.isArray(followRaw)
+      ? followRaw.filter((f): f is string => typeof f === "string")
+      : [],
+  };
+}
