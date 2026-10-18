@@ -14,7 +14,15 @@ pnpm personal:init   # 生成 .local/personal-token（勾选 ask）
 pnpm dev             # api 4000 / web 3000 / admin 3001 / personal 3002
 ```
 
-## 1. 网页（3002，用眼睛看多了一跳）
+## 1. 命令行走一遍（假模型可跑）
+
+```bash
+pnpm demo:mall-shop
+```
+
+会打印：搜到 generic → 追问该店 → 商场已向该店询问 + 真外链；「帮我买」硬拒。不下单不付款。
+
+## 2. 网页（3002，用眼睛看多了一跳）
 
 打开 http://localhost:3002
 
@@ -23,7 +31,7 @@ pnpm dev             # api 4000 / web 3000 / admin 3001 / personal 3002
 3. **看见连接**：回复区上方会出现一句大白话 **「商场已向「示例服装」询问」**（不是技术字段名）。下面是店家补充的简介；店卡上「打开外链」能点开 `https://example.com/demo-clothing`。没有外链的店写「我没有找到这家店的小程序入口」。
 4. **硬拒**：「帮我买」「我想订个位」仍说这边不办理；「买好了吗」不误拒。
 
-## 2. 后台怎么确认商场问了店家
+## 3. 后台怎么确认商场问了店家
 
 管理端「调用记录」（`external_calls`）：
 
@@ -32,7 +40,7 @@ pnpm dev             # api 4000 / web 3000 / admin 3001 / personal 3002
 
 浏览器/3002 **看不到**店家 token，凭证只留在服务端。
 
-## 3. 评测与攻击
+## 4. 评测与攻击
 
 ```bash
 pnpm eval:mall     # 仍应通过，不回退
