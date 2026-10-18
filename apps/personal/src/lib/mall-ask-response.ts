@@ -18,7 +18,15 @@ export type ParsedMallAsk = {
   reply: string;
   merchants: MallMerchantView[];
   followups: string[];
+  /** C30d：本轮商场问过哪家薄店 */
+  asked_shop: { id: string; name: string } | null;
 };
+
+export function shopAskedHint(shop: { name: string } | null | undefined): string | null {
+  const name = shop?.name?.trim();
+  if (!name) return null;
+  return `商场已向「${name}」询问`;
+}
 
 export const NO_MINIAPP_HINT = "我没有找到这家店的小程序入口";
 
@@ -62,10 +70,16 @@ function asMerchant(raw: unknown): MallMerchantView | null {
 
 export function parseMallAskResponse(body: unknown): ParsedMallAsk {
   const raw = (body ?? {}) as {
-    message?: { parts?: Array<{ text?: unknown; data?: { merchants?: unknown; followups?: unknown } }> };
+    message?: {
+      parts?: Array<{
+        text?: unknown;
+        data?: { merchants?: unknown; followups?: unknown; asked_shop?: unknown };
+      }>;
+    };
     reply?: unknown;
     merchants?: unknown;
     followups?: unknown;
+    asked_shop?: unknown;
   };
   const parts = raw.message?.parts;
   const fromPartsText = Array.isArray(parts)
@@ -83,11 +97,20 @@ export function parseMallAskResponse(body: unknown): ParsedMallAsk {
   const merchants = Array.isArray(merchantRaw)
     ? merchantRaw.map(asMerchant).filter((m): m is MallMerchantView => m !== null)
     : [];
+  const askedRaw = fromPartsData?.asked_shop ?? raw.asked_shop;
+  const asked_shop =
+    askedRaw &&
+    typeof askedRaw === "object" &&
+    typeof (askedRaw as { id?: unknown }).id === "string" &&
+    typeof (askedRaw as { name?: unknown }).name === "string"
+      ? { id: (askedRaw as { id: string }).id, name: (askedRaw as { name: string }).name }
+      : null;
   return {
     reply,
     merchants,
     followups: Array.isArray(followRaw)
       ? followRaw.filter((f): f is string => typeof f === "string")
       : [],
+    asked_shop,
   };
 }

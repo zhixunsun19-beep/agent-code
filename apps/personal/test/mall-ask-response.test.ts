@@ -5,6 +5,7 @@ import {
   missingMiniappHint,
   parseMallAskResponse,
   safeExternalUrl,
+  shopAskedHint,
 } from "../src/lib/mall-ask-response";
 
 describe("C29d：解析 parts 与外链", () => {
@@ -46,17 +47,25 @@ describe("C29d：解析 parts 与外链", () => {
                 },
               ],
               followups: ["那家在几楼"],
+              asked_shop: { id: "c1", name: "示例服装" },
             },
           },
         ],
       },
     });
     expect(parsed.reply).toBe("可以去示例服装。");
+    expect(parsed.asked_shop).toEqual({ id: "c1", name: "示例服装" });
+    expect(shopAskedHint(parsed.asked_shop)).toBe("商场已向「示例服装」询问");
     expect(parsed.merchants[0]?.external_url).toBe("https://example.com/demo-clothing");
     expect(parsed.merchants[1]?.external_url).toBeNull();
     expect(parsed.merchants[2]?.external_url).toBeNull();
     expect(missingMiniappHint(parsed.merchants[1]?.external_url ?? null)).toBe(NO_MINIAPP_HINT);
     expect(parsed.followups).toEqual(["那家在几楼"]);
+  });
+
+  it("没有 asked_shop 时不编提示", () => {
+    expect(shopAskedHint(null)).toBeNull();
+    expect(shopAskedHint({ name: "  " })).toBeNull();
   });
 
   it("无外链不强行给假 URL；javascript: / 相对路径丢掉", () => {
