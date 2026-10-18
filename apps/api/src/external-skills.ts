@@ -468,7 +468,7 @@ export const MALL_SKILL_DEFINITIONS: ExternalSkillDefinition[] = [
   {
     name: "ask_shop_agent",
     description:
-      "向本商场内某家可发现薄店家（generic）的 Agent 发一句只读提问；服务端带凭证调用该店 message:send。餐厅/影院不走店家问答，只覆盖薄店 generic。一次最多问一家。",
+      "向本商场内某家可发现薄店家（generic）的 Agent 发一句只读提问；服务端带凭证调用该店 message:send。餐厅/影院不走店家问答，只覆盖薄店 generic。一次最多问 N 家（当前 N=3）。",
     inputSchema: {
       type: "object",
       required: ["merchant_id", "question"],

@@ -208,7 +208,9 @@ export function MallConnectClient() {
           content: parsed.reply,
           merchants: parsed.merchants,
           followups: parsed.followups,
-          shopHint: shopAskedHint(parsed.asked_shop),
+          shopHint: shopAskedHint(
+            parsed.asked_shops.length > 0 ? parsed.asked_shops : parsed.asked_shop,
+          ),
         },
       ]);
     } catch {

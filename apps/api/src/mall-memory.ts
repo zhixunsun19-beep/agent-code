@@ -38,13 +38,21 @@ export type MallSession = {
   turns: MallTurn[];
   /** 最近一次被明确指到的那家（按名字问、按「那家」解析成功） */
   focusId: string | null;
+  /** C31e：本会话上次 ask_shop_agent 问过的薄店 id（商场侧记忆，不是店家会话） */
+  lastAskedShopId: string | null;
   lastAt: number;
 };
 
 export type MallSessionStore = {
   get: (clientId: string, sessionId: string) => MallSession | null;
-  /** 追加一轮；超过 6 轮丢最旧的 */
-  record: (clientId: string, sessionId: string, turn: MallTurn, focusId?: string | null) => void;
+  /** 追加一轮；超过 6 轮丢最旧的。lastAskedShopId 省略则沿用上一轮 */
+  record: (
+    clientId: string,
+    sessionId: string,
+    turn: MallTurn,
+    focusId?: string | null,
+    lastAskedShopId?: string | null,
+  ) => void;
   /** 清空这个会话（新开对话） */
   clear: (clientId: string, sessionId: string) => void;
   size: () => number;
@@ -91,7 +99,7 @@ export function createMallSessionStore(options?: {
       }
       return session;
     },
-    record(clientId, sessionId, turn, focusId) {
+    record(clientId, sessionId, turn, focusId, lastAskedShopId) {
       const t = now();
       sweep(t);
       const key = keyOf(clientId, sessionId);
@@ -101,6 +109,8 @@ export function createMallSessionStore(options?: {
       sessions.set(key, {
         turns,
         focusId: focusId === undefined ? (existing?.focusId ?? null) : focusId,
+        lastAskedShopId:
+          lastAskedShopId === undefined ? (existing?.lastAskedShopId ?? null) : lastAskedShopId,
         lastAt: t,
       });
       // 单凭证上限：只淘汰这个凭证自己最旧的会话，不动别人的
@@ -231,6 +241,16 @@ export function asksHours(text: string): boolean {
 /** 追问某家薄店的简介 / 小程序 / 外链（C30c：应走 ask_shop_agent） */
 export function asksShopProfile(text: string): boolean {
   return /(简介|小程序|外链|详情|名片|链接|官网|入口)/.test(text);
+}
+
+/** 对比多家薄店（C31b）：应对最多 3 家 generic 各调 ask_shop_agent */
+export function asksCompareShops(text: string): boolean {
+  return /(对比|比较|哪家更|哪个更|谁有小程序|这两家|这几家|服装和首饰)/.test(text);
+}
+
+/** 同会话再问同一家（C31e）：营业 / 外链 / 还开着吗 */
+export function asksShopReask(text: string): boolean {
+  return asksShopProfile(text) || asksHours(text) || /(还营业|开门吗|关门吗|小程序呢)/.test(text);
 }
 
 export type Reference =

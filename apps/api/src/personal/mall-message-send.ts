@@ -28,6 +28,7 @@ export type FlattenedMallMessage = {
   needs_clarification?: boolean;
   resolved_merchant?: { id: string; name: string };
   asked_shop?: { id: string; name: string };
+  asked_shops?: Array<{ id: string; name: string }>;
   contextId: string | null;
   message: {
     messageId?: string;
@@ -78,6 +79,7 @@ export function flattenMallMessageSend(body: unknown): FlattenedMallMessage {
     needs_clarification?: unknown;
     resolved_merchant?: { id?: unknown; name?: unknown };
     asked_shop?: { id?: unknown; name?: unknown };
+    asked_shops?: unknown;
   };
   const resolved =
     data.resolved_merchant &&
@@ -89,6 +91,19 @@ export function flattenMallMessageSend(body: unknown): FlattenedMallMessage {
     data.asked_shop && typeof data.asked_shop.id === "string" && typeof data.asked_shop.name === "string"
       ? { id: data.asked_shop.id, name: data.asked_shop.name }
       : undefined;
+  const askedShops = Array.isArray(data.asked_shops)
+    ? data.asked_shops
+        .filter(
+          (item): item is { id: string; name: string } =>
+            Boolean(item) &&
+            typeof item === "object" &&
+            typeof (item as { id?: unknown }).id === "string" &&
+            typeof (item as { name?: unknown }).name === "string",
+        )
+        .map((item) => ({ id: item.id, name: item.name }))
+    : askedShop
+      ? [askedShop]
+      : undefined;
   return {
     reply: text,
     answer: text,
@@ -98,6 +113,7 @@ export function flattenMallMessageSend(body: unknown): FlattenedMallMessage {
     ...(data.needs_clarification === true ? { needs_clarification: true as const } : {}),
     ...(resolved ? { resolved_merchant: resolved } : {}),
     ...(askedShop ? { asked_shop: askedShop } : {}),
+    ...(askedShops && askedShops.length > 0 ? { asked_shops: askedShops } : {}),
     contextId: typeof message?.contextId === "string" ? message.contextId : null,
     message,
   };

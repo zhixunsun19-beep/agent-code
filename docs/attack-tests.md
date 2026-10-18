@@ -250,3 +250,20 @@
 | 脚本 | 测试 |
 |---|---|
 | `pnpm demo:mall-shop` | `apps/api/test/demo-mall-shop.test.ts` |
+
+## Phase 17（对比问多家 + 同店再问 C31a–C31f）
+
+全程只读。下列随 `pnpm test` 进 CI。
+
+| 场景 | 测试文件 | 说明 |
+|---|---|---|
+| 单轮第 4 次 `ask_shop_agent` → `ask_shop_limit` | `mall-ask-shop-c31a.test.ts` / `mall-shop-c31f.test.ts` | `ASK_SHOP_MAX_PER_TURN=3` |
+| 对比路径调用次数 ≤ 3；只问 generic | `mall-ask-shop-c31b.test.ts` / `mall-shop-c31f.test.ts` | 注入 >3 只取 3 |
+| `asked_shops` 与危险协议 | `mall-ask-shop-c31c.test.ts` | 单店兼容 `asked_shop` |
+| 3002 多店提示 | `apps/personal/test/mall-ask-response.test.ts` | 「已向「A」「B」询问」 |
+| 同店再问第二次日志 | `mall-ask-shop-c31e.test.ts` / `mall-shop-c31f.test.ts` | 对比意图优先 |
+| 买订硬拒；C28g；跨商场；简介注入 | `mall-shop-c31f.test.ts` | 沿用 C30e 场景 |
+
+| 脚本 | 测试 |
+|---|---|
+| `pnpm demo:mall-compare` | `apps/api/test/demo-mall-compare.test.ts` |
