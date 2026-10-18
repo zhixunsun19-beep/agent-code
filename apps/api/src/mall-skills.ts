@@ -795,9 +795,22 @@ export type MallAskResult = {
   needs_clarification?: boolean;
   /** C28a（可选）：「那家 / 第二家」被解析成了哪家 */
   resolved_merchant?: { id: string; name: string };
-  /** C30c：本轮问过哪家薄店家 */
+  /** C30c：本轮问过哪家薄店家（只问一家时与 asked_shops[0] 相同） */
   asked_shop?: { id: string; name: string };
+  /** C31c：本轮问过的薄店（对比可多家） */
+  asked_shops?: Array<{ id: string; name: string }>;
 };
+
+function askedShopFields(shops: Array<{ id: string; name: string }>): {
+  asked_shop?: { id: string; name: string };
+  asked_shops?: Array<{ id: string; name: string }>;
+} {
+  if (shops.length === 0) return {};
+  return {
+    asked_shops: shops,
+    ...(shops.length === 1 ? { asked_shop: shops[0] } : {}),
+  };
+}
 
 
 /** 去掉模型回复里露馅的 markdown / 字段名 / localhost API 链接，保证界面只见白话 */
@@ -810,6 +823,8 @@ export function sanitizeMallReply(raw: string): string {
   s = s.replace(/\/?api\/agents\/[A-Za-z0-9_-]+\/card[^\s)）】>]*/gi, "");
   // markdown 星号残留
   s = s.replace(/\*+/g, "");
+  // 危险协议：回复里不得带 javascript: / data: 外链
+  s = s.replace(/\b(?:javascript|data):[^\s)）】>，。；]*/gi, "");
   // 收尾空白、多余空行、删字段后残留的重复标点
   s = s
     .replace(/[ \t]+\n/g, "\n")
@@ -886,9 +901,11 @@ function extractMerchantsFromToolRounds(
   return found;
 }
 
-function extractAskedShopFromToolRounds(
+function extractAskedShopsFromToolRounds(
   toolRounds: ToolRound[],
-): { id: string; name: string } | undefined {
+): Array<{ id: string; name: string }> {
+  const seen = new Set<string>();
+  const shops: Array<{ id: string; name: string }> = [];
   for (const round of toolRounds) {
     for (const result of round.results) {
       let parsed: unknown;
@@ -901,11 +918,14 @@ function extractAskedShopFromToolRounds(
       const obj = parsed as { ok?: unknown; shop_name?: unknown; merchant?: { id?: unknown } };
       if (obj.ok === true && typeof obj.shop_name === "string") {
         const id = typeof obj.merchant?.id === "string" ? obj.merchant.id : "";
-        if (id) return { id, name: obj.shop_name };
+        if (id && !seen.has(id)) {
+          seen.add(id);
+          shops.push({ id, name: obj.shop_name });
+        }
       }
     }
   }
-  return undefined;
+  return shops;
 }
 
 function buildFollowups(
@@ -1181,7 +1201,7 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
       merchants,
       followups: buildFollowups(question, merchants, detectCategory(question) ?? earlyMemory.category),
       rejected_tools: [],
-      ...(asked.length === 1 ? { asked_shop: { id: asked[0]!.id, name: asked[0]!.name } } : {}),
+      ...askedShopFields(asked.map((s) => ({ id: s.id, name: s.name }))),
       ...echoSession,
     };
   }
@@ -1316,7 +1336,7 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
       followups: buildFollowups(question, merchants, category),
       rejected_tools: [],
       resolved_merchant: { id: primary.id, name: primary.name },
-      ...(askedShop ? { asked_shop: askedShop } : {}),
+      ...askedShopFields(askedShop ? [askedShop] : []),
       ...echoSession,
     };
   }
@@ -1493,7 +1513,7 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
     );
   }
 
-  const askedShop = extractAskedShopFromToolRounds(toolRounds);
+  const askedShops = extractAskedShopsFromToolRounds(toolRounds);
 
   return {
     reply: clean,
@@ -1501,7 +1521,7 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
     merchants,
     followups: buildFollowups(question, merchants, effectiveCategory),
     rejected_tools: rejectedTools,
-    ...(askedShop ? { asked_shop: askedShop } : {}),
+    ...askedShopFields(askedShops),
     ...echoSession,
   };
 }
@@ -1548,6 +1568,7 @@ export async function handleMallAsk(
       ...(result.needs_clarification ? { needs_clarification: true } : {}),
       ...(result.resolved_merchant ? { resolved_merchant: result.resolved_merchant } : {}),
       ...(result.asked_shop ? { asked_shop: result.asked_shop } : {}),
+      ...(result.asked_shops ? { asked_shops: result.asked_shops } : {}),
     },
   };
 }
