@@ -31,6 +31,7 @@ import {
   asksFloor,
   asksHours,
   asksShopProfile,
+  asksShopReask,
   categoryKeyword,
   defaultMallSessionStore,
   detectCategory,
@@ -1135,13 +1136,13 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
       .map((id) => byIdEarly.get(id))
       .filter((m): m is DiscoverableMerchant => Boolean(m));
     let compareTargets = pickCompareGenericMerchants([...named, ...fromLast]);
-    if (compareTargets.length === 0) {
+    if (compareTargets.length < 2) {
       const search = await handleSearchMerchants({ type: "generic" }, mallAskSkillContext(options, at));
       options.onToolCall?.("search_merchants");
       const found = Array.isArray(search.body.merchants)
         ? (search.body.merchants as DiscoverableMerchant[])
         : [];
-      compareTargets = pickCompareGenericMerchants(found);
+      compareTargets = pickCompareGenericMerchants([...compareTargets, ...found]);
     }
     if (compareTargets.length === 0) {
       return plain(`我在${mallName}里没有查到可对比的薄店。`);
@@ -1193,6 +1194,7 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
           floorRange: null,
         },
         merchants[0]?.id ?? null,
+        asked[0]?.id ?? null,
       );
     }
     return {
@@ -1264,33 +1266,24 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
     let shopReply: string | null = null;
     let shopUrl: string | null | undefined;
 
-    // C30c：追问 generic 店简介/外链时走 ask_shop_agent（规则层，CI 假模型也稳定）
-    if (askedProfile && primary.type === "generic" && clientId) {
-      const shopOutcome = await handleAskShopAgent(
-        { merchant_id: primary.id, question },
-        {
-          db,
-          agentId: "",
-          businessType: "mall",
-          restaurantId: null,
-          cinemaId: null,
-          mallId,
-          genericMerchantId: null,
-          clientId,
-          chatModel,
-          webBaseUrl: "",
-          apiBaseUrl,
-          now: at,
-        },
-      );
-      if (shopOutcome.status === 200 && shopOutcome.body.ok === true) {
+    // C30c / C31e：generic 简介/外链，或同会话再问营业时间，走 ask_shop_agent
+    const lastAskedId = session?.lastAskedShopId ?? null;
+    const reaskSame =
+      asksShopReask(question) &&
+      (lastAskedId === primary.id ||
+        session?.focusId === primary.id ||
+        named.some((m) => m.id === primary.id));
+    if (
+      primary.type === "generic" &&
+      clientId &&
+      (askedProfile || reaskSame)
+    ) {
+      const one = await askGenericShopOnce(primary, question, mallAskSkillContext(options, at));
+      if (one) {
         options.onToolCall?.("ask_shop_agent");
-        askedShop = { id: primary.id, name: primary.name };
-        shopReply = typeof shopOutcome.body.shop_reply === "string" ? shopOutcome.body.shop_reply : null;
-        shopUrl =
-          typeof shopOutcome.body.external_url === "string" || shopOutcome.body.external_url === null
-            ? (shopOutcome.body.external_url as string | null)
-            : undefined;
+        askedShop = { id: one.id, name: one.name };
+        shopReply = one.shop_reply;
+        shopUrl = one.external_url;
       }
     }
 
@@ -1323,6 +1316,7 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
           floorRange: null,
         },
         primary.id,
+        askedShop?.id,
       );
     }
     const category = detectCategory(`${primary.name}${primary.tags.join("")}`) ?? memory.category;
