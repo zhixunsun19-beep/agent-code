@@ -460,9 +460,13 @@ export async function handleAskShopAgent(
     return { status: 500, body: { error: "internal_error", message: "店家回复含敏感串，已丢弃" } };
   }
 
+  const clientIdForLog =
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(context.clientId)
+      ? context.clientId
+      : null;
   await logExternalCall(context.db, {
     agentId: merchant.id,
-    clientId: context.clientId,
+    clientId: clientIdForLog,
     skill: "message:send",
     args: {
       question_summary: summarizeQuestion(question),
@@ -1268,11 +1272,7 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
 
     // C30c / C31e：generic 简介/外链，或同会话再问营业时间，走 ask_shop_agent
     const lastAskedId = session?.lastAskedShopId ?? null;
-    const reaskSame =
-      asksShopReask(question) &&
-      (lastAskedId === primary.id ||
-        session?.focusId === primary.id ||
-        named.some((m) => m.id === primary.id));
+    const reaskSame = Boolean(lastAskedId === primary.id && asksShopReask(question));
     if (
       primary.type === "generic" &&
       clientId &&

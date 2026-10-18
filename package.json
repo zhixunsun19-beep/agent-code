@@ -26,6 +26,7 @@
     "eval:mall": "tsx scripts/eval-mall.ts",
     "check:assistant-secrets": "tsx scripts/check-no-assistant-secrets.ts",
     "demo:connect": "tsx scripts/demo-connect.ts",
+    "demo:mall-compare": "tsx scripts/demo-mall-compare.ts",
     "demo:personal-mall": "tsx scripts/demo-personal-mall.ts",
     "demo:mall-shop": "tsx scripts/demo-mall-shop.ts"
   },
