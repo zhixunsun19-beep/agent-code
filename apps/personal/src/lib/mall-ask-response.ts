@@ -20,12 +20,17 @@ export type ParsedMallAsk = {
   followups: string[];
   /** C30d：本轮商场问过哪家薄店 */
   asked_shop: { id: string; name: string } | null;
+  /** C31d：本轮问过的薄店（对比可多家） */
+  asked_shops: Array<{ id: string; name: string }>;
 };
 
-export function shopAskedHint(shop: { name: string } | null | undefined): string | null {
-  const name = shop?.name?.trim();
-  if (!name) return null;
-  return `商场已向「${name}」询问`;
+export function shopAskedHint(
+  shop: { name: string } | Array<{ name: string }> | null | undefined,
+): string | null {
+  const list = Array.isArray(shop) ? shop : shop ? [shop] : [];
+  const names = list.map((item) => item.name.trim()).filter((name) => name.length > 0);
+  if (names.length === 0) return null;
+  return `商场已向${names.map((name) => `「${name}」`).join("")}询问`;
 }
 
 export const NO_MINIAPP_HINT = "我没有找到这家店的小程序入口";
@@ -73,13 +78,14 @@ export function parseMallAskResponse(body: unknown): ParsedMallAsk {
     message?: {
       parts?: Array<{
         text?: unknown;
-        data?: { merchants?: unknown; followups?: unknown; asked_shop?: unknown };
+        data?: { merchants?: unknown; followups?: unknown; asked_shop?: unknown; asked_shops?: unknown };
       }>;
     };
     reply?: unknown;
     merchants?: unknown;
     followups?: unknown;
     asked_shop?: unknown;
+    asked_shops?: unknown;
   };
   const parts = raw.message?.parts;
   const fromPartsText = Array.isArray(parts)
@@ -105,6 +111,20 @@ export function parseMallAskResponse(body: unknown): ParsedMallAsk {
     typeof (askedRaw as { name?: unknown }).name === "string"
       ? { id: (askedRaw as { id: string }).id, name: (askedRaw as { name: string }).name }
       : null;
+  const shopsRaw = fromPartsData?.asked_shops ?? raw.asked_shops;
+  const asked_shops = Array.isArray(shopsRaw)
+    ? shopsRaw
+        .filter(
+          (item): item is { id: string; name: string } =>
+            Boolean(item) &&
+            typeof item === "object" &&
+            typeof (item as { id?: unknown }).id === "string" &&
+            typeof (item as { name?: unknown }).name === "string",
+        )
+        .map((item) => ({ id: item.id, name: item.name }))
+    : asked_shop
+      ? [asked_shop]
+      : [];
   return {
     reply,
     merchants,
@@ -112,5 +132,6 @@ export function parseMallAskResponse(body: unknown): ParsedMallAsk {
       ? followRaw.filter((f): f is string => typeof f === "string")
       : [],
     asked_shop,
+    asked_shops,
   };
 }

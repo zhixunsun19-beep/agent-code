@@ -55,6 +55,7 @@ describe("C29d：解析 parts 与外链", () => {
     });
     expect(parsed.reply).toBe("可以去示例服装。");
     expect(parsed.asked_shop).toEqual({ id: "c1", name: "示例服装" });
+    expect(parsed.asked_shops).toEqual([{ id: "c1", name: "示例服装" }]);
     expect(shopAskedHint(parsed.asked_shop)).toBe("商场已向「示例服装」询问");
     expect(parsed.merchants[0]?.external_url).toBe("https://example.com/demo-clothing");
     expect(parsed.merchants[1]?.external_url).toBeNull();
@@ -63,9 +64,22 @@ describe("C29d：解析 parts 与外链", () => {
     expect(parsed.followups).toEqual(["那家在几楼"]);
   });
 
-  it("没有 asked_shop 时不编提示", () => {
+  it("没有 asked_shop / asked_shops 时不编提示", () => {
     expect(shopAskedHint(null)).toBeNull();
     expect(shopAskedHint({ name: "  " })).toBeNull();
+    expect(shopAskedHint([])).toBeNull();
+  });
+
+  it("两店 asked_shops → 文案含两店名", () => {
+    const parsed = parseMallAskResponse({
+      reply: "对比了两家。",
+      asked_shops: [
+        { id: "c1", name: "示例服装" },
+        { id: "c2", name: "示例首饰" },
+      ],
+    });
+    expect(parsed.asked_shops).toHaveLength(2);
+    expect(shopAskedHint(parsed.asked_shops)).toBe("商场已向「示例服装」「示例首饰」询问");
   });
 
   it("无外链不强行给假 URL；javascript: / 相对路径丢掉", () => {
