@@ -62,14 +62,14 @@ describe("C27e：GET /skills 清单", () => {
     expect(skillsBody.skills.map((s) => s.name)).toEqual(card.skills.map((s) => s.name));
   });
 
-  it("generic skills 只有 get_profile / list_links", async () => {
+  it("generic skills 为 get_profile / list_links / ask", async () => {
     const response = await app.inject({
       method: "GET",
       url: `/api/agents/${CLOTHING_AGENT_ID}/skills`,
     });
     expect(response.statusCode).toBe(200);
     const body = response.json() as { skills: Array<{ name: string }> };
-    expect(body.skills.map((s) => s.name)).toEqual(["get_profile", "list_links"]);
+    expect(body.skills.map((s) => s.name)).toEqual(["get_profile", "list_links", "ask"]);
   });
 
   it("不存在的 Agent → 404", async () => {

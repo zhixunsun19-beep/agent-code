@@ -386,6 +386,21 @@ export const GENERIC_SKILL_DEFINITIONS: ExternalSkillDefinition[] = [
     },
     returns: "{ name, links: [{ label, url }] }",
   },
+  {
+    name: "ask",
+    description:
+      "向薄店家 Agent 只读提问（名片/外链）。凭证勾选 ask 即可走 POST …/message:send（与商场 ask 同一勾选语义）。不会下单、订位或付款。",
+    inputSchema: {
+      type: "object",
+      required: ["question"],
+      properties: {
+        question: { type: "string", minLength: 1, maxLength: 200 },
+      },
+      additionalProperties: false,
+    },
+    returns:
+      "{ reply, answer, merchants: [{ id, name, type, floor, tags, reason, card_url, external_url, avatar_state }], followups, rejected_tools }",
+  },
 ];
 
 /**

@@ -20,7 +20,7 @@ import {
   registerExternalSkillHandler,
   type ExternalSkillContext,
 } from "./external-skills";
-import { handleGetProfile, handleListLinks } from "./generic-skills";
+import { handleGenericAsk, handleGetProfile, handleListLinks } from "./generic-skills";
 import {
   handleGetMallInfo,
   handleGetMerchant,
@@ -168,6 +168,9 @@ export async function handleAsk(
   }
   if (context.businessType === "mall") {
     return handleMallAsk(args, context);
+  }
+  if (context.businessType === "generic") {
+    return handleGenericAsk(args, context);
   }
 
   const restaurantId = requireRestaurantId(context);

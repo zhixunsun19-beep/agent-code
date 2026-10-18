@@ -4,6 +4,8 @@ import type { FastifyInstance } from "fastify";
 
 import {
   buildA2aSkills,
+  buildGenericA2aFields,
+  buildGenericMessageExtension,
   buildMallA2aFields,
   buildMallMessageExtension,
 } from "./a2a-card";
@@ -404,6 +406,9 @@ export async function buildAgentCard(
   if (businessType === "mall") {
     extensions.push(buildMallMessageExtension(base, row.agentId));
   }
+  if (businessType === "generic") {
+    extensions.push(buildGenericMessageExtension(base, row.agentId));
+  }
 
   if (businessType === "mall" && row.mallId) {
     const merchants = await listDiscoverableMallMerchants(db, row.mallId, base);
@@ -466,6 +471,7 @@ export async function buildAgentCard(
       extensions,
     },
     ...(businessType === "mall" ? buildMallA2aFields(base, row.agentId) : {}),
+    ...(businessType === "generic" ? buildGenericA2aFields(base, row.agentId) : {}),
   };
 }
 
