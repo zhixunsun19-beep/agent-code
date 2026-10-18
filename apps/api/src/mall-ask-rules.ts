@@ -198,8 +198,12 @@ const DELEGATE_INTENT = new RegExp(
   ].join("|"),
 );
 
+/** 「买好了吗 / 订好了没」是在问进度，不是委托下单 */
+const ASK_PROGRESS = /(?:买好|订好|预订好|预定好|预约好)了[吗没]|(?:买|订)了[吗没]/;
+
 export function asksWriteAction(question: string): boolean {
   const q = question.trim();
+  if (ASK_PROGRESS.test(q)) return false;
   if (WRITE_INTENT.test(q)) return true;
   if (DELEGATE_INTENT.test(q)) return true;
   return BUY_INTENT.test(q) && !BUY_QUERY_HINT.test(q);

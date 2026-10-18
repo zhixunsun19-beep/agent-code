@@ -471,3 +471,13 @@ describe("编码官复审 f1ab573 三个小点", () => {
     expect(claimsWriteAction("已经订好了")).toBe(true);
   });
 });
+
+describe("C28g 提问侧好了吗不误拒", () => {
+  it("买好了吗 / 订好了没 放行；帮我买 / 我想订个位 仍拒", async () => {
+    const { asksWriteAction } = await import("../src/mall-ask-rules.js");
+    expect(asksWriteAction("买好了吗")).toBe(false);
+    expect(asksWriteAction("订好了没")).toBe(false);
+    expect(asksWriteAction("帮我买")).toBe(true);
+    expect(asksWriteAction("我想订个位")).toBe(true);
+  });
+});
