@@ -6,9 +6,9 @@
 
 import path from "node:path";
 
-import { agents, externalClients, type Db } from "@agent-code/db";
+import { externalClients, type Db } from "@agent-code/db";
 import type { ChatModel } from "@agent-code/agent-core";
-import { and, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 
 import { registerAssistantPlanRoutes } from "../assistant/plan-routes";
@@ -37,10 +37,13 @@ import {
 import { creditTicketRefund, openTicketPayment, payDraftWithCinema, syncRefundsForClient } from "./ticket-pay";
 import { filterPlansByBalance, loadPaymentPreview, loadWallet } from "./wallet";
 import { PERSONAL_AGENT_DEFAULT_NAME, PERSONAL_TOKEN_MISSING_HINT, readPersonalToken } from "./token";
-import { runMallAsk } from "../mall-skills";
-
-/** 示例商场导览 Agent（种子） */
-const SEED_MALL_AGENT_ID = "c2000000-0000-4000-8000-000000000099";
+import {
+  PERSONAL_MALL_ASK_VIA,
+  buildMessageSendPayload,
+  flattenMallMessageSend,
+  parseMallAgentIdFromCard,
+  visitorScopedContextId,
+} from "./mall-message-send";
 
 export type PersonalRoutesOptions = {
   chatModel: ChatModel;
@@ -124,7 +127,27 @@ export function registerPersonalRoutes(app: FastifyInstance, options: PersonalRo
 
 
   /**
-   * C27d：个人演示主路径 —— 只问商场，拿结构化反馈（不走约会下单）。
+   * C29b：连接页发现商场 Card。服务端转发 `/.well-known/agent-card.json`，
+   * 失败明确返回，不静默改走内部捷径。
+   */
+  app.get("/api/personal/mall-card", async (_request, reply) => {
+    const cardRes = await app.inject({
+      method: "GET",
+      url: "/.well-known/agent-card.json",
+    });
+    if (cardRes.statusCode !== 200) {
+      reply.code(cardRes.statusCode === 404 ? 404 : 502).send({
+        error: "mall_card_unavailable",
+        message: "商场名片暂时读不到，没有改走内部捷径",
+      });
+      return;
+    }
+    reply.send(cardRes.json());
+  });
+
+  /**
+   * C29a：个人演示主路径 —— 同源 BFF 转发到商场 `POST …/message:send`。
+   * 禁止再直接 runMallAsk；鉴权 / 限流 / skill=message:send 日志都走 C28c。
    */
   app.post<{ Body: { question?: string; session_id?: string } }>(
     "/api/personal/mall-ask",
@@ -136,7 +159,7 @@ export function registerPersonalRoutes(app: FastifyInstance, options: PersonalRo
           additionalProperties: false,
           properties: {
             question: { type: "string", minLength: 1, maxLength: 200 },
-            /** C28a：可选会话标识（前端每次「新开对话」换一个新的） */
+            /** C28a / C29c：可选会话标识，转成 message:send 的 contextId */
             session_id: { type: "string", pattern: "^[A-Za-z0-9_-]{8,64}$" },
           },
         },
@@ -150,51 +173,66 @@ export function registerPersonalRoutes(app: FastifyInstance, options: PersonalRo
         reply.code(503).send({ error: "token_missing", hint: resolved.hint });
         return;
       }
-      const auth = await resolveExternalClient(options.db, `Bearer ${resolved.token}`);
-      if (!auth.ok) {
-        reply.code(401).send({ error: "unauthorized" });
-        return;
-      }
-      if (!auth.client.allowedSkills.includes("ask")) {
-        reply.code(403).send({ error: "skill_forbidden" });
-        return;
-      }
 
-      const [mallAgent] = await options.db
-        .select({ id: agents.id, mallId: agents.mallId })
-        .from(agents)
-        .where(
-          and(
-            eq(agents.id, SEED_MALL_AGENT_ID),
-            eq(agents.kind, "venue"),
-            eq(agents.businessType, "mall"),
-            eq(agents.status, "active"),
-          ),
-        )
-        .limit(1);
-      if (!mallAgent?.mallId) {
-        reply.code(404).send({ error: "mall_not_found" });
+      const cardRes = await app.inject({
+        method: "GET",
+        url: "/.well-known/agent-card.json",
+      });
+      if (cardRes.statusCode !== 200) {
+        reply.code(502).send({
+          error: "mall_card_unavailable",
+          message: "商场名片暂时读不到，没有改走内部捷径",
+        });
+        return;
+      }
+      const mallAgentId = parseMallAgentIdFromCard(cardRes.json());
+      if (!mallAgentId) {
+        reply.code(502).send({
+          error: "mall_card_unavailable",
+          message: "商场名片里没有提问入口",
+        });
         return;
       }
 
       const question = String(request.body.question ?? "").trim();
-      const result = await runMallAsk({
-        db: options.db,
-        chatModel: options.chatModel,
-        mallId: mallAgent.mallId,
-        apiBaseUrl: options.apiBaseUrl,
-        question,
-        now: options.now?.(),
-        // 3002 入口所有人共用同一张服务端凭证：记忆分桶不能只看凭证，
-        // 否则任何人猜到会话标识就能读别人的上下文，也会互相挤占会话上限。
-        // 按「凭证 + 访问者 IP」分桶（每个访问者各自一份，各自 20 个会话上限）。
-        clientId: `personal:${auth.client.id}:${request.ip}`,
-        sessionId: request.body.session_id ?? null,
+      const contextId = visitorScopedContextId(request.ip, request.body.session_id);
+      const forwarded = await app.inject({
+        method: "POST",
+        url: `/api/agents/${mallAgentId}/message:send`,
+        headers: {
+          authorization: `Bearer ${resolved.token}`,
+          "content-type": "application/json",
+        },
+        remoteAddress: request.ip,
+        payload: buildMessageSendPayload(question, contextId),
       });
 
+      if (forwarded.statusCode !== 200) {
+        const errBody = (() => {
+          try {
+            return forwarded.json() as Record<string, unknown>;
+          } catch {
+            return { error: "upstream_error" };
+          }
+        })();
+        reply.code(forwarded.statusCode).send(errBody);
+        return;
+      }
+
+      const flat = flattenMallMessageSend(forwarded.json());
       reply.send({
-        mall_agent_id: mallAgent.id,
-        ...result,
+        via: PERSONAL_MALL_ASK_VIA,
+        mall_agent_id: mallAgentId,
+        ...(request.body.session_id ? { session_id: request.body.session_id } : {}),
+        reply: flat.reply,
+        answer: flat.answer,
+        merchants: flat.merchants,
+        followups: flat.followups,
+        rejected_tools: flat.rejected_tools,
+        ...(flat.needs_clarification ? { needs_clarification: true } : {}),
+        ...(flat.resolved_merchant ? { resolved_merchant: flat.resolved_merchant } : {}),
+        contextId: flat.contextId,
+        message: flat.message,
       });
     },
   );

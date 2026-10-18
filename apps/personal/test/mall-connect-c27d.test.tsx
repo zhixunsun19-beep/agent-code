@@ -19,13 +19,28 @@ describe("C27d personal 主路径", () => {
     expect(connect).toContain("/api/personal/mall-ask");
     expect(connect).toContain("AgentAvatar");
     expect(connect).toContain("external_url");
+    expect(connect).toContain("parseMallAskResponse");
+    expect(connect).toContain("NO_MINIAPP_HINT");
+    expect(connect).not.toMatch(/https?:\/\/weixin|https?:\/\/taobao|https?:\/\/meituan/);
     expect(connect).toContain("旧演示：约会");
   });
 
-  it("C28a：带会话标识、有「新开对话」按钮", () => {
+  it("C28a / C29c：带会话标识、有「新开对话」按钮并清空本地历史", () => {
     const connect = readFileSync(path.join(root, "src/components/MallConnectClient.tsx"), "utf8");
     expect(connect).toContain("session_id");
     expect(connect).toContain("新开对话");
     expect(connect).toContain("startNewConversation");
+    expect(connect).toContain("sessionStorage.removeItem(HISTORY_KEY)");
+    expect(connect).toContain("setHistory([])");
+  });
+
+  it("C29b：加载时发现 Card，失败明确提示，不静默退回内部捷径", () => {
+    const connect = readFileSync(path.join(root, "src/components/MallConnectClient.tsx"), "utf8");
+    expect(connect).toContain("/.well-known/agent-card.json");
+    expect(connect).toContain("/api/personal/mall-card");
+    expect(connect).toContain("没有改走内部捷径");
+    expect(connect).not.toContain("runMallAsk");
+    const nextConfig = readFileSync(path.join(root, "next.config.ts"), "utf8");
+    expect(nextConfig).toContain("/.well-known/agent-card.json");
   });
 });

@@ -211,3 +211,23 @@
 |---|---|
 | `pnpm eval:mall` | `apps/api/test/mall-eval-c28e.test.ts` + CI 步骤 |
 | `pnpm demo:connect`（含外部凭证段） | `apps/api/test/demo-connect.test.ts` |
+
+
+## Phase 15（个人 Agent 正式接商场 C29a–C29e）
+
+3002 主路径经同源 BFF 转发 `message:send`。下列随 `pnpm test` 进 CI。
+
+| 场景 | 测试文件 | 说明 |
+|---|---|---|
+| 主路径必经 `message:send` | `personal-mall-ask-c27d.test.ts` / `personal-mall-c29e.test.ts` | 响应 `via=message:send`；`external_calls.skill=message:send`；源码不直接 `runMallAsk` |
+| 无/错凭证 → 401；无 ask → 403 | `personal-mall-ask-c27d.test.ts` / `personal-mall-c29e.test.ts` | 走 C28c 校验，不是内部捷径自检完事 |
+| 超长问题 → 400 | `personal-mall-c29e.test.ts` | 201 字 |
+| 买订硬拒；无外链不编 URL | `personal-mall-ask-c27d.test.ts` / `personal-mall-c29e.test.ts` / `mall-ask-response.test.ts` | 「帮我买」「我想订个位」；javascript: 丢掉 |
+| C28g 买好了吗 / 订好了没不误拒 | `mall-review-p14.test.ts` / `personal-mall-c29e.test.ts` | 正反例仍过 |
+| 简介注入仍不执行 | `mall-attack-c28f.test.ts` | 同一条 `runMallAsk`，经 `message:send` 进来 |
+| Card 与提问入口一致 | `a2a-card-c28b.test.ts` | `/api/personal/mall-card` = `/.well-known/agent-card.json` |
+| 多轮指代经 `message:send` | `mall-memory-c28a.test.ts` | 服装追问不跳餐厅；换 session 忘掉 |
+
+| 脚本 | 测试 |
+|---|---|
+| `pnpm demo:personal-mall` | `apps/api/test/demo-personal-mall.test.ts` |

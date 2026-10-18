@@ -3,18 +3,27 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
 
 import { AgentAvatar, type AgentAvatarState } from "./AgentAvatar";
+import {
+  NO_MINIAPP_HINT,
+  parseMallAskResponse,
+  type MallMerchantView,
+} from "../lib/mall-ask-response";
 import { useAgentStatuses } from "../lib/useAgentStatuses";
 
-type MallMerchantCard = {
-  id: string;
+type MallMerchantCard = MallMerchantView;
+
+type MallSkill = {
+  id?: string;
+  name?: string;
+  description?: string;
+  readonly?: boolean;
+};
+
+type MallCardSummary = {
   name: string;
-  type: string;
-  floor: number | null;
-  tags: string[];
-  reason: string;
-  card_url: string;
-  external_url: string | null;
-  avatar_state: AgentAvatarState;
+  description: string;
+  skills: MallSkill[];
+  message_send_url: string | null;
 };
 
 type Turn = {
@@ -71,10 +80,56 @@ export function MallConnectClient() {
   const [mallAvatar, setMallAvatar] = useState<AgentAvatarState>("idle");
   const [hint, setHint] = useState<string | null>(null);
   const [sessionId, setSessionId] = useState<string | null>(null);
+  const [mallCard, setMallCard] = useState<MallCardSummary | null>(null);
+  const [cardError, setCardError] = useState<string | null>(null);
+  const [cardLoading, setCardLoading] = useState(true);
+  const [showAskUrl, setShowAskUrl] = useState(false);
 
   useEffect(() => {
     setHistory(loadHistory());
     setSessionId(loadSessionId());
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    async function loadCard() {
+      setCardLoading(true);
+      setCardError(null);
+      const urls = ["/.well-known/agent-card.json", "/api/personal/mall-card"];
+      for (const url of urls) {
+        try {
+          const response = await fetch(url);
+          if (!response.ok) continue;
+          const body = (await response.json()) as {
+            name?: string;
+            description?: string;
+            skills?: MallSkill[];
+            message_send_url?: string;
+          };
+          if (!body.name) continue;
+          if (cancelled) return;
+          setMallCard({
+            name: body.name,
+            description: body.description ?? "",
+            skills: Array.isArray(body.skills) ? body.skills : [],
+            message_send_url: body.message_send_url ?? null,
+          });
+          setCardLoading(false);
+          return;
+        } catch {
+          // try next
+        }
+      }
+      if (!cancelled) {
+        setMallCard(null);
+        setCardError("商场名片读不到。没有改走内部捷径，请稍后再打开本页。");
+        setCardLoading(false);
+      }
+    }
+    void loadCard();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   function startNewConversation() {
@@ -113,7 +168,7 @@ export function MallConnectClient() {
 
   async function sendQuestion(question: string) {
     const q = question.trim();
-    if (!q || busy) return;
+    if (!q || busy || cardError) return;
     setBusy(true);
     setError(null);
     setHint(null);
@@ -124,7 +179,11 @@ export function MallConnectClient() {
       const response = await fetch("/api/personal/mall-ask", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ question: q, ...(sessionId ? { session_id: sessionId } : {}) }),
+        body: JSON.stringify({
+          question: q,
+          // session_id 与 message:send 的 contextId 同一套 8–64 位规则；BFF 再按访问者隔离
+          ...(sessionId ? { session_id: sessionId } : {}),
+        }),
       });
       if (response.status === 503) {
         const body = (await response.json()) as { hint?: string };
@@ -137,20 +196,16 @@ export function MallConnectClient() {
         setMallAvatar("idle");
         return;
       }
-      const body = (await response.json()) as {
-        reply: string;
-        merchants: MallMerchantCard[];
-        followups: string[];
-      };
+      const parsed = parseMallAskResponse(await response.json());
       setMallAvatar("speaking");
       window.setTimeout(() => setMallAvatar("idle"), 2500);
       setHistory((prev) => [
         ...prev,
         {
           role: "assistant",
-          content: body.reply,
-          merchants: body.merchants ?? [],
-          followups: body.followups ?? [],
+          content: parsed.reply,
+          merchants: parsed.merchants,
+          followups: parsed.followups,
         },
       ]);
     } catch {
@@ -170,11 +225,19 @@ export function MallConnectClient() {
     <div className="flex flex-col gap-4">
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex items-center gap-3">
-          <AgentAvatar category="商场" state={mallAvatar} size={48} label="示例商场" />
+          <AgentAvatar
+            category="商场"
+            state={mallAvatar}
+            size={48}
+            label={mallCard?.name ?? "示例商场"}
+          />
           <div>
-            <h1 className="text-xl font-semibold tracking-tight">跟商场聊聊</h1>
+            <h1 className="text-xl font-semibold tracking-tight">
+              {mallCard?.name ?? (cardLoading ? "正在发现商场…" : "跟商场聊聊")}
+            </h1>
             <p className="text-sm text-neutral-500">
-              连接优先演示：你只问商场，商场搜店并带回店卡与外链。办理请到商家自己的小程序入口。
+              {mallCard?.description ||
+                "连接优先演示：你只问商场，商场搜店并带回店卡与外链。办理请到商家自己的小程序入口。"}
             </p>
           </div>
         </div>
@@ -203,6 +266,44 @@ export function MallConnectClient() {
         </nav>
       </header>
 
+      {mallCard ? (
+        <section className="rounded-xl border border-neutral-200 bg-white p-4 text-sm shadow-sm">
+          <p className="font-medium">接上的是这家商场</p>
+          <p className="mt-1 text-neutral-600">{mallCard.description}</p>
+          <p className="mt-3 text-xs font-medium text-neutral-500">它会什么（只读）</p>
+          <ul className="mt-1 flex flex-wrap gap-1">
+            {mallCard.skills
+              .filter((s) => s.readonly !== false)
+              .map((s) => (
+                <li
+                  key={s.id ?? s.name}
+                  className="rounded-full bg-neutral-100 px-2 py-0.5 text-xs text-neutral-700"
+                  title={s.description}
+                >
+                  {s.name ?? s.id}
+                </li>
+              ))}
+          </ul>
+          {mallCard.message_send_url ? (
+            <div className="mt-3">
+              <button
+                type="button"
+                className="text-xs text-neutral-500 underline"
+                onClick={() => setShowAskUrl((v) => !v)}
+              >
+                {showAskUrl ? "收起提问入口" : "提问入口地址"}
+              </button>
+              {showAskUrl ? (
+                <code className="mt-1 block break-all rounded bg-neutral-50 p-2 text-[11px] text-neutral-700">
+                  {mallCard.message_send_url}
+                </code>
+              ) : null}
+            </div>
+          ) : null}
+        </section>
+      ) : null}
+      {cardError ? <p className="text-sm text-rose-600">{cardError}</p> : null}
+
       <div className="flex min-h-[50vh] flex-col gap-3 rounded-xl border border-neutral-200 bg-white p-4 shadow-sm">
         {history.length === 0 ? (
           <p className="text-sm text-neutral-500">
@@ -221,7 +322,7 @@ export function MallConnectClient() {
             {turn.role === "assistant" ? (
               <div className="mb-1 flex items-center gap-2 text-xs text-neutral-500">
                 <AgentAvatar category="商场" state="idle" size={20} label="商场" />
-                示例商场
+                {mallCard?.name ?? "示例商场"}
               </div>
             ) : null}
             <p className="whitespace-pre-wrap">{turn.content}</p>
@@ -258,7 +359,9 @@ export function MallConnectClient() {
                               >
                                 打开外链
                               </a>
-                            ) : null}
+                            ) : (
+                              <p className="text-xs text-neutral-500">{NO_MINIAPP_HINT}</p>
+                            )}
                             <a
                               href={`/merchant/${m.id}`}
                               className="rounded border border-neutral-300 px-2 py-1 text-xs"
