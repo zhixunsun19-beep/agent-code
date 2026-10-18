@@ -57,6 +57,7 @@ const SKILL_EXAMPLES: Record<string, string[]> = {
   get_merchant: ["查某家店的名片和营业状态"],
   walking_minutes: ["两家店之间步行几分钟"],
   get_mall_info: ["商场营业时间与各楼层店数"],
+  ask_shop_agent: ["问示例服装有没有小程序", "问那家的简介"],
   get_profile: ["店名、楼层、简介"],
   list_links: ["有没有小程序外链"],
 };

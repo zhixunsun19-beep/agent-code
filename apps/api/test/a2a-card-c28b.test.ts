@@ -196,7 +196,7 @@ describe("C28b：skills 与真实工具一致", () => {
       hasHandler: (name) => Boolean(getExternalSkillHandler(name)),
     });
     expect(diffs).toEqual([]);
-    // 模型可调的 4 个工具 + ask 本身
+    // 模型可调的只读工具 + ask 本身
     expect(registry.definitions().map((t) => t.name).sort()).toEqual(
       card.skills.map((s) => s.name).filter((n) => n !== "ask").sort(),
     );

@@ -12,7 +12,9 @@ import {
 import { agents, cinemas, genericMerchants, malls, restaurants, type Db } from "@agent-code/db";
 import { and, eq, inArray } from "drizzle-orm";
 
+import { logExternalCall } from "./external-call-log";
 import type { ExternalSkillContext } from "./external-skills";
+import { runGenericAsk, safeShopUrl } from "./generic-skills";
 import {
   asksAboutOtherMall,
   asksWriteAction,
@@ -22,6 +24,7 @@ import {
   findFabricatedNames,
   findNamedMerchants,
   isOutOfScopeChitchat,
+  summarizeQuestion,
 } from "./mall-ask-rules";
 import {
   asksFloor,
@@ -364,6 +367,117 @@ export async function handleGetMerchant(
   return { status: 200, body: merchant };
 }
 
+const ASK_SHOP_QUESTION_MAX = 200;
+
+/**
+ * 商场白名单工具：带服务端凭证问本商场某家薄店（generic）的只读 message:send。
+ * 餐厅/影院不走店家 message:send，降级为 get_merchant 摘要并标明只覆盖 generic。
+ */
+export async function handleAskShopAgent(
+  args: Record<string, unknown>,
+  context: ExternalSkillContext,
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  const mallId = requireMallId(context);
+  if (!mallId) {
+    return { status: 404, body: { error: "mall_not_found" } };
+  }
+  const mall = await loadEnabledMall(context.db, mallId);
+  if (!mall) {
+    return { status: 404, body: { error: "mall_not_found" } };
+  }
+  if (!context.clientId) {
+    return {
+      status: 400,
+      body: { error: "shop_ask_no_credential", message: "商场侧没有可用的服务凭证" },
+    };
+  }
+
+  const merchantId = String(args.merchant_id ?? "").trim();
+  const question = String(args.question ?? "").trim();
+  if (!merchantId || !question) {
+    return { status: 400, body: { error: "invalid_arguments" } };
+  }
+  if (charLength(question) > ASK_SHOP_QUESTION_MAX) {
+    return { status: 400, body: { error: "question_too_long" } };
+  }
+
+  const at = context.now ?? new Date();
+  const merchant = await findDiscoverableMerchant(
+    context.db,
+    mallId,
+    merchantId,
+    context.apiBaseUrl,
+    at,
+  );
+  if (!merchant) {
+    return { status: 404, body: { error: "merchant_not_found", message: "本商场没有这家可发现的店" } };
+  }
+
+  if (merchant.type !== "generic") {
+    return {
+      status: 200,
+      body: {
+        ok: false,
+        error: "shop_ask_unsupported",
+        message: "完整店家问答只覆盖薄店 generic",
+        merchant: { ...merchant, external_url: safeShopUrl(merchant.external_url) },
+      },
+    };
+  }
+
+  const [agentRow] = await context.db
+    .select({ genericMerchantId: agents.genericMerchantId })
+    .from(agents)
+    .where(eq(agents.id, merchant.id))
+    .limit(1);
+  if (!agentRow?.genericMerchantId) {
+    return { status: 404, body: { error: "merchant_not_found" } };
+  }
+
+  const started = Date.now();
+  const shop = await runGenericAsk({
+    db: context.db,
+    agentId: merchant.id,
+    genericMerchantId: agentRow.genericMerchantId,
+    apiBaseUrl: context.apiBaseUrl,
+    question,
+    now: at,
+  });
+  if (!shop) {
+    return { status: 404, body: { error: "merchant_not_found" } };
+  }
+
+  const url = safeShopUrl(shop.merchants[0]?.external_url ?? merchant.external_url);
+  const dumpCheck = JSON.stringify(shop);
+  if (/ac_ext_|Bearer\s+\S+/i.test(dumpCheck)) {
+    return { status: 500, body: { error: "internal_error", message: "店家回复含敏感串，已丢弃" } };
+  }
+
+  await logExternalCall(context.db, {
+    agentId: merchant.id,
+    clientId: context.clientId,
+    skill: "message:send",
+    args: {
+      question_summary: summarizeQuestion(question),
+      tools_used: shop.tools_used,
+      via: "ask_shop_agent",
+    },
+    result: "success",
+    durationMs: Date.now() - started,
+  });
+
+  return {
+    status: 200,
+    body: {
+      ok: true,
+      shop_name: merchant.name,
+      shop_reply: shop.reply,
+      external_url: url,
+      merchant: { ...merchant, external_url: url, description: shop.reply },
+    },
+  };
+}
+
 export async function handleWalkingMinutes(
   args: Record<string, unknown>,
   context: ExternalSkillContext,
@@ -467,12 +581,18 @@ export async function handleGetMallInfo(
   };
 }
 
+export type MallReadonlyRegistryOptions = {
+  clientId?: string | null;
+};
+
 export function createMallReadonlyToolRegistry(
   db: Db,
   mallId: string,
   apiBaseUrl: string,
   now?: Date,
+  options?: MallReadonlyRegistryOptions,
 ): ToolRegistry {
+  let shopAsks = 0;
   const runHandler = async (
     handler: (
       args: Record<string, unknown>,
@@ -488,7 +608,7 @@ export function createMallReadonlyToolRegistry(
       cinemaId: null,
       mallId,
       genericMerchantId: null,
-      clientId: "",
+      clientId: options?.clientId ?? "",
       chatModel: null as unknown as ChatModel,
       webBaseUrl: "",
       apiBaseUrl,
@@ -557,6 +677,27 @@ export function createMallReadonlyToolRegistry(
       description: "查询商场基本信息与各楼层商家数量。",
       inputSchema: { type: "object", properties: {}, additionalProperties: false },
       execute: async () => runHandler(handleGetMallInfo, {}),
+    },
+    {
+      name: "ask_shop_agent",
+      description:
+        "向本商场某家薄店 generic 的 Agent 发只读提问（简介/外链/是否开门）。餐厅/影院不要用本工具。一次最多问一家。",
+      inputSchema: {
+        type: "object",
+        required: ["merchant_id", "question"],
+        properties: {
+          merchant_id: { type: "string", minLength: 1, maxLength: 64 },
+          question: { type: "string", minLength: 1, maxLength: 200 },
+        },
+        additionalProperties: false,
+      },
+      execute: async (args) => {
+        if (shopAsks >= 1) {
+          return { kind: "not_found" as const, errorCode: "ask_shop_limit" };
+        }
+        shopAsks += 1;
+        return runHandler(handleAskShopAgent, args);
+      },
     },
   ]);
 }
@@ -979,7 +1120,9 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
     ? `${MALL_ASK_SYSTEM}\n本次对话里用户已经说过（沿用，不要跳到别的品类）：${contextHints.join("；")}。`
     : MALL_ASK_SYSTEM;
 
-  const registry = createMallReadonlyToolRegistry(db, mallId, apiBaseUrl, options.now);
+  const registry = createMallReadonlyToolRegistry(db, mallId, apiBaseUrl, options.now, {
+    clientId,
+  });
   const rejectedTools: Array<{ name: string; status: string; errorCode: string | null }> = [];
 
   const log: ToolCallLogger = async (record) => {

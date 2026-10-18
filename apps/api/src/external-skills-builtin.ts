@@ -22,6 +22,7 @@ import {
 } from "./external-skills";
 import { handleGenericAsk, handleGetProfile, handleListLinks } from "./generic-skills";
 import {
+  handleAskShopAgent,
   handleGetMallInfo,
   handleGetMerchant,
   handleMallAsk,
@@ -437,6 +438,7 @@ export function ensureBuiltinExternalSkillsRegistered(): void {
   registerExternalSkillHandler("get_merchant", handleGetMerchant);
   registerExternalSkillHandler("walking_minutes", handleWalkingMinutes);
   registerExternalSkillHandler("get_mall_info", handleGetMallInfo);
+  registerExternalSkillHandler("ask_shop_agent", handleAskShopAgent);
 
   registerExternalSkillHandler("get_profile", handleGetProfile);
   registerExternalSkillHandler("list_links", handleListLinks);

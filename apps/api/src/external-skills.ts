@@ -466,6 +466,22 @@ export const MALL_SKILL_DEFINITIONS: ExternalSkillDefinition[] = [
     returns: "{ from_merchant_id, to_merchant_id, minutes, from_floor, to_floor }",
   },
   {
+    name: "ask_shop_agent",
+    description:
+      "向本商场内某家可发现薄店家（generic）的 Agent 发一句只读提问；服务端带凭证调用该店 message:send。餐厅/影院不走店家问答，只覆盖薄店 generic。一次最多问一家。",
+    inputSchema: {
+      type: "object",
+      required: ["merchant_id", "question"],
+      properties: {
+        merchant_id: { type: "string", format: "uuid" },
+        question: { type: "string", minLength: 1, maxLength: 200 },
+      },
+      additionalProperties: false,
+    },
+    returns:
+      "{ ok, shop_name, shop_reply, external_url, merchant } 或 { ok:false, error, message, merchant? }",
+  },
+  {
     name: "get_mall_info",
     description: "查询商场基本信息，以及各楼层可发现商家数量分布。",
     inputSchema: {
