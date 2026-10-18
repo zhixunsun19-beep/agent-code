@@ -231,6 +231,7 @@ export function registerPersonalRoutes(app: FastifyInstance, options: PersonalRo
         rejected_tools: flat.rejected_tools,
         ...(flat.needs_clarification ? { needs_clarification: true } : {}),
         ...(flat.resolved_merchant ? { resolved_merchant: flat.resolved_merchant } : {}),
+        ...(flat.asked_shop ? { asked_shop: flat.asked_shop } : {}),
         contextId: flat.contextId,
         message: flat.message,
       });
