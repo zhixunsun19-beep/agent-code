@@ -184,7 +184,11 @@ export function MallConnectClient() {
       const response = await fetch("/api/personal/mall-ask", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ question: q, ...(sessionId ? { session_id: sessionId } : {}) }),
+        body: JSON.stringify({
+          question: q,
+          // session_id 与 message:send 的 contextId 同一套 8–64 位规则；BFF 再按访问者隔离
+          ...(sessionId ? { session_id: sessionId } : {}),
+        }),
       });
       if (response.status === 503) {
         const body = (await response.json()) as { hint?: string };

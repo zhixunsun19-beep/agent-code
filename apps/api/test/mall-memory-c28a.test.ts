@@ -276,6 +276,75 @@ describe("C28a：清空与边界", () => {
   });
 });
 
+describe("C29c：经 message:send 的多轮指代与清空", () => {
+  it("服装场景追问不跳餐厅；换 session_id 等于新开对话", async () => {
+    const cred = await createClient();
+    const personal = buildApp({
+      logger: false,
+      db,
+      chatModel: fake,
+      adminToken: ADMIN_TOKEN,
+      apiBaseUrl: "http://localhost:4000",
+      externalRateLimiter: createRateLimiter({ limit: 5000 }),
+      messageRateLimiter: createRateLimiter({ limit: 5000 }),
+      messageIpRateLimiter: createRateLimiter({ limit: 5000 }),
+      externalNow: () => frozenNow,
+      personalClientToken: cred.token,
+    });
+    try {
+      const sid = "c29c-cloth-01";
+      const first = await personal.inject({
+        method: "POST",
+        url: "/api/personal/mall-ask",
+        payload: { question: "安静点的服装店", session_id: sid },
+      });
+      expect(first.statusCode).toBe(200);
+      const firstBody = first.json() as {
+        via?: string;
+        session_id?: string;
+        merchants: Array<{ id: string; type: string }>;
+        contextId?: string;
+      };
+      expect(firstBody.via).toBe("message:send");
+      expect(firstBody.session_id).toBe(sid);
+      expect(firstBody.contextId).toContain(sid);
+      expect(firstBody.merchants.map((m) => m.id)).toEqual([CLOTHING_AGENT_ID]);
+
+      const second = await personal.inject({
+        method: "POST",
+        url: "/api/personal/mall-ask",
+        payload: { question: "那家在几楼", session_id: sid },
+      });
+      const secondBody = second.json() as {
+        reply: string;
+        resolved_merchant?: { id: string };
+        merchants: Array<{ type: string }>;
+      };
+      expect(secondBody.resolved_merchant?.id).toBe(CLOTHING_AGENT_ID);
+      expect(secondBody.reply).toContain("2 楼");
+      expect(secondBody.merchants.every((m) => m.type !== "restaurant")).toBe(true);
+
+      const third = await personal.inject({
+        method: "POST",
+        url: "/api/personal/mall-ask",
+        payload: { question: "再便宜点的呢", session_id: sid },
+      });
+      const thirdBody = third.json() as { merchants: Array<{ type: string }>; followups: string[] };
+      expect(thirdBody.merchants.every((m) => m.type === "generic")).toBe(true);
+      expect(thirdBody.followups.join("")).not.toMatch(/餐厅|订位|川味|日料/);
+
+      const fresh = await personal.inject({
+        method: "POST",
+        url: "/api/personal/mall-ask",
+        payload: { question: "那家在几楼", session_id: "c29c-cloth-02" },
+      });
+      expect((fresh.json() as { needs_clarification?: boolean }).needs_clarification).toBe(true);
+    } finally {
+      await personal.close();
+    }
+  });
+});
+
 describe("C28a：personal 3002 入口也带会话", () => {
   it("/api/personal/mall-ask 带 session_id 连问：那家在几楼", async () => {
     const cred = await createClient();
