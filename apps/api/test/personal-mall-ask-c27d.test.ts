@@ -183,7 +183,7 @@ describe("C27d：personal /mall-ask", () => {
       messageRateLimiter: createRateLimiter({ limit: 2000 }),
       messageIpRateLimiter: createRateLimiter({ limit: 2000 }),
       externalNow: () => frozenNow,
-      personalClientToken: "ac_ext_this-token-is-not-real",
+      personalClientToken: "test-not-a-real-token-xx",
     });
     const forbidden = buildApp({
       logger: false,
