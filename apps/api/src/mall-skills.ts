@@ -46,9 +46,13 @@ import {
   type MallSessionStore,
 } from "./mall-memory";
 import {
+  answerSubQuestions,
   asksNamedShopAsk,
   formatAmbiguousShops,
+  formatShopQaReply,
   resolveNamedGenericShops,
+  splitShopQuestions,
+  type ShopQaItem,
 } from "./mall-named-ask";
 import { walkingMinutesBetween } from "./mall-walking";
 import { isMerchantOpenAt, parseIsoInstant } from "./opening-at";
@@ -810,6 +814,10 @@ export type MallAskResult = {
   asked_shop?: { id: string; name: string };
   /** C31c：本轮问过的薄店（对比可多家） */
   asked_shops?: Array<{ id: string; name: string }>;
+  /** C32b：点名一家时按子问题分条的答案 */
+  shop_qa?: ShopQaItem[];
+  /** C32b：超过 3 个子问题被截断 */
+  truncated_questions?: boolean;
 };
 
 function askedShopFields(shops: Array<{ id: string; name: string }>): {
@@ -1129,14 +1137,19 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
   if (isOutOfScopeChitchat(question)) {
     return plain(OUT_OF_SCOPE_REPLY);
   }
+
+  const namedResolved = resolveNamedGenericShops(question, allMerchants);
   const missingShop = detectNonexistentShop(question, allMerchants, knownWords);
-  if (missingShop) {
+  if (
+    missingShop &&
+    namedResolved.kind === "none" &&
+    !asksNamedShopAsk(question) &&
+    !asksCompareShops(question)
+  ) {
     return plain(
       `「${missingShop}」我在${mallName}里没有查到这家店，所以不能乱说它在哪。你可以按标签或楼层让我帮你找，比如「有没有安静的服装店」。`,
     );
   }
-
-  const namedResolved = resolveNamedGenericShops(question, allMerchants);
 
   if (namedResolved.kind === "ambiguous" && !asksCompareShops(question)) {
     return plain(formatAmbiguousShops(namedResolved.shops), { needs_clarification: true }, [], []);
@@ -1237,7 +1250,9 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
     namedResolved.shops[0]?.type === "generic"
   ) {
     const primary = namedResolved.shops[0];
-    const one = await askGenericShopOnce(primary, question, mallAskSkillContext(options, at));
+    const split = splitShopQuestions(question);
+    const shopQuestion = split.questions.join("；") || question;
+    const one = await askGenericShopOnce(primary, shopQuestion, mallAskSkillContext(options, at));
     if (one) {
       options.onToolCall?.("ask_shop_agent");
     }
@@ -1246,8 +1261,11 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
     if (one) {
       card.external_url = one.external_url;
     }
+    const shopQa = answerSubQuestions(split.questions, one?.shop_reply ?? "");
     const replyText = sanitizeMallReply(
-      one ? one.shop_reply : `「${primary.name}」这次没答上来。`,
+      one
+        ? formatShopQaReply(primary.name, shopQa, split.truncated)
+        : `「${primary.name}」这次没答上来。`,
     );
     if (memoryOn) {
       store.record(
@@ -1270,6 +1288,8 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
       followups: buildFollowups(question, [card], detectCategory(question)),
       rejected_tools: [],
       resolved_merchant: { id: primary.id, name: primary.name },
+      shop_qa: shopQa,
+      ...(split.truncated ? { truncated_questions: true } : {}),
       ...askedShopFields(asked),
       ...echoSession,
     };
@@ -1626,6 +1646,8 @@ export async function handleMallAsk(
       ...(result.resolved_merchant ? { resolved_merchant: result.resolved_merchant } : {}),
       ...(result.asked_shop ? { asked_shop: result.asked_shop } : {}),
       ...(result.asked_shops ? { asked_shops: result.asked_shops } : {}),
+      ...(result.shop_qa ? { shop_qa: result.shop_qa } : {}),
+      ...(result.truncated_questions ? { truncated_questions: true } : {}),
     },
   };
 }

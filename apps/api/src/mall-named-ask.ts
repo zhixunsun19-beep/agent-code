@@ -90,3 +90,95 @@ export function formatAmbiguousShops(shops: Array<{ name: string }>): string {
   const names = shops.map((s) => `「${s.name}」`).join("、");
   return `有几家都能对上：${names}。你想问哪一家？`;
 }
+
+export const ASK_SHOP_MAX_SUBQUESTIONS = 3;
+export const MISSING_SHOP_ANSWER = "店家没提到";
+export const TOO_MANY_SUBQUESTIONS_HINT = "一次最多问 3 个";
+
+export type ShopQaItem = { question: string; answer: string };
+
+export type SplitShopQuestions = {
+  questions: string[];
+  truncated: boolean;
+};
+
+/** 去掉「帮我问问首饰店」这类前缀，露出后面的小问题 */
+export function stripNamedAskPrefix(text: string): string {
+  return text
+    .trim()
+    .replace(/^(?:请你?)?(?:帮我)?(?:帮忙)?问问?(?:一下)?/, "")
+    .replace(/^[\s「」『』"“”]+/, "")
+    .replace(/^[^，。、,？?有没能多少几点简外链]{0,16}?店/, "")
+    .replace(/^[，,：:\s]+/, "")
+    .trim();
+}
+
+/**
+ * 把一句拆成最多 3 个子问题（顿号 / 逗号 / 「还有」）。
+ * 超过的丢掉并标 truncated，由调用方提示「一次最多问 3 个」。
+ */
+export function splitShopQuestions(text: string): SplitShopQuestions {
+  const body = stripNamedAskPrefix(text);
+  const raw = (body || text.trim())
+    .split(/\s*(?:、|，|,|还有)\s*/)
+    .map((part) => part.replace(/[？?]+$/g, "").trim())
+    .filter((part) => part.length > 0);
+  const unique: string[] = [];
+  for (const part of raw) {
+    if (!unique.includes(part)) unique.push(part);
+  }
+  const questions = unique.slice(0, ASK_SHOP_MAX_SUBQUESTIONS);
+  if (questions.length === 0) {
+    return { questions: [text.trim()].filter(Boolean), truncated: false };
+  }
+  return { questions, truncated: unique.length > ASK_SHOP_MAX_SUBQUESTIONS };
+}
+
+function sentencesOf(reply: string): string[] {
+  return reply
+    .split(/[。！？!\n]/)
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0);
+}
+
+function keywordsOf(question: string): string[] {
+  const extra: string[] = [];
+  if (/(简介|介绍|什么样)/.test(question)) extra.push("简介", "名片", "演示用");
+  if (/(小程序|外链|入口|官网)/.test(question)) extra.push("小程序", "外链", "入口");
+  if (/(营业|几点|关门|开门)/.test(question)) extra.push("营业", "时间");
+  if (/(楼|层|铺位)/.test(question)) extra.push("楼", "铺位");
+  if (/(价格|多少钱|一档|区间)/.test(question)) extra.push("价格", "元", "块");
+  if (/(刻字)/.test(question)) extra.push("刻字");
+  const chars = question.replace(
+    /[的了吗呢啊吧？?，,、。！!\s有没有能不能可以会在]/g,
+    " ",
+  );
+  const words = chars
+    .split(/\s+/)
+    .map((w) => w.trim())
+    .filter((w) => w.length >= 2);
+  return [...new Set([...extra, ...words])];
+}
+
+/** 店家原文里对得上的句子；对不上写「店家没提到」，不编 */
+export function answerSubQuestions(questions: string[], shopReply: string): ShopQaItem[] {
+  const sentences = sentencesOf(shopReply);
+  return questions.map((question) => {
+    const keys = keywordsOf(question);
+    const hits = sentences.filter((sentence) => keys.some((key) => sentence.includes(key)));
+    const answer = hits.length > 0 ? `${hits.join("。")}。` : MISSING_SHOP_ANSWER;
+    return { question, answer };
+  });
+}
+
+export function formatShopQaReply(
+  shopName: string,
+  items: ShopQaItem[],
+  truncated: boolean,
+): string {
+  const lines = items.map((item, index) => `${index + 1}. ${item.question}：${item.answer}`);
+  if (truncated) {
+    lines.push(`${TOO_MANY_SUBQUESTIONS_HINT}，后面的先不问。`);
+  }
+  return `「${shopName}」按你的问题分条答：\n${lines.join("\n")}`;
+}
