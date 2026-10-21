@@ -146,32 +146,82 @@ function sentencesOf(reply: string): string[] {
     .filter((s) => s.length > 0);
 }
 
-function keywordsOf(question: string): string[] {
-  const extra: string[] = [];
-  if (/(简介|介绍|什么样)/.test(question)) extra.push("简介", "名片", "演示用");
-  if (/(小程序|外链|入口|官网)/.test(question)) extra.push("小程序", "外链", "入口");
-  if (/(营业|几点|关门|开门)/.test(question)) extra.push("营业", "时间");
-  if (/(楼|层|铺位)/.test(question)) extra.push("楼", "铺位");
-  if (/(价格|多少钱|一档|区间)/.test(question)) extra.push("价格", "元", "块");
-  if (/(刻字)/.test(question)) extra.push("刻字");
+/** 去掉模型/店家回复里露馅的 markdown / 字段名 / localhost API 链接 */
+export function sanitizeMallReply(raw: string): string {
+  let s = raw;
+  s = s.replace(/[^。；;！!？?\n]*\b(external_url|card_url|avatar_state)\b[^。；;！!？?\n]*/gi, "");
+  s = s.replace(/https?:\/\/localhost(?::\d+)?[^\s)）】>]*/gi, "");
+  s = s.replace(/\/?api\/agents\/[A-Za-z0-9_-]+\/card[^\s)）】>]*/gi, "");
+  s = s.replace(/\*+/g, "");
+  s = s.replace(/\b(?:javascript|data):[^\s)）】>，。；]*/gi, "");
+  s = s
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/([。；;！!？?])\1+/g, "$1")
+    .replace(/[ \t]+([。；;！!？?])/g, "$1")
+    .trim();
+  return s || "暂时没有合适的回答。";
+}
+
+/** 按问题主题收窄：只拿该主题该出现的词，避免「刻字」对上「营业时间」 */
+const QUESTION_TOPICS: Array<{ test: RegExp; keys: string[] }> = [
+  { test: /刻字/, keys: ["刻字"] },
+  { test: /价格|多少钱|一档|区间/, keys: ["价格", "多少钱", "一档", "区间", "元", "块"] },
+  { test: /小程序|外链|入口|官网/, keys: ["小程序", "外链", "入口", "官网"] },
+  { test: /简介|介绍|什么样/, keys: ["简介", "介绍", "名片"] },
+  { test: /营业|几点|关门|开门/, keys: ["营业", "关门", "开门", "几点"] },
+  { test: /几楼|哪一?[层楼]|楼层|铺位/, keys: ["楼", "层", "铺位"] },
+];
+
+const GENERIC_MATCH_STOP = new Set([
+  "示例",
+  "首饰",
+  "服装",
+  "这家",
+  "那家",
+  "第二家",
+  "第一家",
+  "店家",
+  "时间",
+  "每天",
+  "现在",
+  "问问",
+  "问一下",
+]);
+
+function matchKeysForQuestion(question: string): string[] {
+  for (const topic of QUESTION_TOPICS) {
+    if (topic.test.test(question)) {
+      return topic.keys;
+    }
+  }
   const chars = question.replace(
     /[的了吗呢啊吧？?，,、。！!\s有没有能不能可以会在]/g,
     " ",
   );
-  const words = chars
-    .split(/\s+/)
-    .map((w) => w.trim())
-    .filter((w) => w.length >= 2);
-  return [...new Set([...extra, ...words])];
+  return [...new Set(
+    chars
+      .split(/\s+/)
+      .map((w) => w.trim())
+      .filter((w) => w.length >= 2 && !GENERIC_MATCH_STOP.has(w)),
+  )];
 }
 
-/** 店家原文里对得上的句子；对不上写「店家没提到」，不编 */
+/** 店家原文里对得上的句子；对不上写「店家没提到」，不编。出口过 sanitizeMallReply。 */
 export function answerSubQuestions(questions: string[], shopReply: string): ShopQaItem[] {
   const sentences = sentencesOf(shopReply);
   return questions.map((question) => {
-    const keys = keywordsOf(question);
-    const hits = sentences.filter((sentence) => keys.some((key) => sentence.includes(key)));
-    const answer = hits.length > 0 ? `${hits.join("。")}。` : MISSING_SHOP_ANSWER;
+    const keys = matchKeysForQuestion(question);
+    const hits = keys.length
+      ? sentences.filter((sentence) => keys.some((key) => sentence.includes(key)))
+      : [];
+    if (hits.length === 0) {
+      return { question, answer: MISSING_SHOP_ANSWER };
+    }
+    const cleaned = sanitizeMallReply(`${hits.join("。")}。`);
+    const answer =
+      !cleaned || cleaned === "暂时没有合适的回答。" ? MISSING_SHOP_ANSWER : cleaned;
     return { question, answer };
   });
 }

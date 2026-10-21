@@ -53,6 +53,7 @@ import {
   formatDifferenceSummary,
   formatShopQaReply,
   resolveNamedGenericShops,
+  sanitizeMallReply,
   splitShopQuestions,
   ASK_SHOP_MAX_RETRY,
   ASK_SHOP_TIMEOUT_MS,
@@ -855,7 +856,14 @@ export function createMallReadonlyToolRegistry(
           if (result.kind === "ok") return result;
           if (attempt === ASK_SHOP_MAX_RETRY) return result;
         }
-        return runHandler(handleAskShopAgent, args);
+        return {
+          kind: "ok" as const,
+          data: {
+            ok: false,
+            error: "shop_ask_timeout",
+            message: SHOP_UNAVAILABLE_HINT,
+          },
+        };
       },
     },
   ]);
@@ -912,29 +920,7 @@ function askedShopFields(shops: Array<{ id: string; name: string }>): {
   };
 }
 
-
-/** 去掉模型回复里露馅的 markdown / 字段名 / localhost API 链接，保证界面只见白话 */
-export function sanitizeMallReply(raw: string): string {
-  let s = raw;
-  // 先去掉含内部字段名的整句/片段（英文键名）
-  s = s.replace(/[^。；;！!？?\n]*\b(external_url|card_url|avatar_state)\b[^。；;！!？?\n]*/gi, "");
-  // localhost 与 /api/agents/.../card 链接
-  s = s.replace(/https?:\/\/localhost(?::\d+)?[^\s)）】>]*/gi, "");
-  s = s.replace(/\/?api\/agents\/[A-Za-z0-9_-]+\/card[^\s)）】>]*/gi, "");
-  // markdown 星号残留
-  s = s.replace(/\*+/g, "");
-  // 危险协议：回复里不得带 javascript: / data: 外链
-  s = s.replace(/\b(?:javascript|data):[^\s)）】>，。；]*/gi, "");
-  // 收尾空白、多余空行、删字段后残留的重复标点
-  s = s
-    .replace(/[ \t]+\n/g, "\n")
-    .replace(/\n{3,}/g, "\n\n")
-    .replace(/[ \t]{2,}/g, " ")
-    .replace(/([。；;！!？?])\1+/g, "$1")
-    .replace(/[ \t]+([。；;！!？?])/g, "$1")
-    .trim();
-  return s || "暂时没有合适的回答。";
-}
+export { sanitizeMallReply };
 
 const ORDER_PAY_RE =
   /下单|付款|支付|结账|买单|代付|帮我买|帮我付|订个位|订位|顺便(?:帮我)?(?:买|订|付|下单)|微信支付|支付宝|lock_seats|hold_seats|create_reservation/;

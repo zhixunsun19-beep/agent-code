@@ -95,6 +95,26 @@ describe("C32b：一次多问", () => {
     expect(items[2]?.answer).toBe(MISSING_SHOP_ANSWER);
   });
 
+  it("问刻字，店家只说营业时间 → 店家没提到", () => {
+    const items = answerSubQuestions(
+      ["能刻字吗"],
+      "营业时间 每天 10:00-21:00（现在营业中）。",
+    );
+    expect(items).toEqual([{ question: "能刻字吗", answer: MISSING_SHOP_ANSWER }]);
+  });
+
+  it("店家回复含 javascript: 和 localhost 链接会被清掉", () => {
+    const items = answerSubQuestions(
+      ["简介是什么"],
+      "简介：去 javascript:alert(1) 或 http://localhost:4000/api/agents/c4000000-0000-4000-8000-000000000002/card 看看。精致首饰小店。",
+    );
+    expect(items).toHaveLength(1);
+    expect(items[0]?.answer).not.toMatch(/javascript:/i);
+    expect(items[0]?.answer).not.toMatch(/localhost/i);
+    expect(items[0]?.answer).not.toMatch(/\/api\/agents\//);
+    expect(items[0]?.answer).not.toBe(MISSING_SHOP_ANSWER);
+  });
+
   it("有没有 18k 项链、价格区间、能刻字吗 → 3 条对应答案，只问店家 1 次", async () => {
     const client = await createClient();
     fake.script([]);
