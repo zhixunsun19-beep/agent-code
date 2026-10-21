@@ -2,7 +2,7 @@
  * 内置对外能力实现（C17b/c 只读能力）。
  */
 
-import { agents, restaurants, tables, type Db } from "@agent-code/db";
+import { agents, genericMerchants, restaurants, tables, type Db } from "@agent-code/db";
 import { count, eq } from "drizzle-orm";
 
 import {
@@ -383,12 +383,18 @@ export async function loadActiveVenueAgent(
       kind: agents.kind,
       status: agents.status,
       businessType: agents.businessType,
+      genericIsPublished: genericMerchants.isPublished,
     })
     .from(agents)
+    .leftJoin(genericMerchants, eq(genericMerchants.id, agents.genericMerchantId))
     .where(eq(agents.id, agentId))
     .limit(1);
 
   if (!row || row.kind !== "venue" || row.status !== "active" || !row.businessType) {
+    return null;
+  }
+  // C33d：未上架的薄店家按不存在处理（不泄露「有这家但没上架」）
+  if (row.businessType === "generic" && row.genericIsPublished !== true) {
     return null;
   }
 

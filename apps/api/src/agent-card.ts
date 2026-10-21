@@ -1,5 +1,7 @@
 import { agents, cinemas, genericMerchants, halls, malls, restaurants, tables, type Db } from "@agent-code/db";
 import { and, asc, count, eq, inArray, isNotNull } from "drizzle-orm";
+
+import { GENERIC_PUBLISHED } from "./generic-published";
 import type { FastifyInstance } from "fastify";
 
 import {
@@ -145,7 +147,7 @@ async function loadVenueAgent(db: Db, agentId: string): Promise<VenueAgentRow | 
     .leftJoin(cinemas, eq(cinemas.id, agents.cinemaId))
     .leftJoin(malls, eq(malls.id, agents.mallId))
     .leftJoin(genericMerchants, eq(genericMerchants.id, agents.genericMerchantId))
-    .where(eq(agents.id, agentId))
+    .where(and(eq(agents.id, agentId), GENERIC_PUBLISHED))
     .limit(1);
 
   if (!row || row.agentKind !== "venue" || !row.businessType) {
@@ -282,6 +284,7 @@ async function listDiscoverableMallMerchants(
         eq(agents.status, "active"),
         eq(agents.discoverableInMall, true),
         inArray(agents.businessType, ["restaurant", "cinema", "generic"]),
+        GENERIC_PUBLISHED,
       ),
     );
 
@@ -549,7 +552,12 @@ export function registerAgentCardRoutes(app: FastifyInstance, options: AgentCard
       .leftJoin(malls, eq(malls.id, agents.mallId))
       .leftJoin(genericMerchants, eq(genericMerchants.id, agents.genericMerchantId))
       .where(
-        and(eq(agents.kind, "venue"), eq(agents.status, "active"), isNotNull(agents.businessType)),
+        and(
+          eq(agents.kind, "venue"),
+          eq(agents.status, "active"),
+          isNotNull(agents.businessType),
+          GENERIC_PUBLISHED,
+        ),
       );
 
     const mallAgentIds = new Map<string, string>();

@@ -360,4 +360,29 @@ export function registerShopOnboardRoutes(scope: FastifyInstance, db: Db): void 
       reply.send({ shop: await loadOnboardShop(db, request.params.agentId) });
     },
   );
+
+  /** C33d：上架 / 下架 —— 对商场马上生效 */
+  for (const action of ["publish", "unpublish"] as const) {
+    scope.post<{ Params: { agentId: string } }>(
+      `/mall/generic-merchants/:agentId/${action}`,
+      { schema: { params: AGENT_ID_PARAMS } },
+      async (request, reply) => {
+        const gid = await genericIdFor(db, request.params.agentId);
+        if (!gid) {
+          reply.code(404).send({ error: "merchant_not_found" });
+          return;
+        }
+        const now = new Date();
+        await db
+          .update(genericMerchants)
+          .set(
+            action === "publish"
+              ? { isPublished: true, publishedAt: now, updatedAt: now }
+              : { isPublished: false, updatedAt: now },
+          )
+          .where(eq(genericMerchants.id, gid));
+        reply.send({ shop: await loadOnboardShop(db, request.params.agentId) });
+      },
+    );
+  }
 }

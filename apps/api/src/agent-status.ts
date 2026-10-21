@@ -12,6 +12,8 @@
  */
 import { agents, cinemas, genericMerchants, restaurants, type Db } from "@agent-code/db";
 import { and, eq, inArray, isNotNull } from "drizzle-orm";
+
+import { GENERIC_PUBLISHED } from "./generic-published";
 import type { FastifyInstance } from "fastify";
 
 import type { AgentActivityTracker } from "./agent-activity";
@@ -90,6 +92,7 @@ export function registerAgentStatusRoutes(app: FastifyInstance, options: AgentSt
             inArray(agents.businessType, ["restaurant", "cinema", "generic"]),
             isNotNull(agents.mallId),
             eq(agents.discoverableInMall, true),
+            GENERIC_PUBLISHED,
           ),
         );
 

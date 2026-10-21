@@ -12,6 +12,8 @@ import {
 import { agents, cinemas, genericMerchants, malls, restaurants, type Db } from "@agent-code/db";
 import { and, eq, inArray } from "drizzle-orm";
 
+import { GENERIC_PUBLISHED } from "./generic-published";
+
 import { logExternalCall } from "./external-call-log";
 import type { ExternalSkillContext } from "./external-skills";
 import { runGenericAsk, safeShopUrl } from "./generic-skills";
@@ -48,6 +50,8 @@ import {
 } from "./mall-memory";
 import {
   answerSubQuestions,
+  detectMissingNamedShop,
+  NAMED_SHOP_NOT_FOUND,
   asksNamedShopAsk,
   formatAmbiguousShops,
   formatDifferenceSummary,
@@ -206,6 +210,7 @@ export async function listDiscoverableMerchants(
         eq(agents.status, "active"),
         eq(agents.discoverableInMall, true),
         inArray(agents.businessType, ["restaurant", "cinema", "generic"]),
+        GENERIC_PUBLISHED,
       ),
     );
 
@@ -1215,6 +1220,17 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
   ) {
     return plain(
       `「${missingShop}」我在${mallName}里没有查到这家店，所以不能乱说它在哪。你可以按标签或楼层让我帮你找，比如「有没有安静的服装店」。`,
+    );
+  }
+
+  // C33d：点名问一家本商场没有（或未上架）的店 → 没找到这家店（不泄露是否存在但未上架）
+  const missingNamed =
+    namedResolved.kind === "none" && !asksCompareShops(question)
+      ? detectMissingNamedShop(question, allMerchants, [])
+      : null;
+  if (missingNamed) {
+    return plain(
+      `${NAMED_SHOP_NOT_FOUND}：我在${mallName}里没有查到「${missingNamed}」，不能替它回答。你可以换个店名，或让我按品类帮你找。`,
     );
   }
 
