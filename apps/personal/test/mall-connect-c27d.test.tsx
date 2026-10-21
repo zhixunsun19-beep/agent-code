@@ -23,6 +23,10 @@ describe("C27d personal 主路径", () => {
     expect(connect).toContain("shopAskedHint");
     expect(connect).toContain("shopHint");
     expect(connect).toContain("NO_MINIAPP_HINT");
+    expect(connect).toContain("MINIAPP_BUTTON_LABEL");
+    expect(connect).toContain("OFFICIAL_CHANNEL_HINT");
+    expect(connect).toContain("shopQa");
+    expect(connect).not.toMatch(/下单|加购|预约/);
     expect(connect).not.toMatch(/https?:\/\/weixin|https?:\/\/taobao|https?:\/\/meituan/);
     expect(connect).toContain("旧演示：约会");
   });

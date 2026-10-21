@@ -50,4 +50,22 @@ describe("C29a：BFF 转发辅助", () => {
     expect(flat.followups).toEqual(["那家在几楼"]);
     expect(flat.contextId).toBe("ctx-1111");
   });
+
+  it("C32d：flatten 带上 shop_qa", () => {
+    const flat = flattenMallMessageSend({
+      message: {
+        parts: [
+          { text: "分条" },
+          {
+            data: {
+              shop_qa: [{ question: "能刻字吗", answer: "店家没提到" }],
+              truncated_questions: true,
+            },
+          },
+        ],
+      },
+    });
+    expect(flat.shop_qa).toEqual([{ question: "能刻字吗", answer: "店家没提到" }]);
+    expect(flat.truncated_questions).toBe(true);
+  });
 });

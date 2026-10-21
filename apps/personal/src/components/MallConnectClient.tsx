@@ -4,10 +4,13 @@ import { FormEvent, useEffect, useMemo, useState } from "react";
 
 import { AgentAvatar, type AgentAvatarState } from "./AgentAvatar";
 import {
+  MINIAPP_BUTTON_LABEL,
   NO_MINIAPP_HINT,
+  OFFICIAL_CHANNEL_HINT,
   parseMallAskResponse,
   shopAskedHint,
   type MallMerchantView,
+  type ShopQaView,
 } from "../lib/mall-ask-response";
 import { useAgentStatuses } from "../lib/useAgentStatuses";
 
@@ -33,6 +36,7 @@ type Turn = {
   merchants?: MallMerchantCard[];
   followups?: string[];
   shopHint?: string | null;
+  shopQa?: ShopQaView[];
 };
 
 const MALL_AGENT_ID = "c2000000-0000-4000-8000-000000000099";
@@ -211,6 +215,7 @@ export function MallConnectClient() {
           shopHint: shopAskedHint(
             parsed.asked_shops.length > 0 ? parsed.asked_shops : parsed.asked_shop,
           ),
+          shopQa: parsed.shop_qa,
         },
       ]);
     } catch {
@@ -333,7 +338,18 @@ export function MallConnectClient() {
             {turn.shopHint ? (
               <p className="text-xs text-sky-800">{turn.shopHint}</p>
             ) : null}
-            <p className="whitespace-pre-wrap">{turn.content}</p>
+            {turn.shopQa && turn.shopQa.length > 0 ? (
+              <ol className="list-decimal space-y-1 pl-5">
+                {turn.shopQa.map((item) => (
+                  <li key={item.question}>
+                    <span className="font-medium">{item.question}：</span>
+                    {item.answer}
+                  </li>
+                ))}
+              </ol>
+            ) : (
+              <p className="whitespace-pre-wrap">{turn.content}</p>
+            )}
             {turn.merchants && turn.merchants.length > 0 ? (
               <ul className="grid gap-2 sm:grid-cols-2">
                 {turn.merchants.map((m) => {
@@ -365,10 +381,14 @@ export function MallConnectClient() {
                                 rel="noreferrer"
                                 className="rounded bg-sky-600 px-2 py-1 text-xs text-white"
                               >
-                                打开外链
+                                {MINIAPP_BUTTON_LABEL}
                               </a>
                             ) : (
-                              <p className="text-xs text-neutral-500">{NO_MINIAPP_HINT}</p>
+                              <p className="text-xs text-neutral-500">
+                                {turn.shopQa && turn.shopQa.length > 0
+                                  ? OFFICIAL_CHANNEL_HINT
+                                  : NO_MINIAPP_HINT}
+                              </p>
                             )}
                             <a
                               href={`/merchant/${m.id}`}

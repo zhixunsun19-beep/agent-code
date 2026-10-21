@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  MINIAPP_BUTTON_LABEL,
   NO_MINIAPP_HINT,
+  OFFICIAL_CHANNEL_HINT,
   missingMiniappHint,
   parseMallAskResponse,
   safeExternalUrl,
@@ -80,6 +82,29 @@ describe("C29d：解析 parts 与外链", () => {
     });
     expect(parsed.asked_shops).toHaveLength(2);
     expect(shopAskedHint(parsed.asked_shops)).toBe("商场已向「示例服装」「示例首饰」询问");
+  });
+
+  it("C32d：解析 shop_qa 分条答案；javascript: 外链丢掉", () => {
+    const parsed = parseMallAskResponse({
+      reply: "分条",
+      shop_qa: [
+        { question: "有没有 18k 项链", answer: "店家没提到" },
+        { question: "能刻字吗", answer: "店家没提到" },
+      ],
+      merchants: [
+        {
+          id: "c2",
+          name: "示例首饰",
+          type: "generic",
+          external_url: "javascript:alert(1)",
+        },
+      ],
+    });
+    expect(parsed.shop_qa).toHaveLength(2);
+    expect(parsed.shop_qa[0]?.answer).toBe("店家没提到");
+    expect(parsed.merchants[0]?.external_url).toBeNull();
+    expect(MINIAPP_BUTTON_LABEL).toBe("去商家小程序看看");
+    expect(OFFICIAL_CHANNEL_HINT).toBe("请到店家官方渠道");
   });
 
   it("无外链不强行给假 URL；javascript: / 相对路径丢掉", () => {
