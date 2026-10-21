@@ -31,6 +31,7 @@ import {
   asksExistenceOnly,
   asksFloor,
   asksHours,
+  asksShopDeepQuestion,
   asksShopProfile,
   asksShopReask,
   categoryKeyword,
@@ -1227,8 +1228,9 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
           category: detectCategory(question) ?? earlyMemory.category,
           floorRange: null,
         },
-        merchants[0]?.id ?? null,
-        asked[0]?.id ?? null,
+        undefined,
+        undefined,
+        asked.map((s) => s.id),
       );
     }
     return {
@@ -1279,6 +1281,7 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
         },
         primary.id,
         one?.id ?? null,
+        [primary.id],
       );
     }
     return {
@@ -1310,18 +1313,26 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
     reference = { kind: "none" };
   }
   const askedProfile = asksShopProfile(question);
+  const askedDeep = asksShopDeepQuestion(question);
   const named =
-    askedFloor || askedHours || askedProfile ? findNamedMerchants(question, allMerchants) : [];
+    askedFloor || askedHours || askedProfile || askedDeep
+      ? findNamedMerchants(question, allMerchants)
+      : [];
   const questionCategory = detectCategory(question);
 
   let targets: DiscoverableMerchant[] = named;
   if (targets.length === 0 && reference.kind === "that") {
+    // 那家 / 刚才那家 = 最近单独问到或点名过的那家，不猜对比里的第一家
     const focus = session?.focusId ? byId.get(session.focusId) : undefined;
-    const fromLast = stillThere(memory.lastMerchantIds)[0];
-    const picked = focus ?? fromLast;
+    const solo = session?.lastAskedShopId ? byId.get(session.lastAskedShopId) : undefined;
+    const picked = focus ?? solo;
     targets = picked ? [picked] : [];
   } else if (targets.length === 0 && reference.kind === "ordinal") {
-    const picked = stillThere(memory.lastMerchantIds)[reference.index - 1];
+    const orderedIds =
+      session?.askedShopIds && session.askedShopIds.length > 0
+        ? session.askedShopIds
+        : memory.lastMerchantIds;
+    const picked = stillThere(orderedIds)[reference.index - 1];
     targets = picked ? [picked] : [];
   }
 
@@ -1353,19 +1364,29 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
     let shopReply: string | null = null;
     let shopUrl: string | null | undefined;
 
-    // C30c / C31e：generic 简介/外链，或同会话再问营业时间，走 ask_shop_agent
+    // C30c / C31e / C32c：generic 简介、外链、营业、深问或同会话再问，走 ask_shop_agent
     const lastAskedId = session?.lastAskedShopId ?? null;
     const reaskSame = Boolean(lastAskedId === primary.id && asksShopReask(question));
-    if (
+    const shouldAskShop =
       primary.type === "generic" &&
       clientId &&
-      (askedProfile || reaskSame)
-    ) {
-      const one = await askGenericShopOnce(primary, question, mallAskSkillContext(options, at));
+      (askedProfile ||
+        reaskSame ||
+        askedHours ||
+        askedDeep ||
+        asksNamedShopAsk(question));
+    let shopQa: ShopQaItem[] | undefined;
+    let truncatedQuestions = false;
+    if (shouldAskShop) {
+      const split = splitShopQuestions(question);
+      truncatedQuestions = split.truncated;
+      const shopQuestion = split.questions.join("；") || question;
+      const one = await askGenericShopOnce(primary, shopQuestion, mallAskSkillContext(options, at));
       if (one) {
         options.onToolCall?.("ask_shop_agent");
         askedShop = { id: one.id, name: one.name };
-        shopReply = one.shop_reply;
+        shopQa = answerSubQuestions(split.questions, one.shop_reply);
+        shopReply = formatShopQaReply(primary.name, shopQa, split.truncated);
         shopUrl = one.external_url;
       }
     }
@@ -1400,6 +1421,7 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
         },
         primary.id,
         askedShop?.id,
+        askedShop ? [askedShop.id] : shown.map((m) => m.id),
       );
     }
     const category = detectCategory(`${primary.name}${primary.tags.join("")}`) ?? memory.category;
@@ -1413,6 +1435,8 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
       followups: buildFollowups(question, merchants, category),
       rejected_tools: [],
       resolved_merchant: { id: primary.id, name: primary.name },
+      ...(shopQa ? { shop_qa: shopQa } : {}),
+      ...(truncatedQuestions ? { truncated_questions: true } : {}),
       ...askedShopFields(askedShop ? [askedShop] : []),
       ...echoSession,
     };
@@ -1587,6 +1611,8 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
         floorRange: effectiveFloors,
       },
       merchants.length === 1 ? (merchants[0] as MallAskMerchant).id : null,
+      undefined,
+      [],
     );
   }
 

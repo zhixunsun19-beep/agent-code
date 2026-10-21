@@ -38,20 +38,23 @@ export type MallSession = {
   turns: MallTurn[];
   /** 最近一次被明确指到的那家（按名字问、按「那家」解析成功） */
   focusId: string | null;
-  /** C31e：本会话上次 ask_shop_agent 问过的薄店 id（商场侧记忆，不是店家会话） */
+  /** C31e：本会话上次单独问过的薄店 id（商场侧记忆，不是店家会话） */
   lastAskedShopId: string | null;
+  /** C32c / #19：本轮问过的店的有序列表（对比多家时不只第一家） */
+  askedShopIds: string[];
   lastAt: number;
 };
 
 export type MallSessionStore = {
   get: (clientId: string, sessionId: string) => MallSession | null;
-  /** 追加一轮；超过 6 轮丢最旧的。lastAskedShopId 省略则沿用上一轮 */
+  /** 追加一轮；超过 6 轮丢最旧的。lastAskedShopId / askedShopIds 省略则沿用上一轮 */
   record: (
     clientId: string,
     sessionId: string,
     turn: MallTurn,
     focusId?: string | null,
     lastAskedShopId?: string | null,
+    askedShopIds?: string[],
   ) => void;
   /** 清空这个会话（新开对话） */
   clear: (clientId: string, sessionId: string) => void;
@@ -99,7 +102,7 @@ export function createMallSessionStore(options?: {
       }
       return session;
     },
-    record(clientId, sessionId, turn, focusId, lastAskedShopId) {
+    record(clientId, sessionId, turn, focusId, lastAskedShopId, askedShopIds) {
       const t = now();
       sweep(t);
       const key = keyOf(clientId, sessionId);
@@ -111,6 +114,8 @@ export function createMallSessionStore(options?: {
         focusId: focusId === undefined ? (existing?.focusId ?? null) : focusId,
         lastAskedShopId:
           lastAskedShopId === undefined ? (existing?.lastAskedShopId ?? null) : lastAskedShopId,
+        askedShopIds:
+          askedShopIds === undefined ? (existing?.askedShopIds ?? []) : askedShopIds,
         lastAt: t,
       });
       // 单凭证上限：只淘汰这个凭证自己最旧的会话，不动别人的
@@ -262,6 +267,12 @@ export function asksCompareShops(text: string): boolean {
 /** 同会话再问同一家（C31e）：营业 / 外链 / 还开着吗 */
 export function asksShopReask(text: string): boolean {
   return asksShopProfile(text) || asksHours(text) || /(还营业|开门吗|关门吗|小程序呢)/.test(text);
+}
+
+/** 点名/指代后的商品深问（C32c）：刻字、价格、有没有某货。纯「有没有…店」不算。 */
+export function asksShopDeepQuestion(text: string): boolean {
+  if (asksExistenceOnly(text)) return false;
+  return /(刻字|价格|多少钱|一档|18k|项链|有没有)/.test(text);
 }
 
 export type Reference =
