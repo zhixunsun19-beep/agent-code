@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  MINIAPP_BUTTON_LABEL,
   NO_MINIAPP_HINT,
+  OFFICIAL_CHANNEL_HINT,
   missingMiniappHint,
   parseMallAskResponse,
   safeExternalUrl,
@@ -80,6 +82,53 @@ describe("C29d：解析 parts 与外链", () => {
     });
     expect(parsed.asked_shops).toHaveLength(2);
     expect(shopAskedHint(parsed.asked_shops)).toBe("商场已向「示例服装」「示例首饰」询问");
+  });
+
+  it("C32f：对比分块剥掉危险外链，保留各家差别", () => {
+    const parsed = parseMallAskResponse({
+      difference_summary: "各家差别：谁有小程序方面「示例服装」有说到，「示例首饰」没提到。请自行比较，我不替你决定买哪家。",
+      compare_blocks: [
+        {
+          id: "c1",
+          name: "示例服装",
+          answers: [{ question: "谁有小程序", answer: "有入口" }],
+          external_url: "https://example.com/demo-clothing",
+        },
+        {
+          id: "c2",
+          name: "示例首饰",
+          answers: [{ question: "谁有小程序", answer: "店家没提到" }],
+          external_url: "javascript:alert(1)",
+        },
+      ],
+    });
+    expect(parsed.compare_blocks).toHaveLength(2);
+    expect(parsed.compare_blocks[0]?.external_url).toBe("https://example.com/demo-clothing");
+    expect(parsed.compare_blocks[1]?.external_url).toBeNull();
+    expect(parsed.difference_summary).toContain("各家差别");
+  });
+
+  it("C32d：解析 shop_qa 分条答案；javascript: 外链丢掉", () => {
+    const parsed = parseMallAskResponse({
+      reply: "分条",
+      shop_qa: [
+        { question: "有没有 18k 项链", answer: "店家没提到" },
+        { question: "能刻字吗", answer: "店家没提到" },
+      ],
+      merchants: [
+        {
+          id: "c2",
+          name: "示例首饰",
+          type: "generic",
+          external_url: "javascript:alert(1)",
+        },
+      ],
+    });
+    expect(parsed.shop_qa).toHaveLength(2);
+    expect(parsed.shop_qa[0]?.answer).toBe("店家没提到");
+    expect(parsed.merchants[0]?.external_url).toBeNull();
+    expect(MINIAPP_BUTTON_LABEL).toBe("去商家小程序看看");
+    expect(OFFICIAL_CHANNEL_HINT).toBe("请到店家官方渠道");
   });
 
   it("无外链不强行给假 URL；javascript: / 相对路径丢掉", () => {

@@ -12,7 +12,7 @@ import {
   genericMerchants,
   malls,
 } from "@agent-code/db";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { config } from "dotenv";
 import { afterAll, describe, expect, it } from "vitest";
 
@@ -187,6 +187,7 @@ describe("C31f：限流与攻击回归", () => {
 
   it("外链危险协议被剥/拒", async () => {
     const client = await createClient();
+    await db.execute(sql`select pg_advisory_lock(32001820)`);
     const [orig] = await db
       .select({ url: genericMerchants.externalUrl })
       .from(genericMerchants)
@@ -211,6 +212,7 @@ describe("C31f：限流与攻击回归", () => {
         .update(genericMerchants)
         .set({ externalUrl: orig?.url ?? "https://example.com/demo-clothing" })
         .where(eq(genericMerchants.id, CLOTHING_GENERIC_ID));
+      await db.execute(sql`select pg_advisory_unlock(32001820)`);
     }
   });
 

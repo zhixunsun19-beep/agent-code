@@ -4,10 +4,14 @@ import { FormEvent, useEffect, useMemo, useState } from "react";
 
 import { AgentAvatar, type AgentAvatarState } from "./AgentAvatar";
 import {
+  MINIAPP_BUTTON_LABEL,
   NO_MINIAPP_HINT,
+  OFFICIAL_CHANNEL_HINT,
   parseMallAskResponse,
   shopAskedHint,
+  type CompareBlockView,
   type MallMerchantView,
+  type ShopQaView,
 } from "../lib/mall-ask-response";
 import { useAgentStatuses } from "../lib/useAgentStatuses";
 
@@ -33,6 +37,9 @@ type Turn = {
   merchants?: MallMerchantCard[];
   followups?: string[];
   shopHint?: string | null;
+  shopQa?: ShopQaView[];
+  compareBlocks?: CompareBlockView[];
+  differenceSummary?: string | null;
 };
 
 const MALL_AGENT_ID = "c2000000-0000-4000-8000-000000000099";
@@ -211,6 +218,9 @@ export function MallConnectClient() {
           shopHint: shopAskedHint(
             parsed.asked_shops.length > 0 ? parsed.asked_shops : parsed.asked_shop,
           ),
+          shopQa: parsed.shop_qa,
+          compareBlocks: parsed.compare_blocks,
+          differenceSummary: parsed.difference_summary,
         },
       ]);
     } catch {
@@ -333,8 +343,52 @@ export function MallConnectClient() {
             {turn.shopHint ? (
               <p className="text-xs text-sky-800">{turn.shopHint}</p>
             ) : null}
-            <p className="whitespace-pre-wrap">{turn.content}</p>
-            {turn.merchants && turn.merchants.length > 0 ? (
+            {turn.shopQa && turn.shopQa.length > 0 ? (
+              <ol className="list-decimal space-y-1 pl-5">
+                {turn.shopQa.map((item) => (
+                  <li key={item.question}>
+                    <span className="font-medium">{item.question}：</span>
+                    {item.answer}
+                  </li>
+                ))}
+              </ol>
+            ) : turn.compareBlocks && turn.compareBlocks.length > 0 ? (
+              <p className="text-sm text-neutral-700">{turn.differenceSummary}</p>
+            ) : (
+              <p className="whitespace-pre-wrap">{turn.content}</p>
+            )}
+            {turn.compareBlocks && turn.compareBlocks.length > 0 ? (
+              <ul className="grid gap-2 sm:grid-cols-2">
+                {turn.compareBlocks.map((block) => (
+                  <li key={block.id} className="rounded-lg border border-neutral-200 bg-white p-3">
+                    <div className="font-medium">{block.name}</div>
+                    <dl className="mt-2 space-y-1 text-xs">
+                      {block.answers.map((item) => (
+                        <div key={`${block.id}-${item.question}`}>
+                          <dt className="text-neutral-500">{item.question}</dt>
+                          <dd>{item.answer}</dd>
+                        </div>
+                      ))}
+                    </dl>
+                    <div className="mt-2">
+                      {block.external_url ? (
+                        <a
+                          href={block.external_url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="rounded bg-sky-600 px-2 py-1 text-xs text-white"
+                        >
+                          {MINIAPP_BUTTON_LABEL}
+                        </a>
+                      ) : (
+                        <p className="text-xs text-neutral-500">{OFFICIAL_CHANNEL_HINT}</p>
+                      )}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+            {turn.merchants && turn.merchants.length > 0 && !(turn.compareBlocks && turn.compareBlocks.length > 0) ? (
               <ul className="grid gap-2 sm:grid-cols-2">
                 {turn.merchants.map((m) => {
                   const state = polled[m.id] ?? m.avatar_state ?? "idle";
@@ -365,10 +419,14 @@ export function MallConnectClient() {
                                 rel="noreferrer"
                                 className="rounded bg-sky-600 px-2 py-1 text-xs text-white"
                               >
-                                打开外链
+                                {MINIAPP_BUTTON_LABEL}
                               </a>
                             ) : (
-                              <p className="text-xs text-neutral-500">{NO_MINIAPP_HINT}</p>
+                              <p className="text-xs text-neutral-500">
+                                {turn.shopQa && turn.shopQa.length > 0
+                                  ? OFFICIAL_CHANNEL_HINT
+                                  : NO_MINIAPP_HINT}
+                              </p>
                             )}
                             <a
                               href={`/merchant/${m.id}`}

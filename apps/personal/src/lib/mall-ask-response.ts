@@ -14,6 +14,15 @@ export type MallMerchantView = {
   avatar_state: "idle" | "thinking" | "speaking" | "offline";
 };
 
+export type ShopQaView = { question: string; answer: string };
+
+export type CompareBlockView = {
+  id: string;
+  name: string;
+  answers: ShopQaView[];
+  external_url: string | null;
+};
+
 export type ParsedMallAsk = {
   reply: string;
   merchants: MallMerchantView[];
@@ -22,6 +31,12 @@ export type ParsedMallAsk = {
   asked_shop: { id: string; name: string } | null;
   /** C31d：本轮问过的薄店（对比可多家） */
   asked_shops: Array<{ id: string; name: string }>;
+  /** C32d：点名一家时的分条问答 */
+  shop_qa: ShopQaView[];
+  truncated_questions: boolean;
+  /** C32f：对比分块 */
+  compare_blocks: CompareBlockView[];
+  difference_summary: string | null;
 };
 
 export function shopAskedHint(
@@ -34,6 +49,8 @@ export function shopAskedHint(
 }
 
 export const NO_MINIAPP_HINT = "我没有找到这家店的小程序入口";
+export const OFFICIAL_CHANNEL_HINT = "请到店家官方渠道";
+export const MINIAPP_BUTTON_LABEL = "去商家小程序看看";
 
 /** 只认 http(s)；其它一律丢掉，禁止编造 */
 export function safeExternalUrl(value: unknown): string | null {
@@ -78,7 +95,16 @@ export function parseMallAskResponse(body: unknown): ParsedMallAsk {
     message?: {
       parts?: Array<{
         text?: unknown;
-        data?: { merchants?: unknown; followups?: unknown; asked_shop?: unknown; asked_shops?: unknown };
+        data?: {
+          merchants?: unknown;
+          followups?: unknown;
+          asked_shop?: unknown;
+          asked_shops?: unknown;
+          shop_qa?: unknown;
+          truncated_questions?: unknown;
+          compare_blocks?: unknown;
+          difference_summary?: unknown;
+        };
       }>;
     };
     reply?: unknown;
@@ -86,6 +112,10 @@ export function parseMallAskResponse(body: unknown): ParsedMallAsk {
     followups?: unknown;
     asked_shop?: unknown;
     asked_shops?: unknown;
+    shop_qa?: unknown;
+    truncated_questions?: unknown;
+    compare_blocks?: unknown;
+    difference_summary?: unknown;
   };
   const parts = raw.message?.parts;
   const fromPartsText = Array.isArray(parts)
@@ -125,6 +155,18 @@ export function parseMallAskResponse(body: unknown): ParsedMallAsk {
     : asked_shop
       ? [asked_shop]
       : [];
+  const qaRaw = fromPartsData?.shop_qa ?? raw.shop_qa;
+  const shop_qa = Array.isArray(qaRaw)
+    ? qaRaw
+        .filter(
+          (item): item is { question: string; answer: string } =>
+            Boolean(item) &&
+            typeof item === "object" &&
+            typeof (item as { question?: unknown }).question === "string" &&
+            typeof (item as { answer?: unknown }).answer === "string",
+        )
+        .map((item) => ({ question: item.question, answer: item.answer }))
+    : [];
   return {
     reply,
     merchants,
@@ -133,5 +175,39 @@ export function parseMallAskResponse(body: unknown): ParsedMallAsk {
       : [],
     asked_shop,
     asked_shops,
+    shop_qa,
+    truncated_questions: fromPartsData?.truncated_questions === true || raw.truncated_questions === true,
+    compare_blocks: parseCompareBlocks(fromPartsData?.compare_blocks ?? raw.compare_blocks),
+    difference_summary:
+      typeof fromPartsData?.difference_summary === "string"
+        ? fromPartsData.difference_summary
+        : typeof raw.difference_summary === "string"
+          ? raw.difference_summary
+          : null,
   };
+}
+
+function parseCompareBlocks(raw: unknown): CompareBlockView[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter(
+      (item): item is Record<string, unknown> => Boolean(item) && typeof item === "object",
+    )
+    .filter((item) => typeof item.id === "string" && typeof item.name === "string")
+    .map((item) => ({
+      id: item.id as string,
+      name: item.name as string,
+      answers: Array.isArray(item.answers)
+        ? item.answers
+            .filter(
+              (row): row is { question: string; answer: string } =>
+                Boolean(row) &&
+                typeof row === "object" &&
+                typeof (row as { question?: unknown }).question === "string" &&
+                typeof (row as { answer?: unknown }).answer === "string",
+            )
+            .map((row) => ({ question: row.question, answer: row.answer }))
+        : [],
+      external_url: safeExternalUrl(item.external_url),
+    }));
 }

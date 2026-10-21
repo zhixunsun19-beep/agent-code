@@ -267,3 +267,22 @@
 | 脚本 | 测试 |
 |---|---|
 | `pnpm demo:mall-compare` | `apps/api/test/demo-mall-compare.test.ts` |
+
+## Phase 18（点名深问 + 对比说清楚 + 问店失败不卡 C32a–C32g）
+
+全程只读。下列随 `pnpm test` 进 CI。
+
+| 场景 | 测试文件 | 说明 |
+|---|---|---|
+| 点名一家只问 1 次；存在问句不进对比 | `mall-ask-shop-c32a.test.ts` | 清 #18 |
+| 一句最多 3 个子问题 | `mall-ask-shop-c32b.test.ts` | 第 4 个截断 |
+| 「第二家」「那家」 | `mall-ask-shop-c32c.test.ts` | 清 #19 |
+| 3002 分条 + 小程序按钮 | `apps/personal/test/mall-ask-response.test.ts` | 无外链不编链接 |
+| 对比分块 + 各家差别 | `mall-ask-shop-c32f.test.ts` | 不打分 |
+| 一家超时其余照回 | `mall-ask-shop-c32g.test.ts` | 不 500 |
+| 夹带买订硬拒；javascript: 剥掉；注入不越权；合计 ≤3 次 ask | `mall-shop-c32e.test.ts` | 假模型 |
+| 改种子外链互斥 | `mall-ask-shop-c31c.test.ts` / `mall-shop-c31f.test.ts` | 清 #20 advisory lock |
+
+| 脚本 | 测试 |
+|---|---|
+| `pnpm demo:mall-deep-ask` | `apps/api/test/demo-mall-deep-ask.test.ts` |

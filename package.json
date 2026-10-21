@@ -28,7 +28,8 @@
     "demo:connect": "tsx scripts/demo-connect.ts",
     "demo:mall-compare": "tsx scripts/demo-mall-compare.ts",
     "demo:personal-mall": "tsx scripts/demo-personal-mall.ts",
-    "demo:mall-shop": "tsx scripts/demo-mall-shop.ts"
+    "demo:mall-shop": "tsx scripts/demo-mall-shop.ts",
+    "demo:mall-deep-ask": "tsx scripts/demo-mall-deep-ask.ts"
   },
   "devDependencies": {
     "@agent-code/db": "workspace:*",

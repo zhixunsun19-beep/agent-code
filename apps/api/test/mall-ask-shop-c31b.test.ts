@@ -85,7 +85,9 @@ describe("C31b：对比意图问多家薄店", () => {
     expect(asksCompareShops("哪个更热闹")).toBe(true);
     expect(asksCompareShops("谁有小程序")).toBe(true);
     expect(asksCompareShops("这几家环境怎么样")).toBe(true);
-    expect(asksCompareShops("服装和首饰")).toBe(true);
+    expect(asksCompareShops("对比一下服装和首饰")).toBe(true);
+    expect(asksCompareShops("服装和首饰")).toBe(false);
+    expect(asksCompareShops("有没有服装和首饰店")).toBe(false);
     expect(asksCompareShops("有没有安静的服装店")).toBe(false);
     expect(asksCompareShops("那家简介是什么")).toBe(false);
   });
