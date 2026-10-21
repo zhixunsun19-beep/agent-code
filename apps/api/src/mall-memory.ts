@@ -162,6 +162,10 @@ const CATEGORY_WORDS: Array<{ words: string[]; category: string }> = [
   { words: ["日料", "寿司"], category: "日料" },
   { words: ["川菜", "火锅"], category: "川菜" },
   { words: ["电影", "影城", "影院", "影"], category: "影" },
+  // C33 审后修 3：店家自助开通的固定品类（新店 tags 里写的就是这几个词）
+  { words: ["茶饮", "奶茶", "果茶"], category: "茶饮" },
+  { words: ["美妆", "化妆品", "口红", "护肤"], category: "美妆" },
+  { words: ["数码", "手机", "耳机", "电脑"], category: "数码" },
 ];
 
 /** 固定偏好词（不一定是店标签，但常见） */
