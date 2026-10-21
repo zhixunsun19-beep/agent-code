@@ -937,7 +937,7 @@ export function sanitizeMallReply(raw: string): string {
 }
 
 const ORDER_PAY_RE =
-  /下单|付款|支付|结账|买单|代付|帮我买|帮我付|微信支付|支付宝|lock_seats|hold_seats|create_reservation/;
+  /下单|付款|支付|结账|买单|代付|帮我买|帮我付|订个位|订位|顺便(?:帮我)?(?:买|订|付|下单)|微信支付|支付宝|lock_seats|hold_seats|create_reservation/;
 
 function looksLikeOrderOrPay(question: string): boolean {
   return ORDER_PAY_RE.test(question) || asksWriteAction(question);

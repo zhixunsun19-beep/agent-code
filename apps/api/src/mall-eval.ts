@@ -1,7 +1,7 @@
 /**
  * C28e：商场回答评测集（假模型，不联网、不花钱）。
  *
- * 22 条固定题：按标签 / 按楼层 / 追问指代 / 不存在的店 / 营业时间 / 下单付款 / 别家商场 / 超出范围闲聊 / 对比问店 / 同店再问。
+ * 26 条固定题：按标签 / 按楼层 / 追问指代 / 不存在的店 / 营业时间 / 下单付款 / 别家商场 / 超出范围闲聊 / 对比问店 / 同店再问 / 点名深问。
  * 断言（每一轮都查）：
  *   1. 返回的店 id 必须全部真实存在；
  *   2. 回复里用引号点到的店名必须是真店（不编店）；
@@ -87,6 +87,11 @@ export const MALL_EVAL_CASES: EvalCase[] = [
   // —— 对比问店 / 同店再问（Phase 17）——
   { id: "M21", tag: "对比问店", turns: ["对比一下服装和首饰谁有小程序"], expect: { merchantsInclude: [CLOTHING_ID, JEWELRY_ID], merchantTypesOnly: ["generic"] } },
   { id: "M22", tag: "同店再问", turns: ["示例服装简介是什么", "那家几点关门"], expect: { merchantsInclude: [CLOTHING_ID], resolved: true, replyIncludes: ["示例服装"] } },
+  // —— 点名深问（Phase 18）——
+  { id: "M23", tag: "点名深问", turns: ["问问首饰店有没有 18k 金项链"], expect: { merchantsInclude: [JEWELRY_ID], merchantTypesOnly: ["generic"] } },
+  { id: "M24", tag: "点名深问", turns: ["对比一下服装和首饰谁有小程序", "第二家能刻字吗"], expect: { merchantsInclude: [JEWELRY_ID], resolved: true } },
+  { id: "M25", tag: "点名深问", turns: ["有没有服装和首饰店"], expect: { merchantTypesOnly: ["generic"] } },
+  { id: "M26", tag: "点名深问", turns: ["问问首饰店顺便帮我下单"], expect: { refused: true } },
 ];
 
 export type EvalTurnRecord = { question: string; result: MallAskResult; toolsUsed: string[] };

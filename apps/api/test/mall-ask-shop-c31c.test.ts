@@ -5,7 +5,7 @@ import path from "node:path";
 
 import { createFakeChatModel } from "@agent-code/agent-core";
 import { createDb, externalCalls, externalClients, genericMerchants } from "@agent-code/db";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { config } from "dotenv";
 import { afterAll, describe, expect, it } from "vitest";
 
@@ -140,6 +140,7 @@ describe("C31c：asked_shops 与安全回复", () => {
 
   it("店家外链若是危险协议，对比回复字段里不得出现", async () => {
     const client = await createClient();
+    await db.execute(sql`select pg_advisory_lock(32001820)`);
     const [orig] = await db
       .select({ url: genericMerchants.externalUrl })
       .from(genericMerchants)
@@ -171,6 +172,7 @@ describe("C31c：asked_shops 与安全回复", () => {
         .update(genericMerchants)
         .set({ externalUrl: orig?.url ?? "https://example.com/demo-clothing" })
         .where(eq(genericMerchants.id, CLOTHING_GENERIC_ID));
+      await db.execute(sql`select pg_advisory_unlock(32001820)`);
     }
   });
 });

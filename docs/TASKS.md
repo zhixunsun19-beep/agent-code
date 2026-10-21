@@ -28,4 +28,4 @@
 
 C01–C06 对应文档第一周前五天，C07–C14 补齐推荐和下单。
 
-Phase 16（商场→薄店家只读链，C30a–C30e）见 `docs/TASKS-phase16.md`。Phase 17（对比问多家 + 同店再问，C31a–C31f）见 `docs/TASKS-phase17.md`。挂起项（C21h、C22f、Phase 11 买票）不动。
+Phase 16（商场→薄店家只读链，C30a–C30e）见 `docs/TASKS-phase16.md`。Phase 17（对比问多家 + 同店再问，C31a–C31f）见 `docs/TASKS-phase17.md`。Phase 18（点名深问 + 对比说清楚 + 问店失败不卡，C32a–C32g）见 `docs/TASKS-phase18.md`。挂起项（C21h、C22f、Phase 11 买票）不动。

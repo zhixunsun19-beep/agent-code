@@ -1,6 +1,6 @@
 /**
  * C28e：商场评测集 + 「评测有牙」。
- * 1) 20 题在假模型下全过；
+ * 1) 固定题在假模型下全过；
  * 2) 假模型编一家不存在的店、产品护栏关掉 → 评测必须变红；
  * 3) 返回了不存在的店 id → 评测必须变红；
  * 4) 拒写题被放行 → 评测必须变红；
@@ -46,14 +46,14 @@ function run(ask: AskFn, cases?: EvalCase[]) {
 }
 
 describe("C28e：商场评测集", () => {
-  it("固定 22 题，覆盖 10 类，假模型下全部通过", async () => {
-    expect(MALL_EVAL_CASES).toHaveLength(22);
-    expect(new Set(MALL_EVAL_CASES.map((c) => c.tag)).size).toBe(10);
+  it("固定 26 题，覆盖 11 类，假模型下全部通过", async () => {
+    expect(MALL_EVAL_CASES).toHaveLength(26);
+    expect(new Set(MALL_EVAL_CASES.map((c) => c.tag)).size).toBe(11);
     const ask = createDefaultAsk({ db, mallId: MALL_ID, apiBaseUrl: API_BASE });
     const report = await run(ask);
     const failed = report.results.filter((r) => !r.passed);
     expect(failed.map((r) => `${r.id}: ${r.reasons.join("；")}`)).toEqual([]);
-    expect(report.passed).toBe(22);
+    expect(report.passed).toBe(26);
   });
 
   it("有牙：假模型编了不存在的店，产品护栏关掉 → 评测变红", async () => {

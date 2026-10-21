@@ -129,7 +129,8 @@ export function splitShopQuestions(text: string): SplitShopQuestions {
     .filter((part) => part.length > 0);
   const unique: string[] = [];
   for (const part of raw) {
-    if (!unique.includes(part)) unique.push(part);
+    const cleaned = part.replace(/\b(?:javascript|data):[^\s)）】>，。；]*/gi, "").trim();
+    if (cleaned && !unique.includes(cleaned)) unique.push(cleaned);
   }
   const questions = unique.slice(0, ASK_SHOP_MAX_SUBQUESTIONS);
   if (questions.length === 0) {
