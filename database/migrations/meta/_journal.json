@@ -302,6 +302,13 @@
       "when": 1791640000000,
       "tag": "0042_generic_merchants",
       "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1791650000000,
+      "tag": "0043_generic_merchant_onboard",
+      "breakpoints": true
     }
   ]
 }

@@ -4,7 +4,7 @@
  */
 
 import { asksExistenceOnly, detectCategory } from "./mall-memory";
-import { baseName, findNamedMerchants } from "./mall-ask-rules";
+import { baseName, findNamedMerchants, merchantAliases } from "./mall-ask-rules";
 
 export type NamedShopLike = {
   id: string;
@@ -25,6 +25,36 @@ export { asksExistenceOnly };
 export function asksNamedShopAsk(text: string): boolean {
   if (asksExistenceOnly(text)) return false;
   return /(问问|问一下|帮我问)/.test(text);
+}
+
+export const NAMED_SHOP_NOT_FOUND = "没找到这家店";
+
+/**
+ * C33d：「问问 XX 店…」点名的店在本商场可发现列表里找不到（含未上架）→ 返回 XX 店，否则 null。
+ * 不区分「没有这家」和「有但没上架」，对外一律没找到。
+ */
+export function detectMissingNamedShop(
+  question: string,
+  merchants: Array<{ name: string; tags?: string[] }>,
+  knownWords: string[],
+): string | null {
+  if (!asksNamedShopAsk(question)) return null;
+  const m = /(?:问问|问一下|帮我问)(?:一下)?\s*[「『“"]?([^，。、,？?！!\s「」『』“”"]{1,16}?店)/.exec(question);
+  if (!m) return null;
+  const candidate = (m[1] ?? "").trim().replace(/^(?:问|一下)+/, "");
+  const core = candidate.replace(/(?:商店|店铺|店)$/, "");
+  if (core.length < 1) return null;
+  if (/(那家|这家|那间|这间|它|第.{1,2}[家个间]|哪|什么|每|各|两|几|这|那)/.test(core)) return null;
+  const known = new Set<string>(knownWords.filter((w) => w.length >= 1));
+  for (const merchant of merchants) {
+    for (const alias of merchantAliases(merchant.name)) known.add(alias);
+    for (const tag of merchant.tags ?? []) known.add(tag);
+  }
+  for (const word of known) {
+    if (!word) continue;
+    if (core.includes(word) || word.includes(core)) return null;
+  }
+  return candidate;
 }
 
 function genericOnly<T extends NamedShopLike>(merchants: T[]): T[] {
@@ -209,9 +239,19 @@ function matchKeysForQuestion(question: string): string[] {
 }
 
 /** 店家原文里对得上的句子；对不上写「店家没提到」，不编。出口过 sanitizeMallReply。 */
-export function answerSubQuestions(questions: string[], shopReply: string): ShopQaItem[] {
-  const sentences = sentencesOf(shopReply);
+export function answerSubQuestions(
+  questions: string[],
+  shopReply: string,
+  faqAnswers: Array<{ question: string; answer: string }> = [],
+): ShopQaItem[] {
+  // C33e：店主问答（问题店家那边已经匹配好）先用；只引用原文回答
+  const sentences = sentencesOf(shopReply).filter((s) => !s.startsWith("店家问答「"));
   return questions.map((question) => {
+    const faqHit = faqAnswers.find((f) => f.question === question);
+    if (faqHit) {
+      const cleaned = sanitizeMallReply(faqHit.answer);
+      if (cleaned && cleaned !== "暂时没有合适的回答。") return { question, answer: cleaned };
+    }
     const keys = matchKeysForQuestion(question);
     const hits = keys.length
       ? sentences.filter((sentence) => keys.some((key) => sentence.includes(key)))

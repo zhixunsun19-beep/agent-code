@@ -1,0 +1,388 @@
+/**
+ * C33b：店家自助开通 —— 保存 / 校验 / 链接白名单（要 ADMIN_TOKEN）。
+ * C33d：保存即自动建 agents 行；上架 / 下架。
+ *
+ * 店主填的文字「存原文」，对外输出一律在 generic-skills / mall 侧清洗（见 C33e）。
+ */
+
+import { agents, genericMerchants, malls, organizations, type Db } from "@agent-code/db";
+import { and, eq } from "drizzle-orm";
+import type { FastifyInstance } from "fastify";
+
+import { normalizeMiniappUrl } from "./external-url";
+import {
+  DESCRIPTION_MAX_CHARS,
+  FAQ_LIMITS,
+  LOCATION_MAX_CHARS,
+  MINIAPP_DOMAIN_ALLOWLIST,
+  NAME_MAX_CHARS,
+  SHOP_CATEGORIES,
+  TOO_LONG_MESSAGE,
+  onboardRulesPayload,
+  type ShopCategory,
+} from "./shop-onboard-rules";
+
+export const DEFAULT_ONBOARD_MALL_ID = "a2000000-0000-4000-8000-000000000001";
+
+const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
+const HOURS_RE = /^([01]\d|2[0-3]):[0-5]\d\s*-\s*([01]\d|2[0-4]):[0-5]\d$/;
+
+export type FaqItem = { q: string; a: string };
+
+export type OnboardInput = {
+  name: string;
+  category: ShopCategory;
+  floor: number;
+  unit_number: string | null;
+  opening_hours: string;
+  description: string;
+  faq: FaqItem[];
+  miniapp_url: string | null;
+};
+
+export type FieldErrors = Record<string, string>;
+
+function chars(s: string): number {
+  return [...s].length;
+}
+
+/**
+ * 校验店主交上来的表；partial=true 时只校验出现的字段（改资料用）。
+ * 返回中文字段错误；任何一项超长都提示「请写短一点」。
+ */
+export function validateOnboardInput(
+  raw: unknown,
+  partial = false,
+): { ok: true; data: Partial<OnboardInput> } | { ok: false; errors: FieldErrors } {
+  const errors: FieldErrors = {};
+  const data: Partial<OnboardInput> = {};
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return { ok: false, errors: { form: "表单格式不对" } };
+  }
+  const body = raw as Record<string, unknown>;
+  const allowed = new Set([
+    "name",
+    "category",
+    "floor",
+    "unit_number",
+    "opening_hours",
+    "description",
+    "faq",
+    "miniapp_url",
+    "mall_id",
+  ]);
+  for (const key of Object.keys(body)) {
+    if (!allowed.has(key)) errors[key] = "不认识的字段";
+  }
+  const has = (k: string) => body[k] !== undefined;
+
+  if (!partial || has("name")) {
+    const v = typeof body.name === "string" ? body.name.trim() : "";
+    if (!v) errors.name = "店名必填";
+    else if (chars(v) > NAME_MAX_CHARS) errors.name = `${TOO_LONG_MESSAGE}（店名最多 ${NAME_MAX_CHARS} 字）`;
+    else if (CONTROL_CHARS.test(v)) errors.name = "店名里有不能用的字符";
+    else data.name = v;
+  }
+
+  if (!partial || has("category")) {
+    const v = body.category;
+    if (typeof v !== "string" || !v) errors.category = "请选择品类";
+    else if (!(SHOP_CATEGORIES as readonly string[]).includes(v))
+      errors.category = `品类只能选：${SHOP_CATEGORIES.join("、")}`;
+    else data.category = v as ShopCategory;
+  }
+
+  if (!partial || has("floor")) {
+    const v = body.floor;
+    const n = typeof v === "string" && /^-?\d+$/.test(v.trim()) ? Number(v.trim()) : v;
+    if (v === undefined || v === null || v === "") errors.floor = "楼层必填";
+    else if (typeof n !== "number" || !Number.isInteger(n) || n < -10 || n > 200)
+      errors.floor = "楼层要填整数（比如 2，地下一层填 -1）";
+    else data.floor = n;
+  }
+
+  if (has("unit_number") || !partial) {
+    const v = body.unit_number;
+    if (v === undefined || v === null || v === "") data.unit_number = null;
+    else if (typeof v !== "string") errors.unit_number = "位置格式不对";
+    else if (chars(v.trim()) > LOCATION_MAX_CHARS)
+      errors.unit_number = `${TOO_LONG_MESSAGE}（位置最多 ${LOCATION_MAX_CHARS} 字）`;
+    else if (CONTROL_CHARS.test(v)) errors.unit_number = "位置里有不能用的字符";
+    else data.unit_number = v.trim() || null;
+  }
+
+  if (!partial || has("opening_hours")) {
+    const v = typeof body.opening_hours === "string" ? body.opening_hours.trim() : "";
+    if (!v) errors.opening_hours = "营业时间必填，格式如 10:00-22:00";
+    else if (!HOURS_RE.test(v)) errors.opening_hours = "营业时间格式要像 10:00-22:00";
+    else data.opening_hours = v.replace(/\s+/g, "");
+  }
+
+  if (!partial || has("description")) {
+    const v = body.description;
+    if (v === undefined || v === null) data.description = "";
+    else if (typeof v !== "string") errors.description = "介绍格式不对";
+    else if (chars(v.trim()) > DESCRIPTION_MAX_CHARS)
+      errors.description = `${TOO_LONG_MESSAGE}（介绍最多 ${DESCRIPTION_MAX_CHARS} 字）`;
+    else if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u2028\u2029]/.test(v))
+      errors.description = "介绍里有不能用的字符";
+    else data.description = v.trim();
+  }
+
+  if (!partial || has("faq")) {
+    const v = body.faq ?? [];
+    if (!Array.isArray(v)) errors.faq = "常见问答格式不对";
+    else if (v.length > FAQ_LIMITS.maxItems)
+      errors.faq = `${TOO_LONG_MESSAGE}（常见问答最多 ${FAQ_LIMITS.maxItems} 条）`;
+    else {
+      const items: FaqItem[] = [];
+      v.forEach((item, i) => {
+        const row = item as Record<string, unknown> | null;
+        const q = typeof row?.q === "string" ? row.q.trim() : "";
+        const a = typeof row?.a === "string" ? row.a.trim() : "";
+        if (!row || typeof row !== "object") {
+          errors[`faq.${i}`] = "这条问答格式不对";
+          return;
+        }
+        if (!q && !a) return; // 空行忽略
+        if (!q) errors[`faq.${i}.q`] = "问题没填";
+        else if (chars(q) > FAQ_LIMITS.maxQuestionChars)
+          errors[`faq.${i}.q`] = `${TOO_LONG_MESSAGE}（问题最多 ${FAQ_LIMITS.maxQuestionChars} 字）`;
+        else if (CONTROL_CHARS.test(q)) errors[`faq.${i}.q`] = "问题里有不能用的字符";
+        if (!a) errors[`faq.${i}.a`] = "回答没填";
+        else if (chars(a) > FAQ_LIMITS.maxAnswerChars)
+          errors[`faq.${i}.a`] = `${TOO_LONG_MESSAGE}（回答最多 ${FAQ_LIMITS.maxAnswerChars} 字）`;
+        else if (CONTROL_CHARS.test(a)) errors[`faq.${i}.a`] = "回答里有不能用的字符";
+        items.push({ q, a });
+      });
+      data.faq = items;
+    }
+  }
+
+  if (!partial || has("miniapp_url")) {
+    const norm = normalizeMiniappUrl(body.miniapp_url, MINIAPP_DOMAIN_ALLOWLIST);
+    if (!norm.ok)
+      errors.miniapp_url =
+        "链接不在允许范围：只能填微信、抖音、美团、淘宝官方的 https 链接";
+    else data.miniapp_url = norm.url;
+  }
+
+  if (Object.keys(errors).length > 0) return { ok: false, errors };
+  if (partial && Object.keys(data).length === 0) return { ok: false, errors: { form: "没有要改的内容" } };
+  return { ok: true, data };
+}
+
+export type OnboardShopView = {
+  agent_id: string;
+  name: string;
+  category: string;
+  floor: number | null;
+  unit_number: string | null;
+  opening_hours: string | null;
+  description: string;
+  faq: FaqItem[];
+  miniapp_url: string | null;
+  is_published: boolean;
+  published_at: string | null;
+  status_label: string;
+};
+
+export async function loadOnboardShop(db: Db, agentId: string): Promise<OnboardShopView | null> {
+  const [row] = await db
+    .select({
+      agentId: agents.id,
+      name: genericMerchants.name,
+      category: genericMerchants.category,
+      floor: agents.floor,
+      unitNumber: agents.unitNumber,
+      openingHours: genericMerchants.openingHours,
+      description: genericMerchants.description,
+      faq: genericMerchants.faq,
+      externalUrl: genericMerchants.externalUrl,
+      isPublished: genericMerchants.isPublished,
+      publishedAt: genericMerchants.publishedAt,
+    })
+    .from(agents)
+    .innerJoin(genericMerchants, eq(genericMerchants.id, agents.genericMerchantId))
+    .where(and(eq(agents.id, agentId), eq(agents.kind, "venue"), eq(agents.businessType, "generic")))
+    .limit(1);
+  if (!row) return null;
+  return {
+    agent_id: row.agentId,
+    name: row.name,
+    category: row.category,
+    floor: row.floor,
+    unit_number: row.unitNumber,
+    opening_hours: row.openingHours?.["mon-sun"] ?? null,
+    description: row.description,
+    faq: row.faq ?? [],
+    miniapp_url: row.externalUrl,
+    is_published: row.isPublished,
+    published_at: row.publishedAt ? row.publishedAt.toISOString() : null,
+    status_label: row.isPublished ? "已上架" : "已保存，未上架",
+  };
+}
+
+const AGENT_ID_PARAMS = {
+  type: "object",
+  required: ["agentId"],
+  additionalProperties: false,
+  properties: { agentId: { type: "string", format: "uuid" } },
+} as const;
+
+async function genericIdFor(db: Db, agentId: string): Promise<string | null> {
+  const [row] = await db
+    .select({ gid: agents.genericMerchantId })
+    .from(agents)
+    .where(and(eq(agents.id, agentId), eq(agents.kind, "venue"), eq(agents.businessType, "generic")))
+    .limit(1);
+  return row?.gid ?? null;
+}
+
+export function registerShopOnboardRoutes(scope: FastifyInstance, db: Db): void {
+  scope.get("/mall/shop-onboard/rules", async () => onboardRulesPayload());
+
+  scope.post<{ Body: unknown }>("/mall/shop-onboard", async (request, reply) => {
+    const result = validateOnboardInput(request.body, false);
+    if (!result.ok) {
+      reply.code(400).send({ error: "validation_failed", fields: result.errors });
+      return;
+    }
+    const input = result.data as OnboardInput;
+    const rawMall = (request.body as Record<string, unknown>).mall_id;
+    const mallId = typeof rawMall === "string" && rawMall ? rawMall : DEFAULT_ONBOARD_MALL_ID;
+    if (!/^[0-9a-f-]{36}$/i.test(mallId)) {
+      reply.code(400).send({ error: "validation_failed", fields: { mall_id: "商场不存在" } });
+      return;
+    }
+    const [mallRow] = await db.select({ id: malls.id }).from(malls).where(eq(malls.id, mallId)).limit(1);
+    if (!mallRow) {
+      reply.code(400).send({ error: "validation_failed", fields: { mall_id: "商场不存在" } });
+      return;
+    }
+    const [org] = await db.select({ id: organizations.id }).from(organizations).limit(1);
+    if (!org) {
+      reply.code(500).send({ error: "organization_missing" });
+      return;
+    }
+    const agentId = await db.transaction(async (tx) => {
+      const [shop] = await tx
+        .insert(genericMerchants)
+        .values({
+          organizationId: org.id,
+          name: input.name,
+          address: "",
+          description: input.description,
+          externalUrl: input.miniapp_url,
+          openingHours: { "mon-sun": input.opening_hours },
+          isOpen: true,
+          faq: input.faq,
+          category: input.category,
+          isPublished: false,
+          publishedAt: null,
+        })
+        .returning({ id: genericMerchants.id });
+      const [agent] = await tx
+        .insert(agents)
+        .values({
+          restaurantId: null,
+          cinemaId: null,
+          genericMerchantId: shop!.id,
+          mallId,
+          tableId: null,
+          name: `${input.name} Agent`,
+          kind: "venue",
+          businessType: "generic",
+          status: "active",
+          floor: input.floor,
+          unitNumber: input.unit_number,
+          tags: [input.category],
+          discoverableInMall: true,
+          category: "其他",
+          avatarIcon: null,
+        })
+        .returning({ id: agents.id });
+      return agent!.id;
+    });
+    reply.code(201).send({ agent_id: agentId, shop: await loadOnboardShop(db, agentId) });
+  });
+
+  scope.get<{ Params: { agentId: string } }>(
+    "/mall/shop-onboard/:agentId",
+    { schema: { params: AGENT_ID_PARAMS } },
+    async (request, reply) => {
+      const shop = await loadOnboardShop(db, request.params.agentId);
+      if (!shop) {
+        reply.code(404).send({ error: "merchant_not_found" });
+        return;
+      }
+      reply.send({ shop });
+    },
+  );
+
+  /** 改资料：已上架的店马上生效（已拍板），不用重新点上架 */
+  scope.patch<{ Params: { agentId: string }; Body: unknown }>(
+    "/mall/shop-onboard/:agentId",
+    { schema: { params: AGENT_ID_PARAMS } },
+    async (request, reply) => {
+      const gid = await genericIdFor(db, request.params.agentId);
+      if (!gid) {
+        reply.code(404).send({ error: "merchant_not_found" });
+        return;
+      }
+      const result = validateOnboardInput(request.body, true);
+      if (!result.ok) {
+        reply.code(400).send({ error: "validation_failed", fields: result.errors });
+        return;
+      }
+      if ((request.body as Record<string, unknown>).mall_id !== undefined) {
+        reply.code(400).send({ error: "validation_failed", fields: { mall_id: "不能改所属商场" } });
+        return;
+      }
+      const d = result.data;
+      const now = new Date();
+      await db.transaction(async (tx) => {
+        const shopPatch: Partial<typeof genericMerchants.$inferInsert> = { updatedAt: now };
+        if (d.name !== undefined) shopPatch.name = d.name;
+        if (d.category !== undefined) shopPatch.category = d.category;
+        if (d.description !== undefined) shopPatch.description = d.description;
+        if (d.faq !== undefined) shopPatch.faq = d.faq;
+        if (d.miniapp_url !== undefined) shopPatch.externalUrl = d.miniapp_url;
+        if (d.opening_hours !== undefined) shopPatch.openingHours = { "mon-sun": d.opening_hours };
+        await tx.update(genericMerchants).set(shopPatch).where(eq(genericMerchants.id, gid));
+        const agentPatch: Partial<typeof agents.$inferInsert> = { updatedAt: now };
+        if (d.name !== undefined) agentPatch.name = `${d.name} Agent`;
+        if (d.floor !== undefined) agentPatch.floor = d.floor;
+        if (d.unit_number !== undefined) agentPatch.unitNumber = d.unit_number;
+        if (d.category !== undefined) agentPatch.tags = [d.category];
+        await tx.update(agents).set(agentPatch).where(eq(agents.id, request.params.agentId));
+      });
+      reply.send({ shop: await loadOnboardShop(db, request.params.agentId) });
+    },
+  );
+
+  /** C33d：上架 / 下架 —— 对商场马上生效 */
+  for (const action of ["publish", "unpublish"] as const) {
+    scope.post<{ Params: { agentId: string } }>(
+      `/mall/generic-merchants/:agentId/${action}`,
+      { schema: { params: AGENT_ID_PARAMS } },
+      async (request, reply) => {
+        const gid = await genericIdFor(db, request.params.agentId);
+        if (!gid) {
+          reply.code(404).send({ error: "merchant_not_found" });
+          return;
+        }
+        const now = new Date();
+        await db
+          .update(genericMerchants)
+          .set(
+            action === "publish"
+              ? { isPublished: true, publishedAt: now, updatedAt: now }
+              : { isPublished: false, updatedAt: now },
+          )
+          .where(eq(genericMerchants.id, gid));
+        reply.send({ shop: await loadOnboardShop(db, request.params.agentId) });
+      },
+    );
+  }
+}

@@ -28,7 +28,7 @@ describe("C29d：解析 parts 与外链", () => {
                   tags: ["服装"],
                   reason: "安静",
                   card_url: "/x",
-                  external_url: "https://example.com/demo-clothing",
+                  external_url: "https://mp.weixin.qq.com/demo-clothing",
                   avatar_state: "idle",
                 },
                 {
@@ -59,7 +59,7 @@ describe("C29d：解析 parts 与外链", () => {
     expect(parsed.asked_shop).toEqual({ id: "c1", name: "示例服装" });
     expect(parsed.asked_shops).toEqual([{ id: "c1", name: "示例服装" }]);
     expect(shopAskedHint(parsed.asked_shop)).toBe("商场已向「示例服装」询问");
-    expect(parsed.merchants[0]?.external_url).toBe("https://example.com/demo-clothing");
+    expect(parsed.merchants[0]?.external_url).toBe("https://mp.weixin.qq.com/demo-clothing");
     expect(parsed.merchants[1]?.external_url).toBeNull();
     expect(parsed.merchants[2]?.external_url).toBeNull();
     expect(missingMiniappHint(parsed.merchants[1]?.external_url ?? null)).toBe(NO_MINIAPP_HINT);
@@ -92,7 +92,7 @@ describe("C29d：解析 parts 与外链", () => {
           id: "c1",
           name: "示例服装",
           answers: [{ question: "谁有小程序", answer: "有入口" }],
-          external_url: "https://example.com/demo-clothing",
+          external_url: "https://mp.weixin.qq.com/demo-clothing",
         },
         {
           id: "c2",
@@ -103,7 +103,7 @@ describe("C29d：解析 parts 与外链", () => {
       ],
     });
     expect(parsed.compare_blocks).toHaveLength(2);
-    expect(parsed.compare_blocks[0]?.external_url).toBe("https://example.com/demo-clothing");
+    expect(parsed.compare_blocks[0]?.external_url).toBe("https://mp.weixin.qq.com/demo-clothing");
     expect(parsed.compare_blocks[1]?.external_url).toBeNull();
     expect(parsed.difference_summary).toContain("各家差别");
   });

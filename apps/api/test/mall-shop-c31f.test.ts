@@ -210,7 +210,7 @@ describe("C31f：限流与攻击回归", () => {
     } finally {
       await db
         .update(genericMerchants)
-        .set({ externalUrl: orig?.url ?? "https://example.com/demo-clothing" })
+        .set({ externalUrl: orig?.url ?? "https://mp.weixin.qq.com/demo-clothing" })
         .where(eq(genericMerchants.id, CLOTHING_GENERIC_ID));
       await db.execute(sql`select pg_advisory_unlock(32001820)`);
     }

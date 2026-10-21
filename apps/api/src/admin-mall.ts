@@ -17,9 +17,11 @@ import {
 import { and, asc, eq, inArray } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 
-import { normalizeExternalUrl } from "./external-url";
+import { normalizeMiniappUrl } from "./external-url";
+import { MINIAPP_DOMAIN_ALLOWLIST } from "./shop-onboard-rules";
 import { isValidLogoDataUrl } from "./image-data-url";
 import { registerMallImportRoutes } from "./admin-mall-import";
+import { registerShopOnboardRoutes } from "./admin-shop-onboard";
 import { normalizeWalkingConfig } from "./mall-walking";
 
 /** C26a：头像品类 / 图标的固定可选值 */
@@ -603,7 +605,7 @@ export function registerAdminMallOnScope(scope: FastifyInstance, db: Db): void {
         reply.code(400).send({ error: "invalid_name" });
         return;
       }
-      const urlNorm = normalizeExternalUrl(request.body.external_url);
+      const urlNorm = normalizeMiniappUrl(request.body.external_url, MINIAPP_DOMAIN_ALLOWLIST);
       if (!urlNorm.ok) {
         reply.code(400).send({ error: "invalid_external_url" });
         return;
@@ -637,6 +639,9 @@ export function registerAdminMallOnScope(scope: FastifyInstance, db: Db): void {
           externalUrl: urlNorm.url,
           openingHours: request.body.opening_hours ?? { "mon-sun": "10:00-22:00" },
           isOpen: request.body.is_open ?? true,
+          // C33a：商场管理员直接建的店沿用老行为（建好即上架）；店主自助开通走 /mall/shop-onboard，默认未上架
+          isPublished: true,
+          publishedAt: new Date(),
         })
         .returning({ id: genericMerchants.id });
 
@@ -761,7 +766,7 @@ export function registerAdminMallOnScope(scope: FastifyInstance, db: Db): void {
         patch.openingHours = request.body.opening_hours;
       }
       if (request.body.external_url !== undefined) {
-        const urlNorm = normalizeExternalUrl(request.body.external_url);
+        const urlNorm = normalizeMiniappUrl(request.body.external_url, MINIAPP_DOMAIN_ALLOWLIST);
         if (!urlNorm.ok) {
           reply.code(400).send({ error: "invalid_external_url" });
           return;
@@ -787,4 +792,6 @@ export function registerAdminMallOnScope(scope: FastifyInstance, db: Db): void {
 
   // C28d：批量导入薄店家 / 导出 CSV
   registerMallImportRoutes(scope, db);
+  // C33b–C33d：店家自助开通
+  registerShopOnboardRoutes(scope, db);
 }

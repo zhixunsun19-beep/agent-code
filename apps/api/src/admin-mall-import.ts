@@ -24,7 +24,8 @@ import { and, asc, eq, sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 
 import { DEFAULT_SEED_MALL_ID } from "./admin-mall";
-import { normalizeExternalUrl } from "./external-url";
+import { normalizeMiniappUrl } from "./external-url";
+import { MINIAPP_DOMAIN_ALLOWLIST } from "./shop-onboard-rules";
 
 export const IMPORT_MAX_ROWS = 100;
 const MAX_TEXT_CHARS = 200_000;
@@ -71,7 +72,7 @@ export const IMPORT_ERROR_MESSAGES: Record<string, string> = {
   tags_too_many: "标签超过 20 个",
   tag_too_long: "有标签超过 40 字",
   description_too_long: "简介超过 1000 字",
-  external_url_invalid: "外链只允许 http / https",
+  external_url_invalid: "链接不在允许范围：外链只允许 https，且限微信、抖音、美团、淘宝官方域名（http / https 以外一律拒绝）",
   unit_number_too_long: "铺位号超过 40 字",
   duplicate_in_batch: "和本批里前面的店重名",
   name_taken_by_non_generic: "商场里已有同名的餐厅 / 影院，导入不会改它",
@@ -245,7 +246,7 @@ export function validateImportRow(input: ImportRowInput): { data: ImportRowData 
   else if (CONTROL_CHARS_TEXT.test(description)) errors.push("description_invalid");
 
   const urlRaw = typeof input.external_url === "string" ? input.external_url.trim() : input.external_url;
-  const url = normalizeExternalUrl(urlRaw === undefined ? null : urlRaw);
+  const url = normalizeMiniappUrl(urlRaw === undefined ? null : urlRaw, MINIAPP_DOMAIN_ALLOWLIST);
   if (!url.ok) errors.push("external_url_invalid");
 
   const unit = typeof input.unit_number === "string" ? input.unit_number.trim() : "";
@@ -490,6 +491,9 @@ export function registerMallImportRoutes(scope: FastifyInstance, db: Db): void {
               externalUrl: data.external_url,
               openingHours: { "mon-sun": "10:00-22:00" },
               isOpen: true,
+              // C33a：管理员批量导入沿用老行为（导入即上架）
+              isPublished: true,
+              publishedAt: new Date(),
             })
             .returning({ id: genericMerchants.id });
           if (!shop) throw new Error("create_failed");

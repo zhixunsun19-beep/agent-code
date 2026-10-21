@@ -9,8 +9,10 @@ import { and, eq } from "drizzle-orm";
 
 import { asksWriteAction } from "./mall-ask-rules";
 import type { ExternalSkillContext } from "./external-skills";
-import { isAllowedExternalUrl } from "./external-url";
+import { isAllowlistedMiniappUrl } from "./external-url";
+import { MINIAPP_DOMAIN_ALLOWLIST } from "./shop-onboard-rules";
 import { isMerchantOpenAt } from "./opening-at";
+import { answerFromFaq, neutralizeShopText, type FaqAnswer, type FaqEntry } from "./shop-faq";
 
 async function loadGenericProfile(
   db: Db,
@@ -28,6 +30,7 @@ async function loadGenericProfile(
   is_open: boolean;
   mall: { id: string; name: string } | null;
   discoverable_in_mall: boolean;
+  faq: FaqEntry[];
 } | null> {
   const [row] = await db
     .select({
@@ -37,6 +40,7 @@ async function loadGenericProfile(
       externalUrl: genericMerchants.externalUrl,
       openingHours: genericMerchants.openingHours,
       isOpen: genericMerchants.isOpen,
+      faq: genericMerchants.faq,
       tags: agents.tags,
       floor: agents.floor,
       unitNumber: agents.unitNumber,
@@ -53,6 +57,7 @@ async function loadGenericProfile(
         eq(agents.genericMerchantId, genericMerchantId),
         eq(agents.kind, "venue"),
         eq(agents.status, "active"),
+        eq(genericMerchants.isPublished, true),
       ),
     )
     .limit(1);
@@ -62,9 +67,9 @@ async function loadGenericProfile(
   }
 
   return {
-    name: row.name,
-    description: row.description,
-    address: row.address,
+    name: neutralizeShopText(row.name),
+    description: neutralizeShopText(row.description),
+    address: neutralizeShopText(row.address),
     tags: row.tags ?? [],
     floor: row.floor,
     unit_number: row.unitNumber,
@@ -73,6 +78,7 @@ async function loadGenericProfile(
     is_open: row.isOpen,
     mall: row.mallId && row.mallName ? { id: row.mallId, name: row.mallName } : null,
     discoverable_in_mall: row.discoverableInMall,
+    faq: Array.isArray(row.faq) ? row.faq.filter((x) => x && typeof x.q === "string" && typeof x.a === "string") : [],
   };
 }
 
@@ -146,8 +152,9 @@ const WRITE_REFUSAL_HEAD = "这个我这边不办理";
 const WRITE_REFUSAL_TAIL = "我只能介绍店的名片和外链。";
 const NO_MINIAPP = "我没有找到这家店的小程序入口";
 
+/** C33b：对外输出也按白名单（https + 微信/抖音/美团/淘宝官方域名 + 非内网）；绕过接口直写库的脏链接在这里被剥掉 */
 export function safeShopUrl(value: unknown): string | null {
-  if (!isAllowedExternalUrl(value)) {
+  if (!isAllowlistedMiniappUrl(value, MINIAPP_DOMAIN_ALLOWLIST)) {
     return null;
   }
   return value.trim();
@@ -201,6 +208,8 @@ export type GenericAskResult = {
   followups: string[];
   rejected_tools: Array<{ name: string; status: string; errorCode: string | null }>;
   tools_used: string[];
+  /** C33e：命中的店主问答（只引用原文回答，已清洗） */
+  faq_answers: FaqAnswer[];
 };
 
 function cardUrl(apiBaseUrl: string, agentId: string): string {
@@ -258,6 +267,7 @@ export async function runGenericAsk(options: {
       followups: [],
       rejected_tools: [],
       tools_used: [],
+      faq_answers: [],
     };
   }
 
@@ -269,7 +279,12 @@ export async function runGenericAsk(options: {
     hours ? `营业时间 ${hours}（现在${isOpen ? "营业中" : "没营业"}）` : "营业时间没登记",
     miniappLine(url),
   ];
-  const reply = stripUnsafeUrlSchemes(bits.join("。") + "。");
+  // C33e：店主问答当数据带进来；命中的只引用原文回答
+  const faqAnswers = answerFromFaq(options.question, profile.faq);
+  for (const hit of faqAnswers) {
+    bits.push(`店家问答「${hit.faq_question}」：${hit.answer}`);
+  }
+  const reply = stripUnsafeUrlSchemes(bits.join("。").replace(/。。+/g, "。") + "。");
   return {
     reply,
     answer: reply,
@@ -277,6 +292,7 @@ export async function runGenericAsk(options: {
     followups: url ? ["想看小程序入口吗？"] : ["还有别的想了解的吗？"],
     rejected_tools: [],
     tools_used: toolsUsed,
+    faq_answers: faqAnswers,
   };
 }
 
@@ -310,6 +326,7 @@ export async function handleGenericAsk(
       merchants: result.merchants,
       followups: result.followups,
       rejected_tools: result.rejected_tools,
+      faq_answers: result.faq_answers,
     },
   };
 }
