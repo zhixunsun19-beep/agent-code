@@ -91,6 +91,10 @@ export function formatAmbiguousShops(shops: Array<{ name: string }>): string {
   return `有几家都能对上：${names}。你想问哪一家？`;
 }
 
+export const ASK_SHOP_TIMEOUT_MS = 8000;
+export const ASK_SHOP_MAX_RETRY = 1;
+export const SHOP_UNAVAILABLE_HINT = "这家暂时没回上，稍后再问";
+
 export const ASK_SHOP_MAX_SUBQUESTIONS = 3;
 export const MISSING_SHOP_ANSWER = "店家没提到";
 export const TOO_MANY_SUBQUESTIONS_HINT = "一次最多问 3 个";
@@ -188,6 +192,7 @@ export type CompareBlock = {
   name: string;
   answers: ShopQaItem[];
   external_url: string | null;
+  unavailable?: boolean;
 };
 
 /** 各家差别一句话，不打分、不替用户决定买哪家 */

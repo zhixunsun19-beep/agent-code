@@ -54,6 +54,9 @@ import {
   formatShopQaReply,
   resolveNamedGenericShops,
   splitShopQuestions,
+  ASK_SHOP_MAX_RETRY,
+  ASK_SHOP_TIMEOUT_MS,
+  SHOP_UNAVAILABLE_HINT,
   type CompareBlock,
   type ShopQaItem,
 } from "./mall-named-ask";
@@ -507,7 +510,35 @@ export type CompareShopAsk = {
   name: string;
   shop_reply: string;
   external_url: string | null;
+  status: "ok" | "timeout" | "error";
 };
+
+/** 测试注入：指定店模拟超时/出错，避免真等 8 秒 */
+export const askShopTestControls = {
+  timeoutMerchantIds: new Set<string>(),
+  errorMerchantIds: new Set<string>(),
+  timeoutMs: ASK_SHOP_TIMEOUT_MS,
+};
+
+export function resetAskShopTestControls(): void {
+  askShopTestControls.timeoutMerchantIds.clear();
+  askShopTestControls.errorMerchantIds.clear();
+  askShopTestControls.timeoutMs = ASK_SHOP_TIMEOUT_MS;
+}
+
+async function raceWithTimeout<T>(promise: Promise<T>, ms: number): Promise<T | "timeout"> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<"timeout">((resolve) => {
+        timer = setTimeout(() => resolve("timeout"), ms);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
 
 /** 对比路径只收 generic，最多 ASK_SHOP_MAX_PER_TURN 家（测试可注入假列表） */
 export function pickCompareGenericMerchants<T extends { id: string; type: string }>(
@@ -549,18 +580,42 @@ async function askGenericShopOnce(
   merchant: DiscoverableMerchant,
   question: string,
   context: ExternalSkillContext,
-): Promise<CompareShopAsk | null> {
-  const outcome = await handleAskShopAgent(
-    { merchant_id: merchant.id, question },
-    context,
-  );
-  if (outcome.status !== 200 || outcome.body.ok !== true) {
-    return null;
+): Promise<CompareShopAsk> {
+  const attempts = ASK_SHOP_MAX_RETRY + 1;
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    if (askShopTestControls.timeoutMerchantIds.has(merchant.id)) {
+      continue;
+    }
+    if (askShopTestControls.errorMerchantIds.has(merchant.id)) {
+      continue;
+    }
+    try {
+      const outcome = await raceWithTimeout(
+        handleAskShopAgent({ merchant_id: merchant.id, question }, context),
+        askShopTestControls.timeoutMs,
+      );
+      if (outcome === "timeout") {
+        continue;
+      }
+      if (outcome.status !== 200 || outcome.body.ok !== true) {
+        continue;
+      }
+      const url = safeShopUrl(outcome.body.external_url);
+      const reply =
+        typeof outcome.body.shop_reply === "string" ? outcome.body.shop_reply : merchant.description;
+      return { id: merchant.id, name: merchant.name, shop_reply: reply, external_url: url, status: "ok" };
+    } catch {
+      continue;
+    }
   }
-  const url = safeShopUrl(outcome.body.external_url);
-  const reply =
-    typeof outcome.body.shop_reply === "string" ? outcome.body.shop_reply : merchant.description;
-  return { id: merchant.id, name: merchant.name, shop_reply: reply, external_url: url };
+  const failedStatus = askShopTestControls.errorMerchantIds.has(merchant.id) ? "error" : "timeout";
+  return {
+    id: merchant.id,
+    name: merchant.name,
+    shop_reply: SHOP_UNAVAILABLE_HINT,
+    external_url: null,
+    status: failedStatus,
+  };
 }
 
 export async function handleWalkingMinutes(
@@ -781,6 +836,25 @@ export function createMallReadonlyToolRegistry(
           return { kind: "not_found" as const, errorCode: "ask_shop_limit" };
         }
         shopAsks += 1;
+        const merchantId = String(args.merchant_id ?? "");
+        for (let attempt = 0; attempt <= ASK_SHOP_MAX_RETRY; attempt += 1) {
+          if (askShopTestControls.timeoutMerchantIds.has(merchantId)) {
+            if (attempt === ASK_SHOP_MAX_RETRY) {
+              return {
+                kind: "ok" as const,
+                data: {
+                  ok: false,
+                  error: "shop_ask_timeout",
+                  message: SHOP_UNAVAILABLE_HINT,
+                },
+              };
+            }
+            continue;
+          }
+          const result = await runHandler(handleAskShopAgent, args);
+          if (result.kind === "ok") return result;
+          if (attempt === ASK_SHOP_MAX_RETRY) return result;
+        }
         return runHandler(handleAskShopAgent, args);
       },
     },
@@ -1193,28 +1267,47 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
     const shopQuestion = split.questions.join("；") || question;
     const asked: CompareShopAsk[] = [];
     const compareBlocks: CompareBlock[] = [];
+    let shopAsksThisTurn = 0;
     for (const merchant of compareTargets) {
+      if (shopAsksThisTurn >= ASK_SHOP_MAX_PER_TURN) break;
+      shopAsksThisTurn += 1;
       const one = await askGenericShopOnce(merchant, shopQuestion, skillCtx);
-      if (one) {
+      asked.push(one);
+      if (one.status === "ok") {
         options.onToolCall?.("ask_shop_agent");
-        asked.push(one);
         compareBlocks.push({
           id: one.id,
           name: one.name,
           answers: answerSubQuestions(split.questions, one.shop_reply),
           external_url: one.external_url,
         });
+      } else {
+        compareBlocks.push({
+          id: one.id,
+          name: one.name,
+          answers: split.questions.map((q) => ({ question: q, answer: SHOP_UNAVAILABLE_HINT })),
+          external_url: null,
+          unavailable: true,
+        });
       }
     }
-    const difference = formatDifferenceSummary(compareBlocks);
-    const lines = compareBlocks.map((block) => {
-      const qa = block.answers.map((item) => `${item.question}：${item.answer}`).join("；");
-      return `「${block.name}」${qa}`;
-    });
+    const okAsked = asked.filter((s) => s.status === "ok");
+    const difference = formatDifferenceSummary(compareBlocks.filter((b) => !b.unavailable));
+    const missed = asked.filter((s) => s.status !== "ok");
+    const missLine =
+      missed.length > 0
+        ? missed.map((s) => `「${s.name}」${SHOP_UNAVAILABLE_HINT}`).join("。") + "。"
+        : "";
+    const lines = compareBlocks
+      .filter((block) => !block.unavailable)
+      .map((block) => {
+        const qa = block.answers.map((item) => `${item.question}：${item.answer}`).join("；");
+        return `「${block.name}」${qa}`;
+      });
     const text = sanitizeMallReply(
-      asked.length === 0
-        ? `这几家薄店这次没答上来。`
-        : `对比了 ${asked.length} 家薄店（同进程只读问答，不是浏览器直连店家）。${lines.join("。")}。${difference}`,
+      okAsked.length === 0
+        ? `${missLine || "这几家薄店这次没答上来。"}`
+        : `对比了 ${okAsked.length} 家薄店（同进程只读问答，不是浏览器直连店家）。${lines.join("。")}。${missLine}${difference}`,
     );
     const merchants = asked.map((shop) => {
       const raw = byIdEarly.get(shop.id);
@@ -1274,19 +1367,20 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
     const split = splitShopQuestions(question);
     const shopQuestion = split.questions.join("；") || question;
     const one = await askGenericShopOnce(primary, shopQuestion, mallAskSkillContext(options, at));
-    if (one) {
+    if (one.status === "ok") {
       options.onToolCall?.("ask_shop_agent");
     }
-    const asked = one ? [{ id: one.id, name: one.name }] : [];
+    const asked = [{ id: one.id, name: one.name }];
     const card = toAskMerchant(primary, question);
-    if (one) {
-      card.external_url = one.external_url;
-    }
-    const shopQa = answerSubQuestions(split.questions, one?.shop_reply ?? "");
+    card.external_url = one.status === "ok" ? one.external_url : null;
+    const shopQa =
+      one.status === "ok"
+        ? answerSubQuestions(split.questions, one.shop_reply)
+        : split.questions.map((q) => ({ question: q, answer: SHOP_UNAVAILABLE_HINT }));
     const replyText = sanitizeMallReply(
-      one
+      one.status === "ok"
         ? formatShopQaReply(primary.name, shopQa, split.truncated)
-        : `「${primary.name}」这次没答上来。`,
+        : `「${primary.name}」${SHOP_UNAVAILABLE_HINT}`,
     );
     if (memoryOn) {
       store.record(
@@ -1299,7 +1393,7 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
           floorRange: null,
         },
         primary.id,
-        one?.id ?? null,
+        one.status === "ok" ? one.id : null,
         [primary.id],
       );
     }
@@ -1401,12 +1495,17 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
       truncatedQuestions = split.truncated;
       const shopQuestion = split.questions.join("；") || question;
       const one = await askGenericShopOnce(primary, shopQuestion, mallAskSkillContext(options, at));
-      if (one) {
+      if (one.status === "ok") {
         options.onToolCall?.("ask_shop_agent");
         askedShop = { id: one.id, name: one.name };
         shopQa = answerSubQuestions(split.questions, one.shop_reply);
         shopReply = formatShopQaReply(primary.name, shopQa, split.truncated);
         shopUrl = one.external_url;
+      } else {
+        askedShop = { id: one.id, name: one.name };
+        shopQa = split.questions.map((q) => ({ question: q, answer: SHOP_UNAVAILABLE_HINT }));
+        shopReply = `「${primary.name}」${SHOP_UNAVAILABLE_HINT}`;
+        shopUrl = null;
       }
     }
 
