@@ -126,4 +126,16 @@ describe("C33c：新店开通表单", () => {
     fireEvent.click(add);
     expect(screen.queryByLabelText("问题21")).toBeNull();
   });
+
+  it("问题 / 回答旁实时显示还能写几个字；超了显示超出并提示请写短一点、保存变灰", async () => {
+    await fillBasics();
+    expect(screen.getByTestId("left-faq.0.q").textContent).toBe("还能写 30 字");
+    expect(screen.getByTestId("left-faq.0.a").textContent).toBe("还能写 120 字");
+    fireEvent.change(screen.getByLabelText("问题1"), { target: { value: "问".repeat(28) } });
+    expect(screen.getByTestId("left-faq.0.q").textContent).toBe("还能写 2 字");
+    fireEvent.change(screen.getByLabelText("回答1"), { target: { value: "答".repeat(122) } });
+    expect(screen.getByTestId("left-faq.0.a").textContent).toBe("超出 2 字");
+    expect(screen.getByTestId("onboard-too-long").textContent).toBe("请写短一点");
+    expect((screen.getByRole("button", { name: "保存" }) as HTMLButtonElement).disabled).toBe(true);
+  });
 });

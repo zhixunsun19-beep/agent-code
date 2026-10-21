@@ -59,6 +59,20 @@ export function localLengthErrors(
 
 const inputCls = "rounded border border-zinc-700 bg-zinc-900 px-3 py-2 text-zinc-50";
 
+/** 实时显示还能写几个字；超了显示「超出 N 字」并标红 */
+function CharsLeft({ id, value, max }: { id: string; value: string; max: number | undefined }) {
+  if (max === undefined) return null;
+  const left = max - chars(value.trim());
+  return (
+    <span
+      className={`text-xs ${left < 0 ? "text-rose-400" : "text-zinc-500"}`}
+      data-testid={`left-${id}`}
+    >
+      {left >= 0 ? `还能写 ${left} 字` : `超出 ${-left} 字`}
+    </span>
+  );
+}
+
 function FieldError({ id, message }: { id: string; message?: string }) {
   if (!message) return null;
   return (
@@ -269,6 +283,7 @@ export function ShopOnboardForm({ token, onChanged }: { token: string; onChanged
                   className={inputCls}
                   placeholder="能外送吗"
                 />
+                <CharsLeft id={`faq.${i}.q`} value={row.q} max={rules?.faq.maxQuestionChars} />
                 <FieldError id={`faq.${i}.q`} message={errors[`faq.${i}.q`]} />
               </div>
               <div className="flex flex-col">
@@ -279,6 +294,7 @@ export function ShopOnboardForm({ token, onChanged }: { token: string; onChanged
                   className={inputCls}
                   placeholder="不外送"
                 />
+                <CharsLeft id={`faq.${i}.a`} value={row.a} max={rules?.faq.maxAnswerChars} />
                 <FieldError id={`faq.${i}.a`} message={errors[`faq.${i}.a`]} />
               </div>
               <button
@@ -330,6 +346,11 @@ export function ShopOnboardForm({ token, onChanged }: { token: string; onChanged
             </span>
           ) : null}
         </div>
+        {hasLocalErrors ? (
+          <p className="text-sm text-rose-400" data-testid="onboard-too-long">
+            {rules?.too_long_message ?? "请写短一点"}
+          </p>
+        ) : null}
         {message ? (
           <p className="text-sm text-amber-300" data-testid="onboard-message">
             {message}
