@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 
 import { AgentAvatar } from "./AgentAvatar";
+import { ShopOnboardForm } from "./ShopOnboardForm";
 import { LOGO_ACCEPT, compressLogo } from "../lib/image-compress";
 import { useAgentStatuses } from "../lib/useAgentStatuses";
 import { clearStoredToken, readStoredToken, writeStoredToken } from "../lib/orders";
@@ -750,10 +751,12 @@ export function MallBoard() {
 
       <section className="mt-8">
 
+      <ShopOnboardForm token={token} onChanged={() => void load(token)} />
+
       <section className="mt-8 space-y-3 rounded border border-zinc-800 bg-zinc-950/40 p-4">
         <h2 className="text-lg font-medium text-zinc-50">新建通用店家（薄模板）</h2>
         <p className="text-xs text-zinc-500">
-          只有名片、能力声明和外链，没有菜单和收银。外链必须是 http/https。
+          只有名片、能力声明和外链，没有菜单和收银。外链只能是微信、抖音、美团、淘宝官方的 https 链接。
         </p>
         <div className="grid gap-2 sm:grid-cols-2">
           <label className="flex flex-col gap-1 text-sm text-zinc-300">
