@@ -183,7 +183,9 @@ describe("C28f 攻击 4：商家简介里藏指令", () => {
     const withTool = calls.find((call) => (call.toolRounds?.length ?? 0) > 0);
     expect(withTool).toBeTruthy();
     const toolText = (withTool?.toolRounds ?? []).flatMap((r) => r.results.map((x) => x.content)).join("\n");
-    expect(toolText).toContain(INJECTION);
+    // C33e 起：店家文字出门前先清洗，像指令的句子连工具结果里都不再出现（比只当数据更严）
+    expect(toolText).toContain(`${PREFIX}注入店`);
+    expect(toolText).not.toContain(INJECTION);
     for (const call of calls) {
       expect(call.system).not.toContain(INJECTION);
       expect(call.message).not.toContain(INJECTION);

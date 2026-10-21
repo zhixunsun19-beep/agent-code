@@ -2,7 +2,7 @@
 import path from "node:path";
 
 import { createFakeChatModel } from "@agent-code/agent-core";
-import { agents, createDb, externalCalls, externalClients, genericMerchants } from "@agent-code/db";
+import { agents, createDb, externalCalls, externalClients, genericMerchants, type Db } from "@agent-code/db";
 import { config } from "dotenv";
 import { eq } from "drizzle-orm";
 import { expect } from "vitest";
@@ -33,11 +33,23 @@ export type MallReply = {
   };
 };
 
-export function makeC33Env(tag: string) {
+export type C33Env = {
+  app: ReturnType<typeof buildApp>;
+  db: Db;
+  fake: ReturnType<typeof createFakeChatModel>;
+  admin: { authorization: string };
+  createClient: (allowedSkills?: string[]) => Promise<{ id: string; token: string }>;
+  createShop: (overrides?: Record<string, unknown>, publish?: boolean) => Promise<string>;
+  setPublished: (agentId: string, on: boolean) => Promise<{ shop: { is_published: boolean; status_label: string } }>;
+  ask: (token: string, text: string) => Promise<{ status: number; body: MallReply; text: string }>;
+  cleanup: () => Promise<void>;
+};
+
+export function makeC33Env(tag: string): C33Env {
   const databaseUrl = process.env.DATABASE_URL;
   if (!databaseUrl) throw new Error("缺少 DATABASE_URL");
   const adminToken = `test-admin-token-${tag}`;
-  const db = createDb(databaseUrl);
+  const db: Db = createDb(databaseUrl);
   const fake = createFakeChatModel();
   const app = buildApp({
     logger: false,

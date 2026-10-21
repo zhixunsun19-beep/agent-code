@@ -12,6 +12,8 @@ import {
 import { agents, cinemas, genericMerchants, malls, restaurants, type Db } from "@agent-code/db";
 import { and, eq, inArray } from "drizzle-orm";
 
+import { neutralizeShopText, type FaqAnswer } from "./shop-faq";
+
 import { GENERIC_PUBLISHED } from "./generic-published";
 
 import { logExternalCall } from "./external-call-log";
@@ -270,7 +272,7 @@ export async function listDiscoverableMerchants(
         floor: row.floor,
         unit_number: row.unitNumber,
         tags: row.tags ?? [],
-        description: row.genericDescription ?? "",
+        description: neutralizeShopText(row.genericDescription ?? ""),
         address: row.genericAddress ?? "",
         opening_hours: row.genericOpeningHours,
         is_open: isMerchantOpenAt({
@@ -505,6 +507,7 @@ export async function handleAskShopAgent(
       ok: true,
       shop_name: merchant.name,
       shop_reply: shop.reply,
+      faq_answers: shop.faq_answers,
       external_url: url,
       merchant: { ...merchant, external_url: url, description: shop.reply },
     },
@@ -517,6 +520,8 @@ export type CompareShopAsk = {
   shop_reply: string;
   external_url: string | null;
   status: "ok" | "timeout" | "error";
+  /** C33e：命中的店主问答 */
+  faq_answers?: FaqAnswer[];
 };
 
 /** 测试注入：指定店模拟超时/出错，避免真等 8 秒 */
@@ -609,7 +614,17 @@ async function askGenericShopOnce(
       const url = safeShopUrl(outcome.body.external_url);
       const reply =
         typeof outcome.body.shop_reply === "string" ? outcome.body.shop_reply : merchant.description;
-      return { id: merchant.id, name: merchant.name, shop_reply: reply, external_url: url, status: "ok" };
+      const faqAnswers = Array.isArray(outcome.body.faq_answers)
+        ? (outcome.body.faq_answers as FaqAnswer[])
+        : [];
+      return {
+        id: merchant.id,
+        name: merchant.name,
+        shop_reply: reply,
+        external_url: url,
+        status: "ok",
+        faq_answers: faqAnswers,
+      };
     } catch {
       continue;
     }
@@ -1280,7 +1295,7 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
         compareBlocks.push({
           id: one.id,
           name: one.name,
-          answers: answerSubQuestions(split.questions, one.shop_reply),
+          answers: answerSubQuestions(split.questions, one.shop_reply, one.faq_answers),
           external_url: one.external_url,
         });
       } else {
@@ -1377,7 +1392,7 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
     card.external_url = one.status === "ok" ? one.external_url : null;
     const shopQa =
       one.status === "ok"
-        ? answerSubQuestions(split.questions, one.shop_reply)
+        ? answerSubQuestions(split.questions, one.shop_reply, one.faq_answers)
         : split.questions.map((q) => ({ question: q, answer: SHOP_UNAVAILABLE_HINT }));
     const replyText = sanitizeMallReply(
       one.status === "ok"
@@ -1502,7 +1517,7 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
       if (one.status === "ok") {
         options.onToolCall?.("ask_shop_agent");
         askedShop = { id: one.id, name: one.name };
-        shopQa = answerSubQuestions(split.questions, one.shop_reply);
+        shopQa = answerSubQuestions(split.questions, one.shop_reply, one.faq_answers);
         shopReply = formatShopQaReply(primary.name, shopQa, split.truncated);
         shopUrl = one.external_url;
       } else {

@@ -239,9 +239,19 @@ function matchKeysForQuestion(question: string): string[] {
 }
 
 /** 店家原文里对得上的句子；对不上写「店家没提到」，不编。出口过 sanitizeMallReply。 */
-export function answerSubQuestions(questions: string[], shopReply: string): ShopQaItem[] {
-  const sentences = sentencesOf(shopReply);
+export function answerSubQuestions(
+  questions: string[],
+  shopReply: string,
+  faqAnswers: Array<{ question: string; answer: string }> = [],
+): ShopQaItem[] {
+  // C33e：店主问答（问题店家那边已经匹配好）先用；只引用原文回答
+  const sentences = sentencesOf(shopReply).filter((s) => !s.startsWith("店家问答「"));
   return questions.map((question) => {
+    const faqHit = faqAnswers.find((f) => f.question === question);
+    if (faqHit) {
+      const cleaned = sanitizeMallReply(faqHit.answer);
+      if (cleaned && cleaned !== "暂时没有合适的回答。") return { question, answer: cleaned };
+    }
     const keys = matchKeysForQuestion(question);
     const hits = keys.length
       ? sentences.filter((sentence) => keys.some((key) => sentence.includes(key)))
