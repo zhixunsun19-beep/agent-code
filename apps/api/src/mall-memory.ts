@@ -243,9 +243,20 @@ export function asksShopProfile(text: string): boolean {
   return /(简介|小程序|外链|详情|名片|链接|官网|入口)/.test(text);
 }
 
+/** 「有没有…店」只问有没有，不进对比（C32a / #18） */
+export function asksExistenceOnly(text: string): boolean {
+  const q = text.trim();
+  if (!/^有没有/.test(q)) return false;
+  if (/(对比|比较|哪家更|哪个更|谁有小程序|这两家|这几家|问问|问一下|帮我问)/.test(q)) {
+    return false;
+  }
+  return /店/.test(q);
+}
+
 /** 对比多家薄店（C31b）：应对最多 3 家 generic 各调 ask_shop_agent */
 export function asksCompareShops(text: string): boolean {
-  return /(对比|比较|哪家更|哪个更|谁有小程序|这两家|这几家|服装和首饰)/.test(text);
+  if (asksExistenceOnly(text)) return false;
+  return /(对比|比较|哪家更|哪个更|谁有小程序|这两家|这几家)/.test(text);
 }
 
 /** 同会话再问同一家（C31e）：营业 / 外链 / 还开着吗 */
