@@ -27,14 +27,14 @@ const SYNONYMS: Array<[RegExp, string]> = [
 ];
 
 const FILLERS =
-  /请问|麻烦问下|麻烦|你们家|你们店|你们|你家|店里|贵店|这家店|这家|这里|那里|一下|可不可以|可以|能不能|能否|是不是|是否|有没有|会不会|支不支持|支持|提供|吗|呢|啊|吧|呀|嘛|么|的|了|么/g;
+  /请问|麻烦问下|麻烦|你们家|你们店|你们|你家|店里|贵店|这家店|这家|这里|那里|一下|可不可以|能不能|能否|是不是|是否|有没有|会不会|支不支持|吗|呢|啊|吧|呀|嘛|么|的|了|么/g;
 
 export function normalizeFaqQuestion(text: string): string {
   let s = text.toLowerCase();
   for (const [re, to] of SYNONYMS) s = s.replace(re, to);
   s = s.replace(/[\s\p{P}\p{S}]/gu, "");
   s = s.replace(FILLERS, "");
-  s = s.replace(/^(能|会|有|可|要|在)+/, "");
+  s = s.replace(/^(能|会|有|可以|可|要|在)+/, "");
   return s;
 }
 

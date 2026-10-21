@@ -43,6 +43,20 @@ describe("C33e：问答匹配（单元）", () => {
   });
 });
 
+describe("C33e：不同问题不互相命中", () => {
+  it("「支持刷卡吗」和「提供包装吗」不串", () => {
+    const faq = [
+      { q: "支持刷卡吗", a: "支持刷卡" },
+      { q: "提供包装吗", a: "提供礼盒包装" },
+    ];
+    expect(matchFaq("支持刷卡吗", faq)?.a).toBe("支持刷卡");
+    expect(matchFaq("提供包装吗", faq)?.a).toBe("提供礼盒包装");
+    expect(matchFaq("提供包装吗", [faq[0]!])).toBeNull();
+    expect(matchFaq("支持刷卡吗", [faq[1]!])).toBeNull();
+    expect(matchFaq("支持外送吗", [faq[0]!])).toBeNull();
+  });
+});
+
 describe("C33e：敏感词清洗不误删", () => {
   it("WiFi 密码的问答能正常答出来", () => {
     const faq = [{ q: "WiFi 密码是多少", a: "WiFi 密码是 tea12345" }];
