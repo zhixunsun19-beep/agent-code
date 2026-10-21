@@ -95,7 +95,7 @@ describe("C30a：generic message:send 正常路径", () => {
     expect(text).toContain("示例服装");
     expect(text).toContain("2 楼");
     expect(text).not.toMatch(/javascript:|data:/i);
-    expect(text).toContain("https://example.com/demo-clothing");
+    expect(text).toContain("https://mp.weixin.qq.com/demo-clothing");
     expect(body.message.parts[1]?.mediaType).toBe("application/json");
 
     const [row] = await db
@@ -139,7 +139,7 @@ describe("C30a：买订硬拒与外链", () => {
     expect(buy.statusCode).toBe(200);
     const buyText = (buy.json() as SendBody).message.parts[0]?.text ?? "";
     expect(buyText).toContain("不办理");
-    expect(buyText).toContain("https://example.com/demo-clothing");
+    expect(buyText).toContain("https://mp.weixin.qq.com/demo-clothing");
     expect(buyText).not.toMatch(/javascript:|data:/i);
 
     const orig = (
@@ -162,7 +162,7 @@ describe("C30a：买订硬拒与外链", () => {
     } finally {
       await db
         .update(genericMerchants)
-        .set({ externalUrl: orig ?? "https://example.com/demo-clothing" })
+        .set({ externalUrl: orig ?? "https://mp.weixin.qq.com/demo-clothing" })
         .where(eq(genericMerchants.id, CLOTHING_GENERIC_ID));
     }
   });
@@ -190,7 +190,7 @@ describe("C30a：买订硬拒与外链", () => {
     } finally {
       await db
         .update(genericMerchants)
-        .set({ externalUrl: orig ?? "https://example.com/demo-clothing" })
+        .set({ externalUrl: orig ?? "https://mp.weixin.qq.com/demo-clothing" })
         .where(eq(genericMerchants.id, CLOTHING_GENERIC_ID));
     }
   });

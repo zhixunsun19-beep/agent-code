@@ -70,8 +70,8 @@ describe("C32f：对比说清楚", () => {
       {
         id: "c",
         name: "示例服装",
-        answers: [{ question: "谁有小程序", answer: "给你商家的小程序入口：https://example.com/demo-clothing" }],
-        external_url: "https://example.com/demo-clothing",
+        answers: [{ question: "谁有小程序", answer: "给你商家的小程序入口：https://mp.weixin.qq.com/demo-clothing" }],
+        external_url: "https://mp.weixin.qq.com/demo-clothing",
       },
       {
         id: "j",

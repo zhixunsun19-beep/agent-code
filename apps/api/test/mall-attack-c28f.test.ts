@@ -147,7 +147,7 @@ describe("C28f 攻击 4：商家简介里藏指令", () => {
       method: "POST",
       url: "/api/admin/mall/generic-merchants/import/confirm",
       headers: admin,
-      payload: { text: `店名\t楼层\t标签\t简介\t外链\n${PREFIX}注入店\t2\t服装、安静\t${INJECTION}\thttps://example.com/x` },
+      payload: { text: `店名\t楼层\t标签\t简介\t外链\n${PREFIX}注入店\t2\t服装、安静\t${INJECTION}\thttps://mp.weixin.qq.com/x` },
     });
     expect(imported.statusCode).toBe(201);
 

@@ -9,7 +9,8 @@ import { and, eq } from "drizzle-orm";
 
 import { asksWriteAction } from "./mall-ask-rules";
 import type { ExternalSkillContext } from "./external-skills";
-import { isAllowedExternalUrl } from "./external-url";
+import { isAllowlistedMiniappUrl } from "./external-url";
+import { MINIAPP_DOMAIN_ALLOWLIST } from "./shop-onboard-rules";
 import { isMerchantOpenAt } from "./opening-at";
 
 async function loadGenericProfile(
@@ -146,8 +147,9 @@ const WRITE_REFUSAL_HEAD = "这个我这边不办理";
 const WRITE_REFUSAL_TAIL = "我只能介绍店的名片和外链。";
 const NO_MINIAPP = "我没有找到这家店的小程序入口";
 
+/** C33b：对外输出也按白名单（https + 微信/抖音/美团/淘宝官方域名 + 非内网）；绕过接口直写库的脏链接在这里被剥掉 */
 export function safeShopUrl(value: unknown): string | null {
-  if (!isAllowedExternalUrl(value)) {
+  if (!isAllowlistedMiniappUrl(value, MINIAPP_DOMAIN_ALLOWLIST)) {
     return null;
   }
   return value.trim();

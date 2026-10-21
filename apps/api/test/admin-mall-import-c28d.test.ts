@@ -79,10 +79,10 @@ function post(url: string, payload: unknown, headers: Record<string, string> = a
 function tenRows(): string {
   const lines = ["店名\t楼层\t标签\t简介\t外链"];
   for (let i = 1; i <= 8; i += 1) {
-    lines.push(`${PREFIX}${i}号\t${(i % 3) + 1}\t安静、导入测试\t第 ${i} 家（测试）\thttps://example.com/shop-${i}`);
+    lines.push(`${PREFIX}${i}号\t${(i % 3) + 1}\t安静、导入测试\t第 ${i} 家（测试）\thttps://mp.weixin.qq.com/shop-${i}`);
   }
   lines.push(`${PREFIX}坏链接\t2\t服装\t外链有毒\tjavascript:alert(1)`);
-  lines.push(`\t2\t服装\t没有店名\thttps://example.com/x`);
+  lines.push(`\t2\t服装\t没有店名\thttps://mp.weixin.qq.com/x`);
   return lines.join("\n");
 }
 
@@ -90,12 +90,12 @@ describe("C28d：纯函数", () => {
   it("解析：TSV / CSV（带引号、逗号、换行）/ 无表头按固定顺序 / BOM", () => {
     const tsv = parseImportText("店名\t楼层\n甲\t1\n乙\t2");
     expect(tsv).toEqual({ ok: true, rows: [{ name: "甲", floor: "1" }, { name: "乙", floor: "2" }] });
-    const csv = parseImportText('\uFEFF店名,楼层,标签,简介,外链\r\n"甲,店",3,"a、b","第一行\n第二行",https://x.test/\r\n');
+    const csv = parseImportText('\uFEFF店名,楼层,标签,简介,外链\r\n"甲,店",3,"a、b","第一行\n第二行",https://v.douyin.com/x/\r\n');
     expect(csv.ok && csv.rows[0]).toMatchObject({ name: "甲,店", floor: "3", tags: "a、b", description: "第一行\n第二行" });
-    const bare = parseImportText("丙店,2,安静,简介,https://a.test");
-    expect(bare.ok && bare.rows[0]).toMatchObject({ name: "丙店", external_url: "https://a.test" });
+    const bare = parseImportText("丙店,2,安静,简介,https://m.tb.cn/a");
+    expect(bare.ok && bare.rows[0]).toMatchObject({ name: "丙店", external_url: "https://m.tb.cn/a" });
     // 一家店的简介 / 标签恰好叫「简介」「标签」，不会被误当表头
-    const tricky = parseImportText("某店\t2\t标签\t简介\thttps://a.test");
+    const tricky = parseImportText("某店\t2\t标签\t简介\thttps://m.tb.cn/a");
     expect(tricky.ok && tricky.rows[0]).toMatchObject({ name: "某店", tags: "标签", description: "简介" });
     expect(parseImportText("")).toEqual({ ok: true, rows: [] });
   });
@@ -121,7 +121,7 @@ describe("C28d：纯函数", () => {
     ]) {
       expect(validateImportRow({ name: "好店", external_url: bad }).errors, bad).toContain("external_url_invalid");
     }
-    expect(validateImportRow({ name: "好店", external_url: "https://ok.test/a?b=1" }).errors).toEqual([]);
+    expect(validateImportRow({ name: "好店", external_url: "https://i.meituan.com/a?b=1" }).errors).toEqual([]);
     expect(validateImportRow({ name: "好店" }).data?.external_url).toBeNull();
   });
 
@@ -145,7 +145,7 @@ describe("C28d：纯函数", () => {
     expect(csvCell("=SUM(A1)")).toBe("'=SUM(A1)");
     expect(csvCell('say "hi"')).toBe('"say ""hi"""');
     const csv = buildExportCsv([
-      { name: "=cmd|calc", floor: 2, tags: ["a", "b"], description: "含,逗号", external_url: "https://x.test" },
+      { name: "=cmd|calc", floor: 2, tags: ["a", "b"], description: "含,逗号", external_url: "https://v.douyin.com/x" },
     ]);
     const back = parseImportText(csv);
     expect(back.ok && back.rows[0]).toMatchObject({ name: "=cmd|calc", floor: "2", tags: "a、b", description: "含,逗号" });
@@ -200,7 +200,7 @@ describe("C28d：预览 → 确认", () => {
     expect(body.summary.created).toBe(0);
     expect(body.summary.exists).toBe(8);
 
-    const fresh = `${PREFIX}并发\t2\t标签\t简介\thttps://example.com/c`;
+    const fresh = `${PREFIX}并发\t2\t标签\t简介\thttps://mp.weixin.qq.com/c`;
     const results = await Promise.all([post("confirm", { text: fresh }), post("confirm", { text: fresh }), post("confirm", { text: fresh })]);
     const createdTotal = results.reduce((n, r) => n + (r.json() as { summary: { created: number } }).summary.created, 0);
     expect(createdTotal).toBe(1);
@@ -212,9 +212,9 @@ describe("C28d：预览 → 确认", () => {
     const [clothing] = await db.select().from(genericMerchants).where(eq(genericMerchants.name, "示例服装"));
     const text = [
       "店名\t楼层\t标签\t简介\t外链",
-      "川味小馆\t9\t改了\t被篡改的简介\thttps://evil.test/",
-      "示例影城（演示用）\t9\t改了\t被篡改的简介\thttps://evil.test/",
-      "示例服装\t9\t改了\t被篡改的简介\thttps://evil.test/",
+      "川味小馆\t9\t改了\t被篡改的简介\thttps://mp.weixin.qq.com/evil",
+      "示例影城（演示用）\t9\t改了\t被篡改的简介\thttps://mp.weixin.qq.com/evil",
+      "示例服装\t9\t改了\t被篡改的简介\thttps://mp.weixin.qq.com/evil",
     ].join("\n");
     const response = await post("confirm", { text });
     const body = response.json() as { summary: { created: number; exists: number; error: number } };
@@ -314,7 +314,7 @@ describe("C28d：出错行也显示用户填的店名", () => {
     const text = [
       "店名\t楼层\t标签\t简介\t外链",
       `${PREFIX}坏链接店\t2\t服装\t外链有毒\tjavascript:alert(1)`,
-      "\t2\t服装\t没有店名\thttps://example.com/x",
+      "\t2\t服装\t没有店名\thttps://mp.weixin.qq.com/x",
     ].join("\n");
     const preview = await post("preview", { text });
     const rows = (preview.json() as { rows: Array<{ status: string; input_name: string; data: unknown }> }).rows;

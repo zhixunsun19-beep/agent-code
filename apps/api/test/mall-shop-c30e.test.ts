@@ -139,7 +139,7 @@ describe("C30e：攻击回归", () => {
     } finally {
       await db
         .update(genericMerchants)
-        .set({ externalUrl: orig?.url ?? "https://example.com/demo-clothing" })
+        .set({ externalUrl: orig?.url ?? "https://mp.weixin.qq.com/demo-clothing" })
         .where(eq(genericMerchants.id, CLOTHING_GENERIC_ID));
     }
   });

@@ -138,7 +138,7 @@ describe("C27b：只读能力与类型隔离", () => {
     };
     expect(body.name).toBe("示例服装");
     expect(body.tags).toContain("服装");
-    expect(body.external_url).toBe("https://example.com/demo-clothing");
+    expect(body.external_url).toBe("https://mp.weixin.qq.com/demo-clothing");
   });
 
   it("对 generic 调餐厅写能力 → 404", async () => {
@@ -210,7 +210,7 @@ describe("C27b：后台建改与无效外链", () => {
       payload: {
         name: `临时通用店-${Date.now()}`,
         description: "测试",
-        external_url: "https://example.com/temp-generic",
+        external_url: "https://mp.weixin.qq.com/temp-generic",
         tags: ["测试"],
       },
     });
@@ -219,7 +219,7 @@ describe("C27b：后台建改与无效外链", () => {
       merchant: { agent_id: string; business_type: string; external_url: string | null };
     };
     expect(body.merchant.business_type).toBe("generic");
-    expect(body.merchant.external_url).toBe("https://example.com/temp-generic");
+    expect(body.merchant.external_url).toBe("https://mp.weixin.qq.com/temp-generic");
     createdAgentIds.push(body.merchant.agent_id);
 
     const [agent] = await db
