@@ -1435,10 +1435,12 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
 
   let targets: DiscoverableMerchant[] = named;
   if (targets.length === 0 && reference.kind === "that") {
-    // 那家 / 刚才那家 = 最近单独问到或点名过的那家，不猜对比里的第一家
+    // 那家 / 刚才那家 = 最近单独点名或搜到的焦点店；对比多家之后若没有焦点则反问
     const focus = session?.focusId ? byId.get(session.focusId) : undefined;
     const solo = session?.lastAskedShopId ? byId.get(session.lastAskedShopId) : undefined;
-    const picked = focus ?? solo;
+    const listed = stillThere(memory.lastMerchantIds);
+    const afterCompare = (session?.askedShopIds?.length ?? 0) >= 2;
+    const picked = focus ?? solo ?? (afterCompare ? undefined : listed[0]);
     targets = picked ? [picked] : [];
   } else if (targets.length === 0 && reference.kind === "ordinal") {
     const orderedIds =
