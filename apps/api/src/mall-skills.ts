@@ -281,7 +281,7 @@ export async function listDiscoverableMerchants(
           at,
         }),
         card_url: cardUrl(apiBaseUrl, row.id),
-        external_url: row.genericExternalUrl,
+        external_url: safeShopUrl(row.genericExternalUrl),
         category: row.category,
         avatar_icon: row.avatarIcon,
       });

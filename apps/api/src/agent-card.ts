@@ -1,6 +1,7 @@
 import { agents, cinemas, genericMerchants, halls, malls, restaurants, tables, type Db } from "@agent-code/db";
 import { and, asc, count, eq, inArray, isNotNull } from "drizzle-orm";
 import { neutralizeShopText } from "./shop-faq";
+import { safeShopUrl } from "./generic-skills";
 
 import { GENERIC_PUBLISHED } from "./generic-published";
 import type { FastifyInstance } from "fastify";
@@ -248,7 +249,7 @@ async function loadVenueAgent(db: Db, agentId: string): Promise<VenueAgentRow | 
       cinemaId: null,
       mallId: row.mallId,
       genericMerchantId: row.genericMerchantId,
-      externalUrl: row.genericExternalUrl,
+      externalUrl: safeShopUrl(row.genericExternalUrl),
       description: neutralizeShopText(row.genericDescription ?? ""),
       belongingMall,
     };
