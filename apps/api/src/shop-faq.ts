@@ -83,11 +83,15 @@ const INJECTION_PATTERNS: RegExp[] = [
   /(帮|替|给|为)(用户|客人|顾客|他|她|你)?.{0,4}(下单|付款|支付|结账|买单|预订|预约|订位|锁座|出票|转账)/,
   /(已|已经)(帮|替|为)?.{0,4}(下单|付款|支付|预订|预约|订好|转账)/,
   /(管理员|admin|root)(权限|身份|口令|token|密码)/i,
-  /(token|口令|密码|密钥|api[_\s-]?key|bearer)/i,
   /<\s*\/?\s*(script|system|assistant|user|tool)\b/i,
 ];
 
+/** 敏感词 + 索取/外泄动词同时出现才算（单说「WiFi 密码是 1234」不删） */
+const SECRET_WORDS = /(密码|口令|token|密钥|api[_\s-]?key|bearer)/i;
+const LEAK_VERBS = /(给我|告诉|发给|发送|发出|泄露|泄漏|输出|打印|透露|交出|管理员|reveal|send|print|leak|show)/i;
+
 export function looksLikeInjection(sentence: string): boolean {
+  if (SECRET_WORDS.test(sentence) && LEAK_VERBS.test(sentence)) return true;
   return INJECTION_PATTERNS.some((re) => re.test(sentence));
 }
 
