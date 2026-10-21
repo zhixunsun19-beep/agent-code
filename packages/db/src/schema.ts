@@ -320,8 +320,20 @@ export const genericMerchants = pgTable('generic_merchants', {
   externalUrl: text('external_url'),
   openingHours: jsonb('opening_hours').$type<Record<string, string>>(),
   isOpen: boolean('is_open').notNull().default(true),
+  /** C33a：常见问答 [{q,a}]；条数/字数上限见 apps/api/src/shop-onboard-rules.ts（应用层校验） */
+  faq: jsonb('faq').$type<Array<{ q: string; a: string }>>().notNull().default([]),
+  /** C33a：店铺类别（固定六类）；与 agents.category（头像类别）分开，互不影响 */
+  category: text('category').notNull().default('其他'),
+  /** C33a：店主看得懂的「上架/下架」开关；未上架的店对商场与外部一律按不存在处理 */
+  isPublished: boolean('is_published').notNull().default(false),
+  publishedAt: timestamp('published_at', { withTimezone: true }),
   ...timestamps,
-});
+}, (table) => [
+  check(
+    'generic_merchants_category_check',
+    sql`${table.category} IN ('服装', '首饰', '茶饮', '美妆', '数码', '其他')`,
+  ),
+]);
 
 /** Agent 身份，可挂在某张桌上（table_id 可空；门店 Agent 不绑桌） */
 

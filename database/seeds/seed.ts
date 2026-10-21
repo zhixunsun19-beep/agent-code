@@ -856,6 +856,9 @@ function buildRows() {
         externalUrl: 'https://example.com/demo-clothing',
         openingHours: { 'mon-sun': '10:00-22:00' },
         isOpen: true,
+        category: '服装',
+        isPublished: true,
+        publishedAt: new Date('2026-10-01T00:00:00Z'),
       },
       {
         id: JEWELRY_GENERIC_ID,
@@ -866,6 +869,9 @@ function buildRows() {
         externalUrl: 'https://example.com/demo-jewelry',
         openingHours: { 'mon-sun': '10:00-21:00' },
         isOpen: true,
+        category: '首饰',
+        isPublished: true,
+        publishedAt: new Date('2026-10-01T00:00:00Z'),
       },
     ],
     codeRows: [
@@ -1135,6 +1141,9 @@ async function seed(db: Db): Promise<void> {
         externalUrl: row.externalUrl,
         openingHours: row.openingHours,
         isOpen: row.isOpen,
+        category: row.category,
+        isPublished: row.isPublished,
+        publishedAt: row.publishedAt,
       })
       .where(eq(genericMerchants.id, row.id));
   }
