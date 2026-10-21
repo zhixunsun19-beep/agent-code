@@ -31,6 +31,13 @@ export type FlattenedMallMessage = {
   asked_shops?: Array<{ id: string; name: string }>;
   shop_qa?: Array<{ question: string; answer: string }>;
   truncated_questions?: boolean;
+  compare_blocks?: Array<{
+    id: string;
+    name: string;
+    answers: Array<{ question: string; answer: string }>;
+    external_url: string | null;
+  }>;
+  difference_summary?: string;
   contextId: string | null;
   message: {
     messageId?: string;
@@ -84,6 +91,8 @@ export function flattenMallMessageSend(body: unknown): FlattenedMallMessage {
     asked_shops?: unknown;
     shop_qa?: unknown;
     truncated_questions?: unknown;
+    compare_blocks?: unknown;
+    difference_summary?: unknown;
   };
   const resolved =
     data.resolved_merchant &&
@@ -131,6 +140,25 @@ export function flattenMallMessageSend(body: unknown): FlattenedMallMessage {
     ...(askedShops && askedShops.length > 0 ? { asked_shops: askedShops } : {}),
     ...(shopQa && shopQa.length > 0 ? { shop_qa: shopQa } : {}),
     ...(data.truncated_questions === true ? { truncated_questions: true as const } : {}),
+    ...(Array.isArray(data.compare_blocks)
+      ? {
+          compare_blocks: data.compare_blocks.filter(
+            (item): item is {
+              id: string;
+              name: string;
+              answers: Array<{ question: string; answer: string }>;
+              external_url: string | null;
+            } =>
+              Boolean(item) &&
+              typeof item === "object" &&
+              typeof (item as { id?: unknown }).id === "string" &&
+              typeof (item as { name?: unknown }).name === "string",
+          ),
+        }
+      : {}),
+    ...(typeof data.difference_summary === "string"
+      ? { difference_summary: data.difference_summary }
+      : {}),
     contextId: typeof message?.contextId === "string" ? message.contextId : null,
     message,
   };

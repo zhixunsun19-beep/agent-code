@@ -16,6 +16,13 @@ export type MallMerchantView = {
 
 export type ShopQaView = { question: string; answer: string };
 
+export type CompareBlockView = {
+  id: string;
+  name: string;
+  answers: ShopQaView[];
+  external_url: string | null;
+};
+
 export type ParsedMallAsk = {
   reply: string;
   merchants: MallMerchantView[];
@@ -27,6 +34,9 @@ export type ParsedMallAsk = {
   /** C32d：点名一家时的分条问答 */
   shop_qa: ShopQaView[];
   truncated_questions: boolean;
+  /** C32f：对比分块 */
+  compare_blocks: CompareBlockView[];
+  difference_summary: string | null;
 };
 
 export function shopAskedHint(
@@ -92,6 +102,8 @@ export function parseMallAskResponse(body: unknown): ParsedMallAsk {
           asked_shops?: unknown;
           shop_qa?: unknown;
           truncated_questions?: unknown;
+          compare_blocks?: unknown;
+          difference_summary?: unknown;
         };
       }>;
     };
@@ -102,6 +114,8 @@ export function parseMallAskResponse(body: unknown): ParsedMallAsk {
     asked_shops?: unknown;
     shop_qa?: unknown;
     truncated_questions?: unknown;
+    compare_blocks?: unknown;
+    difference_summary?: unknown;
   };
   const parts = raw.message?.parts;
   const fromPartsText = Array.isArray(parts)
@@ -163,5 +177,37 @@ export function parseMallAskResponse(body: unknown): ParsedMallAsk {
     asked_shops,
     shop_qa,
     truncated_questions: fromPartsData?.truncated_questions === true || raw.truncated_questions === true,
+    compare_blocks: parseCompareBlocks(fromPartsData?.compare_blocks ?? raw.compare_blocks),
+    difference_summary:
+      typeof fromPartsData?.difference_summary === "string"
+        ? fromPartsData.difference_summary
+        : typeof raw.difference_summary === "string"
+          ? raw.difference_summary
+          : null,
   };
+}
+
+function parseCompareBlocks(raw: unknown): CompareBlockView[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter(
+      (item): item is Record<string, unknown> => Boolean(item) && typeof item === "object",
+    )
+    .filter((item) => typeof item.id === "string" && typeof item.name === "string")
+    .map((item) => ({
+      id: item.id as string,
+      name: item.name as string,
+      answers: Array.isArray(item.answers)
+        ? item.answers
+            .filter(
+              (row): row is { question: string; answer: string } =>
+                Boolean(row) &&
+                typeof row === "object" &&
+                typeof (row as { question?: unknown }).question === "string" &&
+                typeof (row as { answer?: unknown }).answer === "string",
+            )
+            .map((row) => ({ question: row.question, answer: row.answer }))
+        : [],
+      external_url: safeExternalUrl(item.external_url),
+    }));
 }

@@ -182,3 +182,31 @@ export function formatShopQaReply(
   }
   return `「${shopName}」按你的问题分条答：\n${lines.join("\n")}`;
 }
+
+export type CompareBlock = {
+  id: string;
+  name: string;
+  answers: ShopQaItem[];
+  external_url: string | null;
+};
+
+/** 各家差别一句话，不打分、不替用户决定买哪家 */
+export function formatDifferenceSummary(blocks: CompareBlock[]): string {
+  if (blocks.length === 0) {
+    return "这几家这次没答上来。";
+  }
+  const questions = blocks[0]?.answers.map((item) => item.question) ?? [];
+  const parts =
+    questions.length > 0
+      ? questions.map((question) => {
+          const bits = blocks.map((block) => {
+            const answer =
+              block.answers.find((item) => item.question === question)?.answer ?? MISSING_SHOP_ANSWER;
+            const mentioned = answer === MISSING_SHOP_ANSWER ? "没提到" : "有说到";
+            return `「${block.name}」${mentioned}`;
+          });
+          return `${question}方面${bits.join("，")}`;
+        })
+      : blocks.map((block) => `「${block.name}」各说了一段`);
+  return `各家差别：${parts.join("；")}。请自行比较，我不替你决定买哪家。`;
+}

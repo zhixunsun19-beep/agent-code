@@ -50,9 +50,11 @@ import {
   answerSubQuestions,
   asksNamedShopAsk,
   formatAmbiguousShops,
+  formatDifferenceSummary,
   formatShopQaReply,
   resolveNamedGenericShops,
   splitShopQuestions,
+  type CompareBlock,
   type ShopQaItem,
 } from "./mall-named-ask";
 import { walkingMinutesBetween } from "./mall-walking";
@@ -819,6 +821,10 @@ export type MallAskResult = {
   shop_qa?: ShopQaItem[];
   /** C32b：超过 3 个子问题被截断 */
   truncated_questions?: boolean;
+  /** C32f：对比时按店分块、同一问题对齐 */
+  compare_blocks?: CompareBlock[];
+  /** C32f：各家差别一句，不替用户做购买决定 */
+  difference_summary?: string;
 };
 
 function askedShopFields(shops: Array<{ id: string; name: string }>): {
@@ -1183,22 +1189,32 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
       return plain(`我在${mallName}里没有查到可对比的薄店。`);
     }
     const skillCtx = mallAskSkillContext(options, at);
+    const split = splitShopQuestions(question);
+    const shopQuestion = split.questions.join("；") || question;
     const asked: CompareShopAsk[] = [];
+    const compareBlocks: CompareBlock[] = [];
     for (const merchant of compareTargets) {
-      const one = await askGenericShopOnce(merchant, question, skillCtx);
+      const one = await askGenericShopOnce(merchant, shopQuestion, skillCtx);
       if (one) {
         options.onToolCall?.("ask_shop_agent");
         asked.push(one);
+        compareBlocks.push({
+          id: one.id,
+          name: one.name,
+          answers: answerSubQuestions(split.questions, one.shop_reply),
+          external_url: one.external_url,
+        });
       }
     }
-    const lines = asked.map((shop) => {
-      const urlBit = shop.external_url ? `外链 ${shop.external_url}` : "没找到入口";
-      return `「${shop.name}」：${sanitizeMallReply(shop.shop_reply)} ${urlBit}`;
+    const difference = formatDifferenceSummary(compareBlocks);
+    const lines = compareBlocks.map((block) => {
+      const qa = block.answers.map((item) => `${item.question}：${item.answer}`).join("；");
+      return `「${block.name}」${qa}`;
     });
     const text = sanitizeMallReply(
       asked.length === 0
         ? `这几家薄店这次没答上来。`
-        : `对比了 ${asked.length} 家薄店（同进程只读问答，不是浏览器直连店家）。${lines.join("。")}。`,
+        : `对比了 ${asked.length} 家薄店（同进程只读问答，不是浏览器直连店家）。${lines.join("。")}。${difference}`,
     );
     const merchants = asked.map((shop) => {
       const raw = byIdEarly.get(shop.id);
@@ -1239,6 +1255,9 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
       merchants,
       followups: buildFollowups(question, merchants, detectCategory(question) ?? earlyMemory.category),
       rejected_tools: [],
+      compare_blocks: compareBlocks,
+      difference_summary: difference,
+      ...(split.truncated ? { truncated_questions: true } : {}),
       ...askedShopFields(asked.map((s) => ({ id: s.id, name: s.name }))),
       ...echoSession,
     };
@@ -1674,6 +1693,8 @@ export async function handleMallAsk(
       ...(result.asked_shops ? { asked_shops: result.asked_shops } : {}),
       ...(result.shop_qa ? { shop_qa: result.shop_qa } : {}),
       ...(result.truncated_questions ? { truncated_questions: true } : {}),
+      ...(result.compare_blocks ? { compare_blocks: result.compare_blocks } : {}),
+      ...(result.difference_summary ? { difference_summary: result.difference_summary } : {}),
     },
   };
 }

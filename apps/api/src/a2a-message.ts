@@ -337,6 +337,8 @@ export function registerMessageSendRoute(app: FastifyInstance, options: MessageS
                   ...(result.asked_shops ? { asked_shops: result.asked_shops } : {}),
                   ...(result.shop_qa ? { shop_qa: result.shop_qa } : {}),
                   ...(result.truncated_questions ? { truncated_questions: true } : {}),
+                  ...(result.compare_blocks ? { compare_blocks: result.compare_blocks } : {}),
+                  ...(result.difference_summary ? { difference_summary: result.difference_summary } : {}),
                 },
                 mediaType: "application/json",
               },
