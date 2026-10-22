@@ -55,7 +55,7 @@ export function registerVisitorChatRoute(app: FastifyInstance, options: VisitorC
   const ipRateLimiter =
     options.ipRateLimiter ?? createRateLimiter({ limit: resolveVisitorChatIpRateLimit() });
 
-  app.post<{ Body: { message?: string; session_id?: string; visitor_id?: string } }>(
+  app.post<{ Body: { message?: string; session_id?: string; visitor_id?: string; agent_id?: string } }>(
     "/api/mall/visitor-chat",
     {
       schema: {
@@ -67,6 +67,7 @@ export function registerVisitorChatRoute(app: FastifyInstance, options: VisitorC
             message: { type: "string", minLength: 1, maxLength: 200 },
             session_id: { type: "string", pattern: "^[A-Za-z0-9_-]{8,64}$" },
             visitor_id: { type: "string" },
+            agent_id: { type: "string", format: "uuid" },
           },
         },
       },
@@ -90,6 +91,10 @@ export function registerVisitorChatRoute(app: FastifyInstance, options: VisitorC
         return;
       }
       const sessionId = isValidSessionId(request.body.session_id) ? request.body.session_id : null;
+      const scanned =
+        typeof request.body.agent_id === "string" && request.body.agent_id
+          ? `（顾客刚扫码进入门店 Agent ${request.body.agent_id}）`
+          : "";
 
       try {
         const result = await runMallAsk({
@@ -97,7 +102,7 @@ export function registerVisitorChatRoute(app: FastifyInstance, options: VisitorC
           chatModel: options.chatModel,
           mallId: DEFAULT_SEED_MALL_ID,
           apiBaseUrl: options.apiBaseUrl,
-          question,
+          question: scanned ? `${question}${scanned}` : question,
           now: options.now?.(),
           clientId: visitorHash,
           sessionId,

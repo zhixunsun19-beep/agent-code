@@ -22,7 +22,7 @@ function newSessionId(): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-export function ChatClient() {
+export function ChatClient({ initialAgentId }: { initialAgentId?: string | null }) {
   const [turns, setTurns] = useState<Turn[]>([]);
   const [draft, setDraft] = useState("");
   const [ready, setReady] = useState(false);
@@ -56,7 +56,11 @@ export function ChatClient() {
     const response = await fetch("/api/chat", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ message: text, session_id: sessionId }),
+      body: JSON.stringify({
+        message: text,
+        session_id: sessionId,
+        ...(initialAgentId ? { agent_id: initialAgentId } : {}),
+      }),
     });
     const body = (await response.json().catch(() => ({}))) as {
       reply?: string;
@@ -80,7 +84,10 @@ export function ChatClient() {
     <main className="mx-auto flex min-h-screen max-w-2xl flex-col gap-4 px-4 py-8">
       <header>
         <h1 className="text-xl font-semibold tracking-tight">跟商场聊聊</h1>
-        <p className="text-sm text-zinc-500">不用登录。只查店，不替你下单。</p>
+        <p className="text-sm text-zinc-500">
+          不用登录。只查店，不替你下单。
+          {initialAgentId ? "已经带上你扫码的那家店。" : null}
+        </p>
         {ready ? null : <p className="text-xs text-zinc-400">正在准备匿名编号…</p>}
       </header>
       <section className="flex flex-1 flex-col gap-3">

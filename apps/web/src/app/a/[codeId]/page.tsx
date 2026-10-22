@@ -1,7 +1,13 @@
+import { redirect } from "next/navigation";
+
 import { CodeErrorView, type CodeErrorKind } from "@/components/CodeErrorView";
 
 /** 服务端请求后端用的地址；没配就走本机 4000 */
 const API_BASE_URL = process.env.API_BASE_URL ?? "http://localhost:4000";
+const CHAT_WEB_BASE_URL = (process.env.CHAT_WEB_BASE_URL ?? "http://localhost:3003").replace(
+  /\/$/,
+  "",
+);
 
 type LandingPageProps = {
   params: Promise<{ codeId: string }>;
@@ -40,15 +46,5 @@ export default async function LandingPage({ params }: LandingPageProps) {
     return <CodeErrorView kind={errorKind} />;
   }
 
-  const tableLabel = code.table?.label ?? null;
-
-  return (
-    <main className="mx-auto flex min-h-dvh max-w-lg flex-col gap-3 px-6 py-16">
-      <h1 className="text-2xl font-semibold text-zinc-900">{code.restaurant.name}</h1>
-      {tableLabel ? <p className="text-sm text-zinc-600">{tableLabel} 号桌</p> : null}
-      <p className="text-sm text-zinc-600">
-        点餐已经收进归档演示。这个码还有效，稍后会直接进入聊天（带着这家店）。
-      </p>
-    </main>
-  );
+  redirect(`${CHAT_WEB_BASE_URL}/chat?agent=${encodeURIComponent(code.agent.id)}`);
 }

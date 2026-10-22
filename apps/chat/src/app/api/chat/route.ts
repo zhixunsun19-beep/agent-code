@@ -18,7 +18,7 @@ export async function POST(request: Request) {
     );
   }
 
-  let payload: { message?: string; session_id?: string };
+  let payload: { message?: string; session_id?: string; agent_id?: string };
   try {
     payload = (await request.json()) as { message?: string; session_id?: string };
   } catch {
@@ -40,6 +40,7 @@ export async function POST(request: Request) {
       body: JSON.stringify({
         message: payload.message,
         ...(payload.session_id ? { session_id: payload.session_id } : {}),
+        ...(payload.agent_id ? { agent_id: payload.agent_id } : {}),
       }),
     });
     const body = (await upstream.json().catch(() => ({}))) as Record<string, unknown>;
