@@ -38,6 +38,11 @@ export function ChatClient({ initialAgentId }: { initialAgentId?: string | null 
         if (body.visitor_id && !cancelled) {
           localStorage.setItem(VISITOR_STORAGE_KEY, body.visitor_id);
         }
+        const recapRes = await fetch("/api/recap");
+        const recapBody = (await recapRes.json().catch(() => ({}))) as { recap?: string | null };
+        if (!cancelled && typeof recapBody.recap === "string" && recapBody.recap) {
+          setTurns([{ role: "assistant", content: recapBody.recap }]);
+        }
       } finally {
         if (!cancelled) setReady(true);
       }

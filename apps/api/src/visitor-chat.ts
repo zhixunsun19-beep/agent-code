@@ -13,7 +13,13 @@ import { charLength } from "./mall-ask-rules";
 import { isValidSessionId } from "./mall-memory";
 import { runMallAsk } from "./mall-skills";
 import { hashVisitorId, isVisitorIdShape, readVisitorIdFromCookieHeader, VISITOR_COOKIE } from "./visitor-id";
+import {
+  buildMemoryPromptBlock,
+  loadOpeningRecap,
+  searchMemory,
+} from "./visitor-memory-search";
 import { writeVisitorMemory } from "./visitor-memory-write";
+import { neutralizeShopText } from "./shop-faq";
 
 export const VISITOR_CHAT_DEFAULT_IP_RATE_LIMIT = 60;
 
@@ -99,6 +105,14 @@ export function registerVisitorChatRoute(app: FastifyInstance, options: VisitorC
           : "";
 
       try {
+        const embedding = options.embedding ?? createFakeEmbeddingProvider();
+        const hits = await searchMemory({
+          db: options.db,
+          embedding,
+          visitorId: visitorHash,
+          query: question,
+        });
+        const extraSystem = buildMemoryPromptBlock(hits);
         const result = await runMallAsk({
           db: options.db,
           chatModel: options.chatModel,
@@ -108,16 +122,17 @@ export function registerVisitorChatRoute(app: FastifyInstance, options: VisitorC
           now: options.now?.(),
           clientId: visitorHash,
           sessionId,
+          extraSystem,
         });
+        const safeReply = neutralizeShopText(result.reply) || result.reply;
         reply.send({
-          reply: result.reply,
-          answer: result.answer,
+          reply: safeReply,
+          answer: neutralizeShopText(result.answer) || result.answer,
           merchants: result.merchants,
           followups: result.followups,
           rejected_tools: result.rejected_tools,
           visitor_bound: true,
         });
-        const embedding = options.embedding ?? createFakeEmbeddingProvider();
         void writeVisitorMemory({
           db: options.db,
           chatModel: options.chatModel,
@@ -139,4 +154,18 @@ export function registerVisitorChatRoute(app: FastifyInstance, options: VisitorC
       }
     },
   );
+
+  app.get("/api/mall/visitor-recap", async (request, reply) => {
+    const rawVisitor = cookieFromRequest(request);
+    if (!rawVisitor) {
+      reply.code(400).send({ error: "visitor_missing" });
+      return;
+    }
+    const visitorHash = hashVisitorId(rawVisitor);
+    const recap = await loadOpeningRecap({
+      db: options.db,
+      visitorId: visitorHash,
+    });
+    reply.send({ recap });
+  });
 }

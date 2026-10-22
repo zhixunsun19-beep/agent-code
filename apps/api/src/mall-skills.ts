@@ -1080,6 +1080,8 @@ export type MallAskOptions = {
   fabricationGuard?: boolean;
   /** C28c：每次实际调用的只读工具名（写调用日志用） */
   onToolCall?: (toolName: string) => void;
+  /** C34i：逛店记忆包装后的额外系统提示；缺省不影响原问答 */
+  extraSystem?: string;
 };
 
 const NEW_CONVERSATION_REPLY = "好的，已经新开对话了，之前聊的我都不记了。想逛点什么？";
@@ -1597,9 +1599,11 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
         : `楼层：${effectiveFloors.min}-${effectiveFloors.max} 楼`,
     );
   }
-  const system = contextHints.length
+  const baseSystem = contextHints.length
     ? `${MALL_ASK_SYSTEM}\n本次对话里用户已经说过（沿用，不要跳到别的品类）：${contextHints.join("；")}。`
     : MALL_ASK_SYSTEM;
+  const extra = options.extraSystem?.trim();
+  const system = extra ? `${baseSystem}\n${extra}` : baseSystem;
 
   const registry = createMallReadonlyToolRegistry(db, mallId, apiBaseUrl, options.now, {
     clientId,
