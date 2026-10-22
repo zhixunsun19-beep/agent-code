@@ -6,14 +6,10 @@ import { describe, expect, it } from "vitest";
 const root = path.resolve(__dirname, "..");
 
 describe("C27d personal 主路径", () => {
-  it("首页挂 MallConnectClient；约会页标旧演示", () => {
+  it("首页只挂 MallConnectClient，不再链到约会/钱包", () => {
     const home = readFileSync(path.join(root, "src/app/page.tsx"), "utf8");
     expect(home).toContain("MallConnectClient");
     expect(home).not.toContain("PersonalChatClient");
-
-    const datePage = readFileSync(path.join(root, "src/app/date/page.tsx"), "utf8");
-    expect(datePage).toContain("旧演示");
-    expect(datePage).toContain("PersonalChatClient");
 
     const connect = readFileSync(path.join(root, "src/components/MallConnectClient.tsx"), "utf8");
     expect(connect).toContain("/api/personal/mall-ask");
@@ -31,7 +27,9 @@ describe("C27d personal 主路径", () => {
     expect(connect).toContain("sm:grid-cols-2");
     expect(connect).toContain("differenceSummary");
     expect(connect).not.toMatch(/https?:\/\/weixin|https?:\/\/taobao|https?:\/\/meituan/);
-    expect(connect).toContain("旧演示：约会");
+    expect(connect).not.toContain("/date");
+    expect(connect).not.toContain("/wallet");
+    expect(connect).not.toContain("旧演示：约会");
   });
 
   it("C28a / C29c：带会话标识、有「新开对话」按钮并清空本地历史", () => {

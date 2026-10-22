@@ -330,10 +330,10 @@ describe("C20b/c：商场对外能力", () => {
     expect(forbidden.statusCode).toBe(403);
     expect(forbidden.json()).toEqual({ error: "skill_forbidden" });
 
-    // 商场凭证直接调商家写能力 → 403（越权）
+    // 商场凭证直接调已归档的写能力 → 404（类型注册表里没有）
     const hold = await skill(mallOnly.token, "hold_seats", {}, CINEMA_AGENT_ID);
-    expect(hold.statusCode).toBe(403);
-    expect(hold.json()).toEqual({ error: "skill_forbidden" });
+    expect(hold.statusCode).toBe(404);
+    expect(hold.json()).toEqual({ error: "skill_not_found" });
 
     const reserve = await skill(
       mallOnly.token,
@@ -341,8 +341,8 @@ describe("C20b/c：商场对外能力", () => {
       {},
       RESTAURANT_AGENT_ID,
     );
-    expect(reserve.statusCode).toBe(403);
-    expect(reserve.json()).toEqual({ error: "skill_forbidden" });
+    expect(reserve.statusCode).toBe(404);
+    expect(reserve.json()).toEqual({ error: "skill_not_found" });
 
     // 餐厅能力名打在商场 Agent 上 → 404（类型隔离）
     const client = await createClient(["get_menu", "search_merchants"]);

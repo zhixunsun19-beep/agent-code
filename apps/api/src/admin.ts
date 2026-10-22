@@ -5,10 +5,8 @@ import { and, asc, eq } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 
 import { extractBearerToken, isAdminTokenValid } from "./auth";
-import { registerAdminCinemaOnScope } from "./admin-cinema";
 import { registerAdminExternalOnScope } from "./admin-external";
 import { registerAdminMallOnScope } from "./admin-mall";
-import { registerAdminReservationOnScope } from "./admin-reservations";
 import { registerAdminRestaurantRoutes } from "./admin-restaurant";
 import { registerAdminTableRoutes } from "./admin-tables";
 import { registerQrRoutes } from "./qr";
@@ -441,12 +439,6 @@ export function registerAdminRoutes(app: FastifyInstance, options: AdminOptions)
 
       // C17b：对外凭证与调用日志
       registerAdminExternalOnScope(scope, db);
-
-      // C17d：订位列表（C34c 再移走）
-      registerAdminReservationOnScope(scope, db);
-
-      // C18e：影院场次 / 影票订单（C34c 再移走）
-      registerAdminCinemaOnScope(scope, db);
 
       // C20d：商场信息与入驻商家
       registerAdminMallOnScope(scope, db);

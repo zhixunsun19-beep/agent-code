@@ -53,270 +53,42 @@ export const RESTAURANT_SKILL_DEFINITIONS: ExternalSkillDefinition[] = [
   {
     name: "get_restaurant_info",
     description: "查询门店基本信息：店名、地址、营业时间、是否营业、桌数。",
-    inputSchema: {
-      type: "object",
-      properties: {},
-      additionalProperties: false,
-    },
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
     returns: "{ name, address, opening_hours, is_open, table_count }",
   },
   {
     name: "ask",
-    description: "向门店 Agent 提问（只读：店名/地址/营业时间/简介）；不会下单或改单。",
+    description: "向门店 Agent 提问（只读：店名/地址/营业时间/简介）；不会下单或订位。",
     inputSchema: {
       type: "object",
       required: ["question"],
-      properties: {
-        question: { type: "string", minLength: 1, maxLength: 200 },
-      },
+      properties: { question: { type: "string", minLength: 1, maxLength: 200 } },
       additionalProperties: false,
     },
     returns: "{ answer, item_ids, rejected_tools }",
   },
-  {
-    name: "check_availability",
-    description: "查询某日可订时段（UTC+8，营业时间内每 30 分钟一档）。",
-    inputSchema: {
-      type: "object",
-      required: ["date", "party_size"],
-      properties: {
-        date: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" },
-        party_size: { type: "integer", minimum: 1, maximum: 20 },
-      },
-      additionalProperties: false,
-    },
-    returns: "{ date, party_size, slots: string[] /* ISO */, timezone }",
-  },
-  {
-    name: "create_reservation_request",
-    description: "发起订位请求（pending_confirm）；需真人打开确认链接后才生效。",
-    inputSchema: {
-      type: "object",
-      required: ["party_size", "reserved_for", "contact_name", "contact_phone"],
-      properties: {
-        party_size: { type: "integer", minimum: 1, maximum: 20 },
-        reserved_for: { type: "string", minLength: 1, description: "到店时间 ISO-8601" },
-        contact_name: { type: "string", minLength: 1, maxLength: 40 },
-        contact_phone: { type: "string", minLength: 5, maxLength: 20 },
-        note: { type: "string", maxLength: 100 },
-      },
-      additionalProperties: false,
-    },
-    returns:
-      "{ reservation_id, status, confirm_url, reserved_for, party_size, expires_in_seconds }",
-  },
-  {
-    name: "get_reservation_status",
-    description: "查询本凭证发起的订位状态；别人的订位返回 404。",
-    inputSchema: {
-      type: "object",
-      required: ["reservation_id"],
-      properties: {
-        reservation_id: { type: "string", format: "uuid" },
-      },
-      additionalProperties: false,
-    },
-    returns: "{ reservation_id, status, reserved_for, party_size, contact_name, contact_phone }",
-  },
-  {
-    name: "request_reservation_cancel",
-    description:
-      "对本凭证已确认且到店前的订位发起取消；返回确认链接，需真人确认后才生效。别人的订位 404。",
-    inputSchema: {
-      type: "object",
-      required: ["reservation_id"],
-      properties: {
-        reservation_id: { type: "string", format: "uuid" },
-      },
-      additionalProperties: false,
-    },
-    returns:
-      "{ reservation_id, status, pending_action, confirm_url, expires_in_seconds, note }",
-  },
 ];
 
-/**
- * 影院对外能力清单（C18c 只读 + C18d 锁座/查票）。
- */
 export const CINEMA_SKILL_DEFINITIONS: ExternalSkillDefinition[] = [
   {
     name: "get_cinema_info",
-    description: "查询影院基本信息：店名、地址、营业时间、是否营业、厅数（演示用）。",
-    inputSchema: {
-      type: "object",
-      properties: {},
-      additionalProperties: false,
-    },
+    description: "查询影院基本信息：店名、地址、营业时间、是否营业（演示用）。",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
     returns: "{ name, address, opening_hours, is_open, hall_count, demo, note }",
   },
   {
-    name: "list_films",
-    description:
-      "列出上映中的影片（虚构片名，演示用）。含分级提示 rating_note（如「建议 13 岁以上」）。下架不出现。",
-    inputSchema: {
-      type: "object",
-      properties: {},
-      additionalProperties: false,
-    },
-    returns: "{ films: [{ id, title, duration_minutes, genre_tags, synopsis, rating_note }] }",
-  },
-  {
-    name: "list_showtimes",
-    description:
-      "按日期（YYYY-MM-DD，UTC+8）列可售场次；可选影片 id、语言（mandarin/original）、规格（2D/3D/IMAX）。散场=开场+广告+片长。已开场、开场前停售窗口内的场次不返回。返回含分级提示与各票种价格。",
-    inputSchema: {
-      type: "object",
-      required: ["date"],
-      properties: {
-        date: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" },
-        film_id: { type: "string", format: "uuid" },
-        language: { type: "string", enum: ["mandarin", "original"] },
-        format: { type: "string", enum: ["2D", "3D", "IMAX"] },
-      },
-      additionalProperties: false,
-    },
-    returns:
-      "{ date, timezone, showtimes: [{ id, film_id, film_title, rating_note, hall_name, language, format, starts_at, ends_at, price_cents, remaining_seats }] }",
-  },
-  {
-    name: "get_seat_map",
-    description:
-      "查询场次座位图：可选 / 已售 / 已被锁 / 不可售；每座含 kind（standard/couple/accessible/blocked）。不透露购买人。",
-    inputSchema: {
-      type: "object",
-      required: ["showtime_id"],
-      properties: {
-        showtime_id: { type: "string", format: "uuid" },
-      },
-      additionalProperties: false,
-    },
-    returns:
-      "{ showtime_id, hall_name, seats: [{ row, col, label, status, kind }], available_count }",
-  },
-  {
-    name: "hold_seats",
-    description:
-      "锁座并创建待确认订单（pending_confirm，10 分钟）；需真人打开确认链接后才出票。每座可选票种 adult/student/child（不带按普通票 adult）。情侣座必须成对；不得留下夹心孤座；开场前停售窗口内拒绝。票价由服务端按时段+票种计算，忽略客户端价格字段。学生/儿童入场请出示证件。演示用，不收费。",
-    inputSchema: {
-      type: "object",
-      required: ["showtime_id", "seats", "contact_name", "contact_phone"],
-      properties: {
-        showtime_id: { type: "string", format: "uuid" },
-        seats: {
-          type: "array",
-          minItems: 1,
-          maxItems: 6,
-          items: { type: "string", minLength: 2, maxLength: 4 },
-        },
-        ticket_types: {
-          type: "array",
-          minItems: 1,
-          maxItems: 6,
-          items: { type: "string", minLength: 1, maxLength: 20 },
-          description: "与 seats 等长；adult/student/child；省略则全部按 adult；未知票种 400",
-        },
-        contact_name: { type: "string", minLength: 1, maxLength: 40 },
-        contact_phone: { type: "string", minLength: 5, maxLength: 20 },
-        /** 客户端价格字段会被忽略；允许传入以证明无法覆盖服务端计价 */
-        total_cents: { type: "integer" },
-        price_cents: { type: "integer" },
-      },
-      additionalProperties: false,
-    },
-    returns:
-      "{ order_id, status, seats, seat_count, line_items, total_cents, confirm_url, expires_in_seconds, note, id_notes }",
-  },
-  {
-    name: "submit_virtual_payment",
-    description:
-      "对已确认、尚未付款的出票单提交虚拟币付款。金额必须等于服务端票价，否则拒绝。同一个防重复编号只记一次。这是虚拟币，不是真钱。",
-    inputSchema: {
-      type: "object",
-      required: ["order_id", "amount_cents", "idempotency_key"],
-      properties: {
-        order_id: { type: "string", format: "uuid" },
-        amount_cents: { type: "integer", minimum: 0 },
-        idempotency_key: { type: "string", minLength: 8, maxLength: 120 },
-      },
-      additionalProperties: false,
-    },
-    returns: "{ order_id, payment_status, amount_cents, currency, deduped }",
-  },
-  {
-    name: "get_ticket_status",
-    description:
-      "查询本凭证发起的影票订单状态；别人的订单返回 404。出票后含取票码；可反映 refunded / 改签后的新票。",
-    inputSchema: {
-      type: "object",
-      required: ["order_id"],
-      properties: {
-        order_id: { type: "string", format: "uuid" },
-      },
-      additionalProperties: false,
-    },
-    returns:
-      "{ order_id, status, showtime_id, seats, seat_count, line_items, total_cents, contact_name, contact_phone, pickup_code?, pending_action? }",
-  },
-  {
-    name: "request_refund",
-    description:
-      "对本凭证已出票订单发起退票（需真人确认链接才生效）。开场前可配时限内、未核销。确认前原票仍有效。演示不退款，只释放座位。",
-    inputSchema: {
-      type: "object",
-      required: ["order_id"],
-      properties: {
-        order_id: { type: "string", format: "uuid" },
-      },
-      additionalProperties: false,
-    },
-    returns: "{ order_id, pending_action, confirm_url, expires_in_seconds, note }",
-  },
-  {
-    name: "request_exchange",
-    description:
-      "改签：新场次+等量新座位（可带票种）。先锁新座，返回差价与确认链接；真人确认后事务内旧票作废、新票出票。不确认则新座到期释放、原票不变。",
-    inputSchema: {
-      type: "object",
-      required: ["order_id", "showtime_id", "seats"],
-      properties: {
-        order_id: { type: "string", format: "uuid" },
-        showtime_id: { type: "string", format: "uuid" },
-        seats: {
-          type: "array",
-          minItems: 1,
-          maxItems: 6,
-          items: { type: "string", minLength: 2, maxLength: 4 },
-        },
-        ticket_types: {
-          type: "array",
-          items: { type: "string", minLength: 1, maxLength: 20 },
-        },
-      },
-      additionalProperties: false,
-    },
-    returns:
-      "{ order_id, new_order_id, old_total_cents, new_total_cents, price_diff_cents, confirm_url, ... }",
-  },
-  {
     name: "ask",
-    description: "向影院 Agent 提问（只读：查影片/场次/座位）；不会锁座或出票。",
+    description: "向影院 Agent 提问（只读：店名/地址/营业时间/简介）；不卖票、不锁座。",
     inputSchema: {
       type: "object",
       required: ["question"],
-      properties: {
-        question: { type: "string", minLength: 1, maxLength: 200 },
-      },
+      properties: { question: { type: "string", minLength: 1, maxLength: 200 } },
       additionalProperties: false,
     },
     returns: "{ answer, rejected_tools }",
   },
 ];
 
-
-/**
- * 通用薄模板店家对外能力（只读名片 / 外链）。
- * 不暴露点餐、锁座、付款 —— 对齐「连接优先」：店家是薄模板。
- */
 export const GENERIC_SKILL_DEFINITIONS: ExternalSkillDefinition[] = [
   {
     name: "get_profile",

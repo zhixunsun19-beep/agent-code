@@ -213,7 +213,7 @@ describe("GET /api/agents/status", () => {
 
   it("没有进聊天工具白名单", async () => {
     const fs = await import("node:fs");
-    for (const file of ["src/tools.ts", "src/planner/whitelist.ts"]) {
+    for (const file of ["src/assistant/whitelist.ts"]) {
       const text = fs.readFileSync(path.join(process.cwd(), file), "utf8");
       expect(text).not.toContain("agents/status");
       expect(text).not.toContain("agent-status");

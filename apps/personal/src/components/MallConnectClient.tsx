@@ -265,19 +265,6 @@ export function MallConnectClient() {
           >
             新开对话
           </button>
-          <a className="rounded border border-neutral-300 px-2 py-1 hover:bg-white" href="/wallet">
-            钱包
-          </a>
-          <a className="rounded border border-neutral-300 px-2 py-1 hover:bg-white" href="/profile">
-            资料
-          </a>
-          <a
-            className="rounded border border-amber-300 bg-amber-50 px-2 py-1 text-amber-900"
-            href="/date"
-            title="Phase 7 约会点餐买票演示，已降级"
-          >
-            旧演示：约会
-          </a>
         </nav>
       </header>
 
