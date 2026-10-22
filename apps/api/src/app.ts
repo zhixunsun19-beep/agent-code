@@ -1,4 +1,4 @@
-import { createFakeChatModel, type ChatModel } from "@agent-code/agent-core";
+import { createFakeChatModel, createFakeEmbeddingProvider, type ChatModel, type EmbeddingProvider } from "@agent-code/agent-core";
 import type { Db } from "@agent-code/db";
 import Ajv from "ajv";
 import addFormats from "ajv-formats";
@@ -30,6 +30,8 @@ export type BuildAppOptions = {
   apiBaseUrl?: string;
   /** 不传就用假模型 —— 测试和默认启动都不会联网、不需要 key */
   chatModel?: ChatModel;
+  /** 不传就用 512 维假向量 */
+  embedding?: EmbeddingProvider;
   /** 外部能力限流器（测试可注入更小限额） */
   externalRateLimiter?: RateLimiter;
   /** C28c：商场 message:send 的限流器（测试可注入；默认每凭证每分钟 30 次，环境变量 MALL_MESSAGE_RATE_LIMIT 可改） */
@@ -152,6 +154,7 @@ export function buildApp(options: BuildAppOptions = {}) {
       apiBaseUrl: options.apiBaseUrl ?? DEFAULT_API_BASE_URL,
       ipRateLimiter: options.visitorChatIpRateLimiter ?? options.messageIpRateLimiter,
       now: options.externalNow,
+      embedding: options.embedding ?? createFakeEmbeddingProvider(),
     });
     registerMessageSendRoute(app, {
       db: options.db,

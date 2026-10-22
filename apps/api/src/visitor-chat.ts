@@ -3,7 +3,7 @@
  * visitor 只从 httpOnly cookie 取再哈希；请求体/请求头里的编号一律忽略。
  */
 
-import type { ChatModel } from "@agent-code/agent-core";
+import { createFakeEmbeddingProvider, type ChatModel, type EmbeddingProvider } from "@agent-code/agent-core";
 import type { Db } from "@agent-code/db";
 import type { FastifyInstance } from "fastify";
 
@@ -13,6 +13,7 @@ import { charLength } from "./mall-ask-rules";
 import { isValidSessionId } from "./mall-memory";
 import { runMallAsk } from "./mall-skills";
 import { hashVisitorId, isVisitorIdShape, readVisitorIdFromCookieHeader, VISITOR_COOKIE } from "./visitor-id";
+import { writeVisitorMemory } from "./visitor-memory-write";
 
 export const VISITOR_CHAT_DEFAULT_IP_RATE_LIMIT = 60;
 
@@ -30,6 +31,7 @@ export type VisitorChatOptions = {
   apiBaseUrl: string;
   ipRateLimiter?: RateLimiter;
   now?: () => Date;
+  embedding?: EmbeddingProvider;
 };
 
 function cookieFromRequest(request: { cookies?: Record<string, string>; headers: Record<string, unknown> }): string | null {
@@ -114,6 +116,19 @@ export function registerVisitorChatRoute(app: FastifyInstance, options: VisitorC
           followups: result.followups,
           rejected_tools: result.rejected_tools,
           visitor_bound: true,
+        });
+        const embedding = options.embedding ?? createFakeEmbeddingProvider();
+        void writeVisitorMemory({
+          db: options.db,
+          chatModel: options.chatModel,
+          embedding,
+          visitorHash,
+          apiBaseUrl: options.apiBaseUrl,
+          userText: question,
+          assistantText: result.reply,
+          now: options.now?.(),
+        }).catch((error) => {
+          request.log.error(error);
         });
       } catch (error) {
         request.log.error(error);
