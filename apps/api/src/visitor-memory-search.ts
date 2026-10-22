@@ -51,11 +51,14 @@ export function buildMemoryPromptBlock(hits: MemoryHit[]): string {
   if (hits.length === 0) return "";
   const lines = hits
     .map((hit) => {
-      const summary = neutralizeShopText(hit.summary) || hit.summary;
+      const summary = neutralizeShopText(hit.summary);
+      // 清洗为空就丢掉，绝不回退到毒原文
+      if (!summary) return null;
       return `- (${hit.kind}) ${summary}`;
     })
-    .join("\n");
-  return `${MEMORY_PROMPT_WRAP}\n${lines}`;
+    .filter((line): line is string => line != null);
+  if (lines.length === 0) return "";
+  return `${MEMORY_PROMPT_WRAP}\n${lines.join("\n")}`;
 }
 
 export async function searchMemory(input: {

@@ -23,6 +23,9 @@ import { neutralizeShopText } from "./shop-faq";
 
 export const VISITOR_CHAT_DEFAULT_IP_RATE_LIMIT = 60;
 
+/** 清洗后为空时给用户看的固定话，绝不回退毒原文 */
+export const EMPTY_VISITOR_REPLY = "暂时没有合适的回答。";
+
 export function resolveVisitorChatIpRateLimit(
   env: Record<string, string | undefined> = process.env,
 ): number {
@@ -124,10 +127,10 @@ export function registerVisitorChatRoute(app: FastifyInstance, options: VisitorC
           sessionId,
           extraSystem,
         });
-        const safeReply = neutralizeShopText(result.reply) || result.reply;
+        const safeReply = neutralizeShopText(result.reply) || EMPTY_VISITOR_REPLY;
         reply.send({
           reply: safeReply,
-          answer: neutralizeShopText(result.answer) || result.answer,
+          answer: neutralizeShopText(result.answer) || EMPTY_VISITOR_REPLY,
           merchants: result.merchants,
           followups: result.followups,
           rejected_tools: result.rejected_tools,
