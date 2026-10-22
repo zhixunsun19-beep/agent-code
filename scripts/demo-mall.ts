@@ -24,13 +24,9 @@ export type DemoMallResult = {
   restaurantAgentId: string;
   restaurantName: string;
   restaurantFloor: number | null;
-  dinnerSlot: string;
   cinemaAgentId: string;
   cinemaName: string;
   walkMinutes: number;
-  filmTitle: string;
-  showStartsAt: string;
-  showEndsAt: string;
   suggestionLine: string;
 };
 
@@ -51,28 +47,13 @@ function requestJson(
   });
 }
 
-function todayYmdUtc8(now = new Date()): string {
+/** 今晚 19:00（UTC+8）的 ISO 瞬间 */
+function tonightAt1900Iso(now = new Date()): string {
   const shifted = new Date(now.getTime() + 8 * 60 * 60 * 1000);
   const y = shifted.getUTCFullYear();
   const m = String(shifted.getUTCMonth() + 1).padStart(2, "0");
   const d = String(shifted.getUTCDate()).padStart(2, "0");
-  return `${y}-${m}-${d}`;
-}
-
-function tomorrowYmdUtc8(now = new Date()): string {
-  return todayYmdUtc8(new Date(now.getTime() + 24 * 60 * 60 * 1000));
-}
-
-/** 今晚 19:00（UTC+8）的 ISO 瞬间 */
-function tonightAt1900Iso(now = new Date()): string {
-  const ymd = todayYmdUtc8(now);
-  return `${ymd}T19:00:00+08:00`;
-}
-
-function beijingHourFromIso(iso: string): number {
-  const ms = Date.parse(iso);
-  const shifted = new Date(ms + 8 * 60 * 60 * 1000);
-  return shifted.getUTCHours();
+  return `${y}-${m}-${d}T19:00:00+08:00`;
 }
 
 function parseAgentIdFromCardUrl(cardUrl: string): string | null {
@@ -83,19 +64,8 @@ function parseAgentIdFromCardUrl(cardUrl: string): string | null {
 /** 能力名 → 凭证勾选分组（用于 403 中文提示） */
 const SKILL_GROUP: Record<string, "restaurant" | "cinema" | "mall"> = {
   get_restaurant_info: "restaurant",
-  get_menu: "restaurant",
-  recommend_items: "restaurant",
-  check_availability: "restaurant",
-  create_reservation_request: "restaurant",
-  get_reservation_status: "restaurant",
+  ask: "restaurant",
   get_cinema_info: "cinema",
-  list_films: "cinema",
-  list_showtimes: "cinema",
-  get_seat_map: "cinema",
-  hold_seats: "cinema",
-  get_ticket_status: "cinema",
-  request_refund: "cinema",
-  request_exchange: "cinema",
   search_merchants: "mall",
   get_merchant: "mall",
   walking_minutes: "mall",
@@ -140,14 +110,7 @@ type MerchantHit = {
   card_url: string;
 };
 
-type ShowtimeHit = {
-  id: string;
-  film_title: string;
-  starts_at: string;
-  ends_at: string;
-};
-
-/** 可导入的商场发现演示主流程（CI / 本机共用）；不建订位、不锁座 */
+/** 可导入的商场发现演示主流程（CI / 本机共用）；只读名片，不订位、不锁座 */
 export async function runDemoMall(options: DemoMallOptions): Promise<DemoMallResult> {
   const apiBase = options.apiBase.replace(/\/$/, "");
   const fetchImpl = options.fetchImpl ?? fetch;
@@ -224,26 +187,19 @@ export async function runDemoMall(options: DemoMallOptions): Promise<DemoMallRes
   const restSkill = (skill: string) =>
     `${apiBase}/api/agents/${restaurantAgentId}/skills/${skill}`;
 
-  log("5) check_availability（今天 UTC+8，2 人）");
-  const date = todayYmdUtc8(now);
-  const availRes = await requestJson(fetchImpl, restSkill("check_availability"), {
+  log("5) get_restaurant_info（只读名片）");
+  const restInfo = await requestJson(fetchImpl, restSkill("get_restaurant_info"), {
     method: "POST",
     headers: { ...auth, "Content-Type": "application/json" },
-    body: JSON.stringify({ date, party_size: 2 }),
+    body: JSON.stringify({}),
   });
-  throwIfForbidden(availRes.status, "check_availability", "restaurant", availRes.body);
-  if (availRes.status !== 200) {
+  throwIfForbidden(restInfo.status, "get_restaurant_info", "restaurant", restInfo.body);
+  if (restInfo.status !== 200) {
     throw new Error(
-      `check_availability 失败：HTTP ${availRes.status} ${JSON.stringify(availRes.body)}`,
+      `get_restaurant_info 失败：HTTP ${restInfo.status} ${JSON.stringify(restInfo.body)}`,
     );
   }
-  const slots = (availRes.body as { slots?: string[] }).slots ?? [];
-  if (slots.length === 0) {
-    throw new Error("今天没有可订时段");
-  }
-  const evening = slots.find((s) => beijingHourFromIso(s) >= 19);
-  const dinnerSlot = evening ?? slots[0]!;
-  log(`   晚餐时段：${dinnerSlot}`);
+  log(`   店名：${(restInfo.body as { name?: string }).name ?? restaurant.name}`);
 
   log("6) search_merchants：影院");
   const searchCinema = await requestJson(fetchImpl, mallSkill("search_merchants"), {
@@ -266,7 +222,7 @@ export async function runDemoMall(options: DemoMallOptions): Promise<DemoMallRes
   const cinema = cinemas[0]!;
   log(`   选用影院：${cinema.name}`);
 
-  log("7) 跳转影院 Agent Card → list_showtimes");
+  log("7) 跳转影院 Agent Card → get_cinema_info");
   const cinemaCardRes = await requestJson(fetchImpl, cinema.card_url);
   if (cinemaCardRes.status !== 200) {
     throw new Error(`读取影院 Card 失败：HTTP ${cinemaCardRes.status}`);
@@ -274,34 +230,18 @@ export async function runDemoMall(options: DemoMallOptions): Promise<DemoMallRes
   const cinemaAgentId = cinema.id;
   const cinemaSkill = (skill: string) =>
     `${apiBase}/api/agents/${cinemaAgentId}/skills/${skill}`;
-
-  let showDate = date;
-  let showsRes = await requestJson(fetchImpl, cinemaSkill("list_showtimes"), {
+  const cinemaInfo = await requestJson(fetchImpl, cinemaSkill("get_cinema_info"), {
     method: "POST",
     headers: { ...auth, "Content-Type": "application/json" },
-    body: JSON.stringify({ date: showDate }),
+    body: JSON.stringify({}),
   });
-  throwIfForbidden(showsRes.status, "list_showtimes", "cinema", showsRes.body);
-  if (showsRes.status !== 200) {
+  throwIfForbidden(cinemaInfo.status, "get_cinema_info", "cinema", cinemaInfo.body);
+  if (cinemaInfo.status !== 200) {
     throw new Error(
-      `list_showtimes 失败：HTTP ${showsRes.status} ${JSON.stringify(showsRes.body)}`,
+      `get_cinema_info 失败：HTTP ${cinemaInfo.status} ${JSON.stringify(cinemaInfo.body)}`,
     );
   }
-  let showtimes = (showsRes.body as { showtimes?: ShowtimeHit[] }).showtimes ?? [];
-  if (showtimes.length === 0) {
-    showDate = tomorrowYmdUtc8(now);
-    log(`   今晚无场次，改试明天 ${showDate}`);
-    showsRes = await requestJson(fetchImpl, cinemaSkill("list_showtimes"), {
-      method: "POST",
-      headers: { ...auth, "Content-Type": "application/json" },
-      body: JSON.stringify({ date: showDate }),
-    });
-    throwIfForbidden(showsRes.status, "list_showtimes", "cinema", showsRes.body);
-    showtimes = (showsRes.body as { showtimes?: ShowtimeHit[] }).showtimes ?? [];
-  }
-  if (showtimes.length === 0) {
-    throw new Error("今晚和明天都没有可售场次");
-  }
+  log(`   影院：${(cinemaInfo.body as { name?: string }).name ?? cinema.name}`);
 
   log("8) walking_minutes：餐厅 → 影院");
   const walkRes = await requestJson(fetchImpl, mallSkill("walking_minutes"), {
@@ -321,19 +261,11 @@ export async function runDemoMall(options: DemoMallOptions): Promise<DemoMallRes
   const walkMinutes = (walkRes.body as { minutes: number }).minutes;
   log(`   步行约 ${walkMinutes} 分钟`);
 
-  const dinnerStartMs = Date.parse(dinnerSlot);
-  const readyForShowMs = dinnerStartMs + 90 * 60 * 1000 + walkMinutes * 60 * 1000;
-  const fitting = showtimes.find((s) => Date.parse(s.starts_at) >= readyForShowMs);
-  if (!fitting) {
-    throw new Error("没有找到晚餐约 90 分钟 + 步行之后还能赶得上的场次");
-  }
-  log(`   选用场次：${fitting.film_title} @ ${fitting.starts_at}（散场 ${fitting.ends_at}）`);
-
   const floorLabel =
     restaurant.floor === null || restaurant.floor === undefined
       ? "?"
       : `L${restaurant.floor}`;
-  const suggestionLine = `建议方案：${dinnerSlot} 在 ${floorLabel} ${restaurant.name} 用餐（约 90 分钟）→ 步行约 ${walkMinutes} 分钟 → 观看《${fitting.film_title}》（${fitting.starts_at} 开场，${fitting.ends_at} 散场）。未创建订位、未锁座。`;
+  const suggestionLine = `建议方案：先去 ${floorLabel} ${restaurant.name} 用餐，再步行约 ${walkMinutes} 分钟到 ${cinema.name}。办理请到店家自己的小程序。未创建订位、未锁座。`;
   log(`9) ${suggestionLine}`);
 
   return {
@@ -342,13 +274,9 @@ export async function runDemoMall(options: DemoMallOptions): Promise<DemoMallRes
     restaurantAgentId,
     restaurantName: restaurant.name,
     restaurantFloor: restaurant.floor,
-    dinnerSlot,
     cinemaAgentId,
     cinemaName: cinema.name,
     walkMinutes,
-    filmTitle: fitting.film_title,
-    showStartsAt: fitting.starts_at,
-    showEndsAt: fitting.ends_at,
     suggestionLine,
   };
 }

@@ -4,9 +4,51 @@
  */
 
 import { beijingYmd, parseYmd } from "./beijing-time";
-import { resolveOpeningRange, utcToBeijingHm } from "./reservations";
 
 const BEIJING_OFFSET_MS = 8 * 60 * 60 * 1000;
+
+export function utcToBeijingHm(date: Date): string {
+  const shifted = new Date(date.getTime() + BEIJING_OFFSET_MS);
+  const h = String(shifted.getUTCHours()).padStart(2, "0");
+  const m = String(shifted.getUTCMinutes()).padStart(2, "0");
+  return `${h}:${m}`;
+}
+
+/** 解析 opening_hours；支持 mon-sun / 单日 key */
+export function resolveOpeningRange(
+  openingHours: Record<string, string> | null | undefined,
+  ymd: string,
+): { startHm: string; endHm: string } | null {
+  if (!openingHours) {
+    return null;
+  }
+  const date = parseYmd(ymd);
+  if (!date) {
+    return null;
+  }
+  const [y, m, d] = date.split("-").map(Number) as [number, number, number];
+  const dow = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+  const keys = [
+    ["sun", "mon", "tue", "wed", "thu", "fri", "sat"][dow],
+    "mon-sun",
+    "daily",
+  ];
+
+  for (const key of keys) {
+    if (!key) {
+      continue;
+    }
+    const raw = openingHours[key];
+    if (!raw) {
+      continue;
+    }
+    const match = /^(\d{2}:\d{2})\s*-\s*(\d{2}:\d{2})$/.exec(raw.trim());
+    if (match) {
+      return { startHm: match[1]!, endHm: match[2]! };
+    }
+  }
+  return null;
+}
 
 function hmToMinutes(hm: string): number {
   const [h, m] = hm.split(":").map(Number) as [number, number];

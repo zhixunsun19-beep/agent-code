@@ -1,0 +1,6 @@
+Chat UI adapted from vercel/chatbot (https://github.com/vercel/chatbot)
+Copyright (c) Vercel, Inc.
+Licensed under the Apache License, Version 2.0.
+
+Original model BAAI/bge-small-zh-v1.5 is MIT.
+The Xenova/bge-small-zh-v1.5 ONNX conversion is used for local embeddings.

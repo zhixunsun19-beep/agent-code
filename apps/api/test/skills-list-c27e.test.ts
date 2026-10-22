@@ -92,7 +92,7 @@ describe("C27e：GET /skills 清单", () => {
 });
 
 describe("C27e：skills readonly 按真实能力", () => {
-  it("影院 submit_virtual_payment.readonly === false；写能力不全为 true", async () => {
+  it("影院只剩只读能力，get_cinema_info.readonly === true", async () => {
     const response = await app.inject({
       method: "GET",
       url: `/api/agents/${CINEMA_AGENT_ID}/skills`,
@@ -101,15 +101,11 @@ describe("C27e：skills readonly 按真实能力", () => {
     const body = response.json() as {
       skills: Array<{ name: string; readonly: boolean }>;
     };
-    const pay = body.skills.find((s) => s.name === "submit_virtual_payment");
-    expect(pay?.readonly).toBe(false);
-    const hold = body.skills.find((s) => s.name === "hold_seats");
-    expect(hold?.readonly).toBe(false);
-    const info = body.skills.find((s) => s.name === "get_cinema_info");
-    expect(info?.readonly).toBe(true);
+    expect(body.skills.map((s) => s.name)).toEqual(["get_cinema_info", "ask"]);
+    expect(body.skills.every((s) => s.readonly === true)).toBe(true);
   });
 
-  it("餐厅 create_reservation_request.readonly === false", async () => {
+  it("餐厅只剩只读能力，get_restaurant_info.readonly === true", async () => {
     const response = await app.inject({
       method: "GET",
       url: `/api/agents/${RESTAURANT_AGENT_ID}/skills`,
@@ -118,10 +114,8 @@ describe("C27e：skills readonly 按真实能力", () => {
     const body = response.json() as {
       skills: Array<{ name: string; readonly: boolean }>;
     };
-    const create = body.skills.find((s) => s.name === "create_reservation_request");
-    expect(create?.readonly).toBe(false);
-    const menu = body.skills.find((s) => s.name === "get_menu");
-    expect(menu?.readonly).toBe(true);
+    expect(body.skills.map((s) => s.name)).toEqual(["get_restaurant_info", "ask"]);
+    expect(body.skills.every((s) => s.readonly === true)).toBe(true);
   });
 
   it("商场与 generic 的 skills 仍全部 readonly === true", async () => {

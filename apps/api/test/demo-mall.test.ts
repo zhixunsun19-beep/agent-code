@@ -110,10 +110,7 @@ describe("C20e：demo:mall 主流程（只读建议方案）", () => {
     expect(result.restaurantAgentId).toBe(RESTAURANT_AGENT_ID);
     expect(result.restaurantName).toContain("川味");
     expect(result.cinemaAgentId).toBe(CINEMA_AGENT_ID);
-    expect(result.dinnerSlot).toBeTruthy();
     expect(result.walkMinutes).toBeGreaterThan(0);
-    expect(result.filmTitle.length).toBeGreaterThan(0);
-    expect(result.showEndsAt).toBeTruthy();
     expect(result.suggestionLine).toContain("建议方案");
     expect(logs.some((line) => line.includes("建议方案"))).toBe(true);
     expect(logs.some((line) => line.includes("适合约会") || line.includes("餐厅"))).toBe(true);

@@ -3,3 +3,9 @@ packages:
   - packages/*
 allowBuilds:
   esbuild: true
+  onnxruntime-node: true
+  protobufjs: true
+onlyBuiltDependencies:
+  - esbuild
+  - onnxruntime-node
+  - protobufjs

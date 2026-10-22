@@ -3,7 +3,7 @@ import { agentCodes, agents, tables, type Db } from "@agent-code/db";
 import { buildCodeUrl, buildQrZip, generateQrPng, qrFileName } from "@agent-code/qr";
 import { and, asc, eq } from "drizzle-orm";
 
-import { DEFAULT_SEED_RESTAURANT_ID } from "./admin-menu";
+import { DEFAULT_SEED_RESTAURANT_ID } from "./seed-ids";
 import type { FastifyInstance } from "fastify";
 
 type QrRouteOptions = {

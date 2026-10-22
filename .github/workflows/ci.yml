@@ -10,7 +10,7 @@ jobs:
 
     services:
       postgres:
-        image: postgres:16
+        image: pgvector/pgvector:pg16
         env:
           POSTGRES_USER: agentcode
           POSTGRES_PASSWORD: agentcode
@@ -28,6 +28,7 @@ jobs:
       ADMIN_TOKEN: ci-test-token-not-a-secret
       # 测试一律走假模型，不需要 key、不联网、不花钱
       MODEL_PROVIDER: fake
+      EMBEDDING_PROVIDER: fake
 
     steps:
       - uses: actions/checkout@v4
@@ -53,3 +54,6 @@ jobs:
 
       # C28e：商场回答评测（假模型 + 测试库，不联网）；有一题没过就红
       - run: pnpm eval:mall
+
+      # C34l：记忆召回评测（假向量，不下载真实模型）
+      - run: pnpm eval:memory --fake

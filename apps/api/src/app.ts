@@ -1,4 +1,4 @@
-import { createFakeChatModel, type ChatModel } from "@agent-code/agent-core";
+import { createFakeChatModel, createFakeEmbeddingProvider, type ChatModel, type EmbeddingProvider } from "@agent-code/agent-core";
 import type { Db } from "@agent-code/db";
 import Ajv from "ajv";
 import addFormats from "ajv-formats";
@@ -9,20 +9,11 @@ import { registerMessageSendRoute } from "./a2a-message";
 import { registerAgentStatusRoutes } from "./agent-status";
 import { registerAdminRoutes } from "./admin";
 import { registerAgentCardRoutes } from "./agent-card";
-import { registerAssistantPlanRoutes } from "./assistant/plan-routes";
-import { registerAssistantRoutes } from "./assistant/routes";
 import { registerPersonalRoutes } from "./personal/routes";
 import { registerCodeRoutes } from "./codes";
-import { registerConversationRoutes } from "./conversation";
 import type { RateLimiter } from "./external-rate-limit";
 import { registerExternalSkillsRoutes } from "./external-skills-router";
-import { registerMenuRoutes } from "./menu";
-import { registerOrderRoutes } from "./orders";
-import { wireTicketOccupiedSeatsLoader } from "./cinema-tickets";
-import { registerReservationConfirmRoutes } from "./reservation-confirm";
-import { registerSessionRoutes } from "./sessions";
-import { registerStaffRoutes } from "./staff";
-import { registerTicketConfirmRoutes } from "./ticket-confirm";
+import { registerVisitorChatRoute } from "./visitor-chat";
 
 /** 二维码里那条链接的前缀。生成链接的地方一律用传进来的值，不在别处写死地址。 */
 const DEFAULT_WEB_BASE_URL = "http://localhost:3000";
@@ -39,12 +30,16 @@ export type BuildAppOptions = {
   apiBaseUrl?: string;
   /** 不传就用假模型 —— 测试和默认启动都不会联网、不需要 key */
   chatModel?: ChatModel;
+  /** 不传就用 512 维假向量 */
+  embedding?: EmbeddingProvider;
   /** 外部能力限流器（测试可注入更小限额） */
   externalRateLimiter?: RateLimiter;
   /** C28c：商场 message:send 的限流器（测试可注入；默认每凭证每分钟 30 次，环境变量 MALL_MESSAGE_RATE_LIMIT 可改） */
   messageRateLimiter?: RateLimiter;
   /** message:send 认证前的按 IP 限流器（测试可注入；默认每 IP 每分钟 300，MALL_MESSAGE_IP_RATE_LIMIT 可改） */
   messageIpRateLimiter?: RateLimiter;
+  /** chatbot 匿名商场对话的按 IP 限流 */
+  visitorChatIpRateLimiter?: RateLimiter;
   /** 外部能力可注入时钟 */
   externalNow?: () => Date;
   /** C26c：头像状态接口的限流器 / 活动记录（测试可注入） */
@@ -125,8 +120,6 @@ export function buildApp(options: BuildAppOptions = {}) {
   });
 
   if (options.db) {
-    wireTicketOccupiedSeatsLoader();
-
     registerAdminRoutes(app, {
       db: options.db,
       adminToken: options.adminToken ?? "",
@@ -135,14 +128,6 @@ export function buildApp(options: BuildAppOptions = {}) {
 
     // 公开接口，不挂在 /api/admin 下面
     registerCodeRoutes(app, { db: options.db });
-    registerSessionRoutes(app, { db: options.db });
-    registerMenuRoutes(app, { db: options.db });
-    registerOrderRoutes(app, { db: options.db });
-    registerStaffRoutes(app, { db: options.db });
-    registerConversationRoutes(app, {
-      db: options.db,
-      chatModel: options.chatModel ?? createFakeChatModel(),
-    });
     registerAgentCardRoutes(app, {
       db: options.db,
       apiBaseUrl: options.apiBaseUrl ?? DEFAULT_API_BASE_URL,
@@ -163,6 +148,14 @@ export function buildApp(options: BuildAppOptions = {}) {
       rateLimiter: options.externalRateLimiter,
       now: options.externalNow,
     });
+    registerVisitorChatRoute(app, {
+      db: options.db,
+      chatModel: options.chatModel ?? createFakeChatModel(),
+      apiBaseUrl: options.apiBaseUrl ?? DEFAULT_API_BASE_URL,
+      ipRateLimiter: options.visitorChatIpRateLimiter ?? options.messageIpRateLimiter,
+      now: options.externalNow,
+      embedding: options.embedding ?? createFakeEmbeddingProvider(),
+    });
     registerMessageSendRoute(app, {
       db: options.db,
       chatModel: options.chatModel ?? createFakeChatModel(),
@@ -171,36 +164,6 @@ export function buildApp(options: BuildAppOptions = {}) {
       ipRateLimiter: options.messageIpRateLimiter,
       now: options.externalNow,
       activity: agentActivity,
-    });
-    registerReservationConfirmRoutes(app, {
-      db: options.db,
-      now: options.externalNow,
-    });
-    registerTicketConfirmRoutes(app, {
-      db: options.db,
-      now: options.externalNow,
-    });
-    registerAssistantRoutes(app, {
-      chatModel: options.chatModel ?? createFakeChatModel(),
-      apiBaseUrl: options.apiBaseUrl ?? DEFAULT_API_BASE_URL,
-      webBaseUrl: options.webBaseUrl ?? DEFAULT_WEB_BASE_URL,
-      db: options.db,
-      fetchImpl: options.assistantFetch,
-      clientTokenOverride: options.assistantClientToken,
-      repoRoot: options.repoRoot,
-      now: options.externalNow,
-      modelTimeoutMs: options.assistantModelTimeoutMs,
-      merchantTimeoutMs: options.assistantMerchantTimeoutMs,
-      totalTimeoutMs: options.assistantTotalTimeoutMs,
-    });
-    registerAssistantPlanRoutes(app, {
-      db: options.db,
-      apiBaseUrl: options.apiBaseUrl ?? DEFAULT_API_BASE_URL,
-      webBaseUrl: options.webBaseUrl ?? DEFAULT_WEB_BASE_URL,
-      fetchImpl: options.assistantFetch,
-      clientTokenOverride: options.assistantClientToken,
-      repoRoot: options.repoRoot,
-      now: options.externalNow,
     });
     registerPersonalRoutes(app, {
       db: options.db,

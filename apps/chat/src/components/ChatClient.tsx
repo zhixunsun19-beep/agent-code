@@ -1,0 +1,146 @@
+/**
+ * 改编自 vercel/chatbot 聊天界面，已修改：去掉附件、登录、投票；消息只走同源转发。
+ */
+"use client";
+
+import { FormEvent, useEffect, useState } from "react";
+
+import { isAllowedExternalUrl } from "../lib/external-url";
+import { VISITOR_STORAGE_KEY } from "../lib/visitor";
+
+type Merchant = {
+  id: string;
+  name: string;
+  external_url?: string | null;
+};
+
+type Turn = { role: "user" | "assistant"; content: string; merchants?: Merchant[] };
+
+function newSessionId(): string {
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+export function ChatClient({ initialAgentId }: { initialAgentId?: string | null }) {
+  const [turns, setTurns] = useState<Turn[]>([]);
+  const [draft, setDraft] = useState("");
+  const [ready, setReady] = useState(false);
+  const [sessionId] = useState(newSessionId);
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const response = await fetch("/api/visitor");
+        if (!response.ok) return;
+        const body = (await response.json()) as { visitor_id?: string };
+        if (body.visitor_id && !cancelled) {
+          localStorage.setItem(VISITOR_STORAGE_KEY, body.visitor_id);
+        }
+        const recapRes = await fetch("/api/recap");
+        const recapBody = (await recapRes.json().catch(() => ({}))) as { recap?: string | null };
+        if (!cancelled && typeof recapBody.recap === "string" && recapBody.recap) {
+          setTurns([{ role: "assistant", content: recapBody.recap }]);
+        }
+      } finally {
+        if (!cancelled) setReady(true);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  async function onSubmit(event: FormEvent) {
+    event.preventDefault();
+    const text = draft.trim();
+    if (!text) return;
+    setDraft("");
+    setTurns((prev) => [...prev, { role: "user", content: text }]);
+    const response = await fetch("/api/chat", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        message: text,
+        session_id: sessionId,
+        ...(initialAgentId ? { agent_id: initialAgentId } : {}),
+      }),
+    });
+    const body = (await response.json().catch(() => ({}))) as {
+      reply?: string;
+      error?: string;
+      merchants?: Merchant[];
+    };
+    const reply =
+      typeof body.reply === "string" && body.reply
+        ? body.reply
+        : "商场暂时答不上来，请稍后再试。";
+    const merchants = Array.isArray(body.merchants)
+      ? body.merchants.map((m) => ({
+          ...m,
+          external_url: isAllowedExternalUrl(m.external_url) ? m.external_url : null,
+        }))
+      : [];
+    setTurns((prev) => [...prev, { role: "assistant", content: reply, merchants }]);
+  }
+
+  return (
+    <main className="mx-auto flex min-h-screen max-w-2xl flex-col gap-4 px-4 py-8">
+      <header>
+        <h1 className="text-xl font-semibold tracking-tight">跟商场聊聊</h1>
+        <p className="text-sm text-zinc-500">
+          不用登录。只查店，不替你下单。
+          {initialAgentId ? "已经带上你扫码的那家店。" : null}
+        </p>
+        {ready ? null : <p className="text-xs text-zinc-400">正在准备匿名编号…</p>}
+      </header>
+      <section className="flex flex-1 flex-col gap-3">
+        {turns.length === 0 ? (
+          <p className="rounded-xl border border-dashed border-zinc-300 bg-white p-6 text-sm text-zinc-500">
+            还没有消息。问一家店、比三家、或者问问怎么走。
+          </p>
+        ) : (
+          turns.map((turn, index) => (
+            <div key={`${turn.role}-${index}`} className="flex flex-col gap-2">
+              <div
+                className={
+                  turn.role === "user"
+                    ? "self-end rounded-2xl bg-zinc-900 px-3 py-2 text-sm text-white"
+                    : "self-start rounded-2xl bg-white px-3 py-2 text-sm shadow-sm"
+                }
+              >
+                {turn.content}
+              </div>
+              {turn.merchants?.map((merchant) =>
+                merchant.external_url ? (
+                  <a
+                    key={merchant.id}
+                    className="self-start text-sm text-sky-700 underline"
+                    href={merchant.external_url}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    去「{merchant.name}」小程序看看
+                  </a>
+                ) : null,
+              )}
+            </div>
+          ))
+        )}
+      </section>
+      <form onSubmit={onSubmit} className="flex gap-2">
+        <input
+          value={draft}
+          onChange={(event) => setDraft(event.target.value)}
+          maxLength={200}
+          placeholder="想逛哪家店？"
+          className="flex-1 rounded-xl border border-zinc-300 bg-white px-3 py-2 text-sm"
+        />
+        <button type="submit" className="rounded-xl bg-zinc-900 px-4 py-2 text-sm text-white">
+          发送
+        </button>
+      </form>
+    </main>
+  );
+}

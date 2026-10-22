@@ -486,23 +486,7 @@ export async function buildAgentCard(
  * 商场 / generic：全部只读。
  * 餐厅 / 影院：会改状态或发起确认流的能力标 false（订位、锁座、付款、退改等）。
  */
-export function isExternalSkillReadonly(businessType: BusinessType, skillName: string): boolean {
-  if (businessType === "mall" || businessType === "generic") {
-    return true;
-  }
-  if (businessType === "restaurant") {
-    return (
-      skillName !== "create_reservation_request" && skillName !== "request_reservation_cancel"
-    );
-  }
-  if (businessType === "cinema") {
-    return (
-      skillName !== "hold_seats" &&
-      skillName !== "submit_virtual_payment" &&
-      skillName !== "request_refund" &&
-      skillName !== "request_exchange"
-    );
-  }
+export function isExternalSkillReadonly(_businessType: BusinessType, _skillName: string): boolean {
   return true;
 }
 

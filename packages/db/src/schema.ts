@@ -15,6 +15,7 @@ import {
   unique,
   uniqueIndex,
   uuid,
+  vector,
 } from 'drizzle-orm/pg-core';
 
 /**
@@ -1318,3 +1319,53 @@ export const plannerConversations = pgTable(
 );
 
 export type PlannerConversation = typeof plannerConversations.$inferSelect;
+
+/** 逛店记忆三类；CHECK 再拦一遍 */
+export const visitorMemoryKindEnum = pgEnum('visitor_memory_kind', [
+  'shop_visit',
+  'preference',
+  'last_topic',
+]);
+
+export const VISITOR_MEMORY_EMBEDDING_DIMS = 512;
+export const VISITOR_MEMORY_SUMMARY_MAX_CHARS = 200;
+export const FAKE_EMBEDDING_MODEL = 'fake-hash-512';
+export const TRANSFORMERS_EMBEDDING_MODEL = 'bge-small-zh-v1.5@fp32';
+
+/**
+ * C34e：按顾客编号隔离的逛店记忆。visitor_id 存 cookie 原文的 sha256，不存原文。
+ * 唯一约束在迁移里用 UNIQUE NULLS NOT DISTINCT，同一家店同一类只留一行。
+ */
+export const visitorMemory = pgTable(
+  'visitor_memory',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    visitorId: text('visitor_id').notNull(),
+    mallAgentId: uuid('mall_agent_id').notNull(),
+    kind: visitorMemoryKindEnum('kind').notNull(),
+    shopId: uuid('shop_id'),
+    summary: text('summary').notNull(),
+    contentHash: text('content_hash').notNull(),
+    embedding: vector('embedding', { dimensions: VISITOR_MEMORY_EMBEDDING_DIMS }).notNull(),
+    embeddingModel: text('embedding_model').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index('visitor_memory_visitor_mall_updated_idx').on(
+      table.visitorId,
+      table.mallAgentId,
+      table.updatedAt,
+    ),
+    check(
+      'visitor_memory_kind_check',
+      sql`${table.kind} in ('shop_visit', 'preference', 'last_topic')`,
+    ),
+    check(
+      'visitor_memory_summary_len_check',
+      sql`char_length(${table.summary}) <= ${VISITOR_MEMORY_SUMMARY_MAX_CHARS}`,
+    ),
+  ],
+);
+
+export type VisitorMemory = typeof visitorMemory.$inferSelect;

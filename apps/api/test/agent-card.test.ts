@@ -11,7 +11,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { buildApp } from "../src/app";
 import { listExternalSkillsForCard } from "../src/external-skills";
-import { DEFAULT_SEED_RESTAURANT_ID } from "../src/admin-menu";
+import { DEFAULT_SEED_RESTAURANT_ID } from "../src/seed-ids";
 
 const repoRoot = path.resolve(process.cwd(), "../..");
 config({ path: path.join(repoRoot, ".env") });
