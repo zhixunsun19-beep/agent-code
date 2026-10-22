@@ -17,6 +17,7 @@
     "demo:mall": "tsx scripts/demo-mall.ts",
     "personal:init": "tsx scripts/personal-init.ts",
     "eval:mall": "tsx scripts/eval-mall.ts",
+    "eval:memory": "tsx scripts/eval-memory.ts",
     "check:assistant-secrets": "tsx scripts/check-no-assistant-secrets.ts",
     "demo:connect": "tsx scripts/demo-connect.ts",
     "demo:mall-compare": "tsx scripts/demo-mall-compare.ts",

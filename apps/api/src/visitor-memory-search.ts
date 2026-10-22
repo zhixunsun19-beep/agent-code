@@ -16,12 +16,18 @@ export const MEMORY_PROMPT_WRAP =
 export let lastSearchSql = "";
 
 export function sqlTemplateText(query: SQL): string {
-  const compiled = query.toQuery({
-    escapeName: (name) => name,
-    escapeParam: (_value, index) => `$${index + 1}`,
-    escapeString: (value) => value,
-  });
-  return compiled.sql;
+  return query.queryChunks
+    .map((chunk) => {
+      if (typeof chunk === "string") return chunk;
+      if (chunk && typeof chunk === "object" && "value" in chunk) {
+        const value = (chunk as { value: unknown }).value;
+        if (Array.isArray(value) && value.every((part) => typeof part === "string")) {
+          return value.join("");
+        }
+      }
+      return "?";
+    })
+    .join("");
 }
 
 function asRows<T>(result: unknown): T[] {
@@ -59,6 +65,7 @@ export async function searchMemory(input: {
   mallAgentId?: string;
   query: string;
   queryVector?: number[];
+  threshold?: number;
 }): Promise<MemoryHit[]> {
   if (!input.visitorId) {
     throw new Error("visitorId required");
@@ -91,7 +98,7 @@ export async function searchMemory(input: {
       similarity: Number(row.similarity),
       embeddingModel: String(row.embedding_model),
     }))
-    .filter((hit) => hit.similarity >= MEMORY_SIMILARITY_THRESHOLD);
+    .filter((hit) => hit.similarity >= (input.threshold ?? MEMORY_SIMILARITY_THRESHOLD));
 }
 
 export async function loadOpeningRecap(input: {
