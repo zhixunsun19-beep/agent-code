@@ -1,5 +1,6 @@
 /**
- * Phase 15：个人 Agent（3002）正式接商场 —— 发现 Card → 同源 mall-ask（转发 message:send）→ 追问。
+ * Phase 15：个人 Agent（3002）接商场 A2A（Card → mall-ask / message:send）。
+ * 顾客逛店现场演示改走 chatbot（3003，`pnpm demo:chat-memory`），本脚本只覆盖个人 Agent ↔ 商场。
  * 假模型可跑。只读：不下单、不付款、不订位。
  *
  * 用法（API 进程已配 PERSONAL_CLIENT_TOKEN / .local/personal-token）：
