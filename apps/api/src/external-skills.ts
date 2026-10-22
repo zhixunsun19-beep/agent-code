@@ -61,55 +61,8 @@ export const RESTAURANT_SKILL_DEFINITIONS: ExternalSkillDefinition[] = [
     returns: "{ name, address, opening_hours, is_open, table_count }",
   },
   {
-    name: "get_menu",
-    description:
-      "按分类列出当前在售菜品（含价格、辣度、标签，以及可选规格 variants、加料 addons、可选辣度 spice_choices）。下架菜不出现。",
-    inputSchema: {
-      type: "object",
-      properties: {},
-      additionalProperties: false,
-    },
-    returns:
-      "{ currency, categories: [{ id, name, items: [{ id, name, price_cents, spicy_level, description, tags, variants: [{ id, name, price_cents, is_default }], addons: [{ id, name, price_cents }], spice_choices: number[] }] }] }",
-  },
-  {
-    name: "recommend_items",
-    description:
-      "按人数、预算、忌口由店家服务端配好一整桌菜（凉菜/热菜/汤 + 按人数的主食与饮品）；价格一律服务端核算，忽略外部价格。勿传任何价格字段。",
-    inputSchema: {
-      type: "object",
-      properties: {
-        party_size: {
-          type: "integer",
-          minimum: 1,
-          maximum: 20,
-          description: "用餐人数（决定菜道数≈人数+1，以及主食/饮品份数）",
-        },
-        budget_cents: {
-          type: "integer",
-          minimum: 1,
-          maximum: 100000000,
-          description: "预算（分）；尽量贴近不超，不够则减道数并返回 within_budget=false",
-        },
-        constraints: {
-          type: "object",
-          properties: {
-            no_spicy: { type: "boolean" },
-            vegetarian: { type: "boolean" },
-            no_cilantro: { type: "boolean" },
-            no_peanut: { type: "boolean" },
-          },
-          additionalProperties: false,
-        },
-      },
-      additionalProperties: false,
-    },
-    returns:
-      "{ party_size, budget_cents, within_budget, budget_shortfall_cents, total_cents, per_capita_cents, missing_categories, dish_count, highlights: [{ name, unit_price_cents, quantity, subtotal_cents, reason }], items: [{ item_id, name, quantity, unit_price_cents, subtotal_cents, reason, category, kind }], bill_text }",
-  },
-  {
     name: "ask",
-    description: "向门店 Agent 提问（只读：查菜单/推荐）；不会下单或改单。",
+    description: "向门店 Agent 提问（只读：店名/地址/营业时间/简介）；不会下单或改单。",
     inputSchema: {
       type: "object",
       required: ["question"],

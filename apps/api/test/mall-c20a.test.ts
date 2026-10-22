@@ -1,5 +1,5 @@
 /**
- * C20a：商场数据、步行时间、示例日料扫码点餐冒烟。
+ * C20a：商场数据、步行时间、示例日料扫码仍能解析。
  */
 import path from "node:path";
 
@@ -13,7 +13,6 @@ import {
   createDb,
   malls,
   restaurants,
-  sessions,
   type Db,
 } from "@agent-code/db";
 
@@ -42,16 +41,11 @@ const app = buildApp({
   adminToken: process.env.ADMIN_TOKEN ?? "ci-test-token-not-a-secret",
 });
 
-const createdSessionIds: string[] = [];
-
 beforeAll(async () => {
   await app.ready();
 });
 
 afterAll(async () => {
-  for (const id of createdSessionIds) {
-    await db.delete(sessions).where(eq(sessions.id, id));
-  }
   await app.close();
   await db.$client.end();
 });
@@ -86,7 +80,7 @@ describe("C20a 商场数据与步行时间", () => {
     expect(walkingMinutesBetween(3, 3, cfg, { sameMerchant: true })).toBe(0);
   });
 
-  it("示例日料可走通扫码 → 查菜单", async () => {
+  it("示例日料扫码仍能解析出门店", async () => {
     const [code] = await db
       .select()
       .from(agentCodes)
@@ -94,25 +88,12 @@ describe("C20a 商场数据与步行时间", () => {
       .limit(1);
     expect(code?.status).toBe("active");
 
-    const sessionRes = await app.inject({
-      method: "POST",
-      url: "/api/sessions",
-      payload: { codeId: SUSHI_CODE },
-    });
-    expect(sessionRes.statusCode).toBe(201);
-    const sessionBody = sessionRes.json() as { sessionId?: string };
-    expect(sessionBody.sessionId).toBeTruthy();
-    if (sessionBody.sessionId) {
-      createdSessionIds.push(sessionBody.sessionId);
-    }
-
-    const menuRes = await app.inject({
+    const resolved = await app.inject({
       method: "GET",
-      url: `/api/codes/${SUSHI_CODE}/menu`,
+      url: `/api/codes/${SUSHI_CODE}`,
     });
-    expect(menuRes.statusCode).toBe(200);
-    const body = menuRes.json() as { categories?: unknown[] };
-    expect(Array.isArray(body.categories)).toBe(true);
-    expect((body.categories ?? []).length).toBeGreaterThan(0);
+    expect(resolved.statusCode).toBe(200);
+    const body = resolved.json() as { restaurant?: { name?: string } };
+    expect(body.restaurant?.name).toBe("示例日料");
   });
 });

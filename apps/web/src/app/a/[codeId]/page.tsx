@@ -1,13 +1,17 @@
 import { CodeErrorView, type CodeErrorKind } from "@/components/CodeErrorView";
-import { LandingView, type ResolvedCode, type StoreDisplay } from "@/components/LandingView";
-import { SessionStarter } from "@/components/SessionStarter";
 
 /** 服务端请求后端用的地址；没配就走本机 4000 */
 const API_BASE_URL = process.env.API_BASE_URL ?? "http://localhost:4000";
 
 type LandingPageProps = {
-  // Next 15 里 params 是 Promise，要 await
   params: Promise<{ codeId: string }>;
+};
+
+type ResolvedCode = {
+  code: string;
+  agent: { id: string; name: string };
+  restaurant: { name: string };
+  table: { label: string } | null;
 };
 
 export default async function LandingPage({ params }: LandingPageProps) {
@@ -28,7 +32,6 @@ export default async function LandingPage({ params }: LandingPageProps) {
     } else if (response.status === 404) {
       errorKind = "invalid";
     }
-    // 其他状态码保持 unavailable
   } catch {
     // 连不上后端也走 unavailable，不抛错、不白屏
   }
@@ -37,33 +40,15 @@ export default async function LandingPage({ params }: LandingPageProps) {
     return <CodeErrorView kind={errorKind} />;
   }
 
-  // C24a：店铺电话 / 头图来自菜单接口（只在服务端查一次；查不到就不显示，不影响页面）
-  let store: StoreDisplay | null = null;
-
-  try {
-    const menuResponse = await fetch(
-      `${API_BASE_URL}/api/codes/${encodeURIComponent(codeId)}/menu`,
-      { cache: "no-store" },
-    );
-
-    if (menuResponse.status === 200) {
-      const menu = (await menuResponse.json()) as {
-        restaurant?: { phone?: string | null; coverImage?: string | null };
-      };
-      store = {
-        phone: typeof menu.restaurant?.phone === "string" ? menu.restaurant.phone : null,
-        coverImage:
-          typeof menu.restaurant?.coverImage === "string" ? menu.restaurant.coverImage : null,
-      };
-    }
-  } catch {
-    // 拿不到展示信息就用渐变底色、不显示电话
-  }
+  const tableLabel = code.table?.label ?? null;
 
   return (
-    <>
-      <LandingView code={code} store={store} />
-      <SessionStarter codeId={codeId} />
-    </>
+    <main className="mx-auto flex min-h-dvh max-w-lg flex-col gap-3 px-6 py-16">
+      <h1 className="text-2xl font-semibold text-zinc-900">{code.restaurant.name}</h1>
+      {tableLabel ? <p className="text-sm text-zinc-600">{tableLabel} 号桌</p> : null}
+      <p className="text-sm text-zinc-600">
+        点餐已经收进归档演示。这个码还有效，稍后会直接进入聊天（带着这家店）。
+      </p>
+    </main>
   );
 }

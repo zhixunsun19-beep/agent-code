@@ -7,25 +7,12 @@ import type { FastifyInstance } from "fastify";
 import { extractBearerToken, isAdminTokenValid } from "./auth";
 import { registerAdminCinemaOnScope } from "./admin-cinema";
 import { registerAdminExternalOnScope } from "./admin-external";
-import { registerAdminHistoryRoutes } from "./admin-history";
-import { registerAdminKitchenRoutes } from "./kitchen";
 import { registerAdminMallOnScope } from "./admin-mall";
-import { DEFAULT_SEED_RESTAURANT_ID, registerAdminMenuRoutes } from "./admin-menu";
 import { registerAdminReservationOnScope } from "./admin-reservations";
 import { registerAdminRestaurantRoutes } from "./admin-restaurant";
-import { registerAdminStatsRoutes } from "./admin-stats";
 import { registerAdminTableRoutes } from "./admin-tables";
-import {
-  ADMIN_ORDER_STAGE_FILTERS,
-  acceptOrder,
-  advanceOrderProgress,
-  cancelOrderByStaff,
-  listAdminOrders,
-  listKitchenOrders,
-  type AdminOrderStageFilter,
-} from "./order";
 import { registerQrRoutes } from "./qr";
-import { registerAdminStaffRoutes } from "./staff";
+import { DEFAULT_SEED_RESTAURANT_ID } from "./seed-ids";
 
 const CODE_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
 const CODE_LENGTH = 6;
@@ -446,213 +433,23 @@ export function registerAdminRoutes(app: FastifyInstance, options: AdminOptions)
       // 二维码下载接口挂在同一个作用域里，自动继承上面的 token 校验
       registerQrRoutes(scope, { db, webBaseUrl });
 
-      // C15a：呼叫服务员列表 / 已处理
-      registerAdminStaffRoutes(scope, { db });
-
-      // C15c：菜单管理
-      registerAdminMenuRoutes(scope, { db });
-      // C23c：后厨看板（逐道出餐）
-      registerAdminKitchenRoutes(scope, { db });
-
       // C16b：桌位与二维码
       registerAdminTableRoutes(scope, { db, webBaseUrl });
 
       // C16c：店铺信息
       registerAdminRestaurantRoutes(scope, { db });
 
-      // C16d：数据看板
-      registerAdminStatsRoutes(scope, { db });
-
-      // C16e：历史订单
-      registerAdminHistoryRoutes(scope, { db });
-
       // C17b：对外凭证与调用日志
       registerAdminExternalOnScope(scope, db);
 
-      // C17d：订位列表
+      // C17d：订位列表（C34c 再移走）
       registerAdminReservationOnScope(scope, db);
 
-      // C18e：影院场次 / 影票订单
+      // C18e：影院场次 / 影票订单（C34c 再移走）
       registerAdminCinemaOnScope(scope, db);
 
       // C20d：商场信息与入驻商家
       registerAdminMallOnScope(scope, db);
-
-      scope.get<{
-        Querystring: {
-          restaurantId?: string;
-          status?: AdminOrderStageFilter;
-          q?: string;
-          page?: number;
-          pageSize?: number;
-        };
-      }>(
-        "/orders",
-        {
-          schema: {
-            querystring: {
-              type: "object",
-              additionalProperties: false,
-              properties: {
-                restaurantId: { type: "string", format: "uuid" },
-                // C24d：筛选 / 搜索 / 分页（都不传时行为和以前一样）
-                status: { type: "string", enum: [...ADMIN_ORDER_STAGE_FILTERS] },
-                q: { type: "string", maxLength: 40 },
-                page: { type: "integer", minimum: 1, maximum: 100000 },
-                pageSize: { type: "integer", minimum: 1, maximum: 50 },
-              },
-            },
-          },
-        },
-        async (request, reply) => {
-          const { restaurantId, status, q, page, pageSize } = request.query;
-
-          if (status === undefined && q === undefined && page === undefined && pageSize === undefined) {
-            const kitchenOrders = await listKitchenOrders(db, { restaurantId, includePendingStaff: true });
-            reply.send({ orders: kitchenOrders });
-            return;
-          }
-
-          const result = await listAdminOrders(db, { restaurantId, status, q, page, pageSize });
-          reply.send(result);
-        },
-      );
-
-      scope.post<{
-        Params: { orderId: string };
-        Body: { status: "preparing" | "ready" | "served" };
-      }>(
-        "/orders/:orderId/progress",
-        {
-          schema: {
-            params: {
-              type: "object",
-              required: ["orderId"],
-              additionalProperties: false,
-              properties: { orderId: { type: "string", format: "uuid" } },
-            },
-            body: {
-              type: "object",
-              required: ["status"],
-              additionalProperties: false,
-              properties: {
-                status: { type: "string", enum: ["preparing", "ready", "served"] },
-              },
-            },
-          },
-        },
-        async (request, reply) => {
-          const result = await advanceOrderProgress(
-            db,
-            request.params.orderId,
-            request.body.status,
-          );
-
-          if (result.status === "order_not_found") {
-            reply.code(404).send({ error: "order_not_found" });
-            return;
-          }
-
-          if (result.status === "invalid_transition") {
-            reply.code(409).send({ error: "invalid_transition" });
-            return;
-          }
-
-          if (result.status === "not_accepted") {
-            reply.code(409).send({ error: "not_accepted" });
-            return;
-          }
-
-          reply.send({ order: result.order });
-        },
-      );
-
-      // C24c：店员手动点「接单」（只有后台口令能调，AI 工具没有这个能力）
-      scope.post<{ Params: { orderId: string } }>(
-        "/orders/:orderId/accept",
-        {
-          schema: {
-            params: {
-              type: "object",
-              required: ["orderId"],
-              additionalProperties: false,
-              properties: { orderId: { type: "string", format: "uuid" } },
-            },
-          },
-        },
-        async (request, reply) => {
-          // C24d：请求体必须为空（不接受任何字段）
-          const body = request.body as unknown;
-          if (
-            body !== undefined &&
-            body !== null &&
-            !(typeof body === "object" && !Array.isArray(body) && Object.keys(body as object).length === 0)
-          ) {
-            reply.code(400).send({ error: "invalid_request" });
-            return;
-          }
-
-          const result = await acceptOrder(db, request.params.orderId, DEFAULT_SEED_RESTAURANT_ID);
-
-          if (result.status === "order_not_found") {
-            reply.code(404).send({ error: "order_not_found" });
-            return;
-          }
-
-          if (result.status !== "ok") {
-            reply.code(409).send({ error: result.status });
-            return;
-          }
-
-          reply.send({ order_id: result.order_id, accepted_at: result.accepted_at });
-        },
-      );
-
-      // C24d：店员取消（必须带原因；后台界面先二次确认才发请求；AI / 外部接口没有这个能力）
-      scope.post<{ Params: { orderId: string }; Body: { reason: string } }>(
-        "/orders/:orderId/cancel",
-        {
-          schema: {
-            params: {
-              type: "object",
-              required: ["orderId"],
-              additionalProperties: false,
-              properties: { orderId: { type: "string", format: "uuid" } },
-            },
-            body: {
-              type: "object",
-              required: ["reason"],
-              additionalProperties: false,
-              properties: { reason: { type: "string", minLength: 1, maxLength: 100 } },
-            },
-          },
-        },
-        async (request, reply) => {
-          if (request.body.reason.trim() === "") {
-            reply.code(400).send({ error: "invalid_request" });
-            return;
-          }
-
-          const result = await cancelOrderByStaff(
-            db,
-            request.params.orderId,
-            DEFAULT_SEED_RESTAURANT_ID,
-            request.body.reason,
-          );
-
-          if (result.status === "order_not_found") {
-            reply.code(404).send({ error: "order_not_found" });
-            return;
-          }
-
-          if (result.status !== "ok") {
-            reply.code(409).send({ error: result.status });
-            return;
-          }
-
-          reply.send({ order_id: result.order_id, cancelled_at: result.cancelled_at });
-        },
-      );
     },
     { prefix: "/api/admin" },
   );

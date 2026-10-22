@@ -121,7 +121,7 @@ describe("C17b：外部凭证与调用日志", () => {
 
   it("越权能力 → 403", async () => {
     const client = await createClient({ allowedSkills: ["get_restaurant_info"] });
-    const response = await callSkill(VENUE_AGENT_ID, "get_menu", client.token);
+    const response = await callSkill(VENUE_AGENT_ID, "ask", client.token);
     expect(response.statusCode).toBe(403);
   });
 

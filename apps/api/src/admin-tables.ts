@@ -3,7 +3,7 @@ import { and, asc, eq } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 
 import { insertCodeWithGeneratedId, isUniqueViolation } from "./admin";
-import { DEFAULT_SEED_RESTAURANT_ID } from "./admin-menu";
+import { DEFAULT_SEED_RESTAURANT_ID } from "./seed-ids";
 
 type TableRow = {
   table_id: string;

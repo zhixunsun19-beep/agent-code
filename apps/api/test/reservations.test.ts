@@ -21,7 +21,7 @@ import {
   buildSlotsForDay,
   RESERVATION_PENDING_TTL_MS,
 } from "../src/reservations";
-import { DEFAULT_SEED_RESTAURANT_ID } from "../src/admin-menu";
+import { DEFAULT_SEED_RESTAURANT_ID } from "../src/seed-ids";
 
 const repoRoot = path.resolve(process.cwd(), "../..");
 config({ path: path.join(repoRoot, ".env") });

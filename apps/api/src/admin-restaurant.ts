@@ -2,7 +2,7 @@ import { restaurants, type Db } from "@agent-code/db";
 import { eq } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 
-import { DEFAULT_SEED_RESTAURANT_ID } from "./admin-menu";
+import { DEFAULT_SEED_RESTAURANT_ID } from "./seed-ids";
 import { isValidImageDataUrl } from "./image-data-url";
 
 /** C24b：电话只允许数字、空格、+、-、括号，≤ 30 字 */

@@ -1,7 +1,7 @@
 import type { Db } from "@agent-code/db";
 import type { FastifyInstance } from "fastify";
 
-import { DEFAULT_SEED_RESTAURANT_ID } from "./admin-menu";
+import { DEFAULT_SEED_RESTAURANT_ID } from "./seed-ids";
 import { beijingYmd, parseYmd } from "./beijing-time";
 import { adminCancelReservation, listReservationsForAdmin } from "./reservations";
 

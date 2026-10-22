@@ -120,8 +120,8 @@ describe("C27e：skills readonly 按真实能力", () => {
     };
     const create = body.skills.find((s) => s.name === "create_reservation_request");
     expect(create?.readonly).toBe(false);
-    const menu = body.skills.find((s) => s.name === "get_menu");
-    expect(menu?.readonly).toBe(true);
+    const info = body.skills.find((s) => s.name === "get_restaurant_info");
+    expect(info?.readonly).toBe(true);
   });
 
   it("商场与 generic 的 skills 仍全部 readonly === true", async () => {
