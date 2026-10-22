@@ -1,0 +1,122 @@
+/**
+ * C34h：chatbot 转发过来的匿名商场对话。
+ * visitor 只从 httpOnly cookie 取再哈希；请求体/请求头里的编号一律忽略。
+ */
+
+import type { ChatModel } from "@agent-code/agent-core";
+import type { Db } from "@agent-code/db";
+import type { FastifyInstance } from "fastify";
+
+import { DEFAULT_SEED_MALL_ID } from "./admin-mall";
+import { createRateLimiter, type RateLimiter } from "./external-rate-limit";
+import { charLength } from "./mall-ask-rules";
+import { isValidSessionId } from "./mall-memory";
+import { runMallAsk } from "./mall-skills";
+import { hashVisitorId, isVisitorIdShape, readVisitorIdFromCookieHeader, VISITOR_COOKIE } from "./visitor-id";
+
+export const VISITOR_CHAT_DEFAULT_IP_RATE_LIMIT = 60;
+
+export function resolveVisitorChatIpRateLimit(
+  env: Record<string, string | undefined> = process.env,
+): number {
+  const raw = env.MALL_VISITOR_CHAT_IP_RATE_LIMIT;
+  const parsed = raw ? Number.parseInt(raw, 10) : Number.NaN;
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : VISITOR_CHAT_DEFAULT_IP_RATE_LIMIT;
+}
+
+export type VisitorChatOptions = {
+  db: Db;
+  chatModel: ChatModel;
+  apiBaseUrl: string;
+  ipRateLimiter?: RateLimiter;
+  now?: () => Date;
+};
+
+function cookieFromRequest(request: { cookies?: Record<string, string>; headers: Record<string, unknown> }): string | null {
+  const fromFastify = request.cookies?.[VISITOR_COOKIE];
+  if (isVisitorIdShape(fromFastify)) return fromFastify ?? null;
+  const header = request.headers.cookie;
+  return readVisitorIdFromCookieHeader(typeof header === "string" ? header : undefined);
+}
+
+function clientIp(request: { ip: string; headers: Record<string, unknown> }): string {
+  const ip = request.ip;
+  const loopback = ip === "127.0.0.1" || ip === "::1" || ip === ":ffff:127.0.0.1";
+  if (loopback) {
+    const forwarded = request.headers["x-forwarded-for"];
+    if (typeof forwarded === "string" && forwarded.trim()) {
+      return forwarded.split(",")[0]!.trim();
+    }
+  }
+  return ip;
+}
+
+export function registerVisitorChatRoute(app: FastifyInstance, options: VisitorChatOptions): void {
+  const ipRateLimiter =
+    options.ipRateLimiter ?? createRateLimiter({ limit: resolveVisitorChatIpRateLimit() });
+
+  app.post<{ Body: { message?: string; session_id?: string; visitor_id?: string } }>(
+    "/api/mall/visitor-chat",
+    {
+      schema: {
+        body: {
+          type: "object",
+          required: ["message"],
+          additionalProperties: false,
+          properties: {
+            message: { type: "string", minLength: 1, maxLength: 200 },
+            session_id: { type: "string", pattern: "^[A-Za-z0-9_-]{8,64}$" },
+            visitor_id: { type: "string" },
+          },
+        },
+      },
+    },
+    async (request, reply) => {
+      const ip = clientIp(request);
+      if (!ipRateLimiter.tryConsume(`visitor-chat:${ip}`)) {
+        reply.code(429).send({ error: "rate_limited" });
+        return;
+      }
+
+      const rawVisitor = cookieFromRequest(request);
+      if (!rawVisitor) {
+        reply.code(400).send({ error: "visitor_missing" });
+        return;
+      }
+      const visitorHash = hashVisitorId(rawVisitor);
+      const question = String(request.body.message ?? "").trim();
+      if (!question || charLength(question) > 200) {
+        reply.code(400).send({ error: "invalid_request" });
+        return;
+      }
+      const sessionId = isValidSessionId(request.body.session_id) ? request.body.session_id : null;
+
+      try {
+        const result = await runMallAsk({
+          db: options.db,
+          chatModel: options.chatModel,
+          mallId: DEFAULT_SEED_MALL_ID,
+          apiBaseUrl: options.apiBaseUrl,
+          question,
+          now: options.now?.(),
+          clientId: visitorHash,
+          sessionId,
+        });
+        reply.send({
+          reply: result.reply,
+          answer: result.answer,
+          merchants: result.merchants,
+          followups: result.followups,
+          rejected_tools: result.rejected_tools,
+          visitor_bound: true,
+        });
+      } catch (error) {
+        request.log.error(error);
+        reply.code(502).send({
+          error: "upstream_error",
+          reply: "商场暂时答不上来，请稍后再试。",
+        });
+      }
+    },
+  );
+}

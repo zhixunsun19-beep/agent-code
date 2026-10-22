@@ -5,14 +5,28 @@
 
 import { FormEvent, useEffect, useState } from "react";
 
+import { isAllowedExternalUrl } from "../lib/external-url";
 import { VISITOR_STORAGE_KEY } from "../lib/visitor";
 
-type Turn = { role: "user" | "assistant"; content: string };
+type Merchant = {
+  id: string;
+  name: string;
+  external_url?: string | null;
+};
+
+type Turn = { role: "user" | "assistant"; content: string; merchants?: Merchant[] };
+
+function newSessionId(): string {
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
 
 export function ChatClient() {
   const [turns, setTurns] = useState<Turn[]>([]);
   const [draft, setDraft] = useState("");
   const [ready, setReady] = useState(false);
+  const [sessionId] = useState(newSessionId);
 
   useEffect(() => {
     let cancelled = false;
@@ -42,14 +56,24 @@ export function ChatClient() {
     const response = await fetch("/api/chat", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ message: text }),
+      body: JSON.stringify({ message: text, session_id: sessionId }),
     });
-    const body = (await response.json().catch(() => ({}))) as { reply?: string; error?: string };
+    const body = (await response.json().catch(() => ({}))) as {
+      reply?: string;
+      error?: string;
+      merchants?: Merchant[];
+    };
     const reply =
       typeof body.reply === "string" && body.reply
         ? body.reply
-        : "聊天服务还没接上，请稍后再试。";
-    setTurns((prev) => [...prev, { role: "assistant", content: reply }]);
+        : "商场暂时答不上来，请稍后再试。";
+    const merchants = Array.isArray(body.merchants)
+      ? body.merchants.map((m) => ({
+          ...m,
+          external_url: isAllowedExternalUrl(m.external_url) ? m.external_url : null,
+        }))
+      : [];
+    setTurns((prev) => [...prev, { role: "assistant", content: reply, merchants }]);
   }
 
   return (
@@ -66,15 +90,29 @@ export function ChatClient() {
           </p>
         ) : (
           turns.map((turn, index) => (
-            <div
-              key={`${turn.role}-${index}`}
-              className={
-                turn.role === "user"
-                  ? "self-end rounded-2xl bg-zinc-900 px-3 py-2 text-sm text-white"
-                  : "self-start rounded-2xl bg-white px-3 py-2 text-sm shadow-sm"
-              }
-            >
-              {turn.content}
+            <div key={`${turn.role}-${index}`} className="flex flex-col gap-2">
+              <div
+                className={
+                  turn.role === "user"
+                    ? "self-end rounded-2xl bg-zinc-900 px-3 py-2 text-sm text-white"
+                    : "self-start rounded-2xl bg-white px-3 py-2 text-sm shadow-sm"
+                }
+              >
+                {turn.content}
+              </div>
+              {turn.merchants?.map((merchant) =>
+                merchant.external_url ? (
+                  <a
+                    key={merchant.id}
+                    className="self-start text-sm text-sky-700 underline"
+                    href={merchant.external_url}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    去「{merchant.name}」小程序看看
+                  </a>
+                ) : null,
+              )}
             </div>
           ))
         )}

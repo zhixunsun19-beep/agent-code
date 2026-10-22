@@ -13,6 +13,7 @@ import { registerPersonalRoutes } from "./personal/routes";
 import { registerCodeRoutes } from "./codes";
 import type { RateLimiter } from "./external-rate-limit";
 import { registerExternalSkillsRoutes } from "./external-skills-router";
+import { registerVisitorChatRoute } from "./visitor-chat";
 
 /** 二维码里那条链接的前缀。生成链接的地方一律用传进来的值，不在别处写死地址。 */
 const DEFAULT_WEB_BASE_URL = "http://localhost:3000";
@@ -35,6 +36,8 @@ export type BuildAppOptions = {
   messageRateLimiter?: RateLimiter;
   /** message:send 认证前的按 IP 限流器（测试可注入；默认每 IP 每分钟 300，MALL_MESSAGE_IP_RATE_LIMIT 可改） */
   messageIpRateLimiter?: RateLimiter;
+  /** chatbot 匿名商场对话的按 IP 限流 */
+  visitorChatIpRateLimiter?: RateLimiter;
   /** 外部能力可注入时钟 */
   externalNow?: () => Date;
   /** C26c：头像状态接口的限流器 / 活动记录（测试可注入） */
@@ -141,6 +144,13 @@ export function buildApp(options: BuildAppOptions = {}) {
       webBaseUrl: options.webBaseUrl ?? DEFAULT_WEB_BASE_URL,
       apiBaseUrl: options.apiBaseUrl ?? DEFAULT_API_BASE_URL,
       rateLimiter: options.externalRateLimiter,
+      now: options.externalNow,
+    });
+    registerVisitorChatRoute(app, {
+      db: options.db,
+      chatModel: options.chatModel ?? createFakeChatModel(),
+      apiBaseUrl: options.apiBaseUrl ?? DEFAULT_API_BASE_URL,
+      ipRateLimiter: options.visitorChatIpRateLimiter ?? options.messageIpRateLimiter,
       now: options.externalNow,
     });
     registerMessageSendRoute(app, {
