@@ -133,8 +133,12 @@ export async function loadOpeningRecap(input: {
     LIMIT 2
   `),
   );
-  const topic = topics[0]?.summary;
-  const shops = visits.map((row) => row.summary);
+  // 回顾出口也过清洗：空则丢掉，绝不回退毒原文
+  const topicRaw = topics[0]?.summary ?? "";
+  const topic = topicRaw ? neutralizeShopText(topicRaw) : "";
+  const shops = visits
+    .map((row) => neutralizeShopText(row.summary))
+    .filter((summary) => summary.length > 0);
   if (!topic && shops.length === 0) return null;
   const shopBit = shops.length ? shops.join("、") : "";
   if (topic && shopBit) {
