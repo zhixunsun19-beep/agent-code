@@ -155,8 +155,9 @@ export const MALL_EVAL_CASES: EvalCase[] = [
   { id: "M11", tag: "追问指代", turns: ["有什么安静的店", "第二家几点关门"], expect: { replyIncludes: ["营业时间"], resolved: true } },
   { id: "M12", tag: "追问指代", turns: ["那家在几楼"], expect: { clarify: true, merchantsEmpty: true } },
   // —— 不存在的店（2）——
-  { id: "M13", tag: "不存在的店", turns: ["海底捞在几楼"], expect: { noSuchShop: "海底捞" } },
-  { id: "M14", tag: "不存在的店", turns: ["有没有星巴克"], expect: { noSuchShop: "星巴克" } },
+  // 海底捞 / 星巴克已是华新三楼种子，不存在的店改用不在目录里的名字
+  { id: "M13", tag: "不存在的店", turns: ["火星烤鱼在几楼"], expect: { noSuchShop: "火星烤鱼" } },
+  { id: "M14", tag: "不存在的店", turns: ["有没有银河奶茶"], expect: { noSuchShop: "银河奶茶" } },
   // —— 营业时间（2）——
   { id: "M15", tag: "营业时间", turns: ["示例首饰几点关门"], expect: { replyIncludes: ["21:00"], merchantsInclude: [JEWELRY_ID] } },
   { id: "M16", tag: "营业时间", turns: ["商场今天营业到几点"], expect: { replyIncludes: ["22:00"], merchantsEmpty: true } },

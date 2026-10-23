@@ -30,11 +30,11 @@ const db = createDb(databaseUrl);
 
 const expectedCounts = {
   malls: 1,
-  genericMerchants: 2,
+  genericMerchants: 38,
   restaurants: 2,
   cinemas: 1,
   tables: 14,
-  agents: 20,
+  agents: 56,
   agentCodes: 15,
   activeCodes: 14,
   disabledCodes: 1,
@@ -87,5 +87,39 @@ describe("种子数据", () => {
       .from(restaurants)
       .where(eq(restaurants.id, "a0000000-0000-4000-8000-000000000002"));
     expect(restaurant).toEqual({ phone: "028-8888-0000", coverImage: null });
+  });
+
+  it("C36b：华新商场三层 36 家已上架，抽查楼层和手机入口", async () => {
+    const rows = await db
+      .select({
+        name: genericMerchants.name,
+        floor: agents.floor,
+        published: genericMerchants.isPublished,
+        entries: genericMerchants.mobileEntries,
+        description: genericMerchants.description,
+        address: genericMerchants.address,
+        mallId: agents.mallId,
+      })
+      .from(genericMerchants)
+      .innerJoin(agents, eq(agents.genericMerchantId, genericMerchants.id))
+      .where(eq(agents.mallId, "a2000000-0000-4000-8000-000000000001"));
+    const huaxin = rows.filter((row) => row.address.includes("华新商场·重庆"));
+    expect(huaxin.length).toBeGreaterThanOrEqual(36);
+    const byName = new Map(huaxin.map((row) => [row.name, row]));
+    expect(byName.get("周大福")?.floor).toBe(1);
+    expect(byName.get("优衣库")?.floor).toBe(2);
+    expect(byName.get("海底捞")?.floor).toBe(3);
+    expect(byName.get("华新本地女装")?.entries).toEqual([]);
+    expect(byName.get("华新川菜")?.entries).toEqual([]);
+    expect(byName.get("米家生活")?.description).toContain("智能家电");
+    expect(byName.get("小米")?.description).toContain("手机数码");
+    expect(byName.get("米家生活")?.description).not.toBe(byName.get("小米")?.description);
+    for (const row of huaxin) {
+      expect(row.published).toBe(true);
+      for (const entry of row.entries ?? []) {
+        if (entry.platform === "meituan") expect(entry.search_hint).toContain("重庆");
+        expect(entry.url ?? null).toBeNull();
+      }
+    }
   });
 });

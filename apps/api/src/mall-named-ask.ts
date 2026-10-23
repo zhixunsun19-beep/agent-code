@@ -52,9 +52,17 @@ export function detectMissingNamedShop(
   }
   for (const word of known) {
     if (!word) continue;
-    if (core.includes(word) || word.includes(core)) return null;
+    // 店名比品类长（暗格数码）不能因为带了「数码」就当成已有的品类店
+    if (core === word || (word.length > core.length && word.includes(core))) return null;
   }
   return candidate;
+}
+
+/** 「问问首饰店」是品类；「问问暗格数码店」是店名，不能按品类把所有数码店抓进来 */
+function mentionsBareCategoryShop(question: string, category: string): boolean {
+  const stripped = question.replace(/请问|帮我问|问一下|问问|帮我/g, "");
+  if (!stripped.includes(`${category}店`)) return false;
+  return !new RegExp(`[\\u4e00-\\u9fa5A-Za-z0-9]${category}店`).test(stripped);
 }
 
 function genericOnly<T extends NamedShopLike>(merchants: T[]): T[] {
@@ -100,7 +108,7 @@ export function resolveNamedGenericShops<T extends NamedShopLike>(
   }
 
   const category = detectCategory(question);
-  if (category && new RegExp(`${category}店`).test(question)) {
+  if (category && mentionsBareCategoryShop(question, category)) {
     const hits = categoryHits(category, generics);
     if (hits.length === 1) {
       return { kind: "one", shops: hits };
