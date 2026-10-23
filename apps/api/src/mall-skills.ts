@@ -13,6 +13,8 @@ import { agents, cinemas, genericMerchants, malls, restaurants, type Db } from "
 import { and, eq, inArray } from "drizzle-orm";
 
 import { neutralizeShopText, type FaqAnswer } from "./shop-faq";
+import { formatMobileGuidance, NO_MOBILE_ENTRY_HINT, readMobileEntries } from "./mobile-entries";
+import type { MobileEntry } from "@agent-code/db";
 
 import { GENERIC_PUBLISHED } from "./generic-published";
 
@@ -103,6 +105,8 @@ export type DiscoverableMerchant = {
   avatar_icon: string | null;
   /** C36c：店铺品类（服装/首饰/茶饮/美妆/数码/其他）；餐厅影院为空 */
   shop_category: string | null;
+  /** C36d：手机入口。没有核实过的链接时 url 为空 */
+  mobile_entries: MobileEntry[];
 };
 
 function requireMallId(context: ExternalSkillContext): string | null {
@@ -244,6 +248,7 @@ export async function listDiscoverableMerchants(
       genericIsOpen: genericMerchants.isOpen,
       genericExternalUrl: genericMerchants.externalUrl,
       genericShopCategory: genericMerchants.category,
+      genericMobileEntries: genericMerchants.mobileEntries,
     })
     .from(agents)
     .leftJoin(restaurants, eq(restaurants.id, agents.restaurantId))
@@ -283,6 +288,7 @@ export async function listDiscoverableMerchants(
         category: row.category,
         avatar_icon: row.avatarIcon,
         shop_category: null,
+        mobile_entries: [],
       });
       continue;
     }
@@ -307,6 +313,7 @@ export async function listDiscoverableMerchants(
         category: row.category,
         avatar_icon: row.avatarIcon,
         shop_category: null,
+        mobile_entries: [],
       });
       continue;
     }
@@ -331,6 +338,7 @@ export async function listDiscoverableMerchants(
         category: row.category,
         avatar_icon: row.avatarIcon,
         shop_category: row.genericShopCategory,
+        mobile_entries: readMobileEntries(row.genericMobileEntries, row.genericExternalUrl, row.genericName),
       });
     }
   }
@@ -956,6 +964,7 @@ export type MallAskMerchant = {
   reason: string;
   card_url: string;
   external_url: string | null;
+  mobile_entries: MobileEntry[];
   avatar_state: "idle" | "thinking" | "speaking" | "offline";
 };
 
@@ -1161,16 +1170,26 @@ const WRITE_REFUSAL_TAIL = "我只能帮你搜店、介绍店和指路。";
  * 没外链 / 没指明店 → 「这个我这边不办理，我没有找到这家店的小程序入口」（不含任何链接）。
  * 外链只用库里登记的，绝不编造。
  */
-export function buildWriteRefusal(targets: Array<{ name: string; external_url: string | null }>): string {
-  const linked = targets.filter((m) => m.external_url).slice(0, 2);
-  if (linked.length === 0) {
-    return `${WRITE_REFUSAL_HEAD}，我没有找到这家店的小程序入口。${WRITE_REFUSAL_TAIL}`;
+export function buildWriteRefusal(
+  targets: Array<{ name: string; external_url: string | null; mobile_entries?: MobileEntry[] }>,
+): string {
+  const bits: string[] = [];
+  for (const target of targets) {
+    const entries = target.mobile_entries ?? [];
+    const linked = entries.filter((entry) => entry.url);
+    const spoken = formatMobileGuidance(entries);
+    if (linked.length > 0) {
+      bits.push(`给你商家的小程序入口：${linked.map((entry) => entry.url).join("；")}`);
+    }
+    if (spoken && linked.length === 0) bits.push(spoken);
+    else if (spoken && !spoken.includes("店铺外链")) bits.push(spoken);
+    else if (!spoken && target.external_url) bits.push(`给你商家的小程序入口：${target.external_url}`);
   }
-  const body =
-    linked.length === 1
-      ? linked[0]!.external_url
-      : linked.map((m) => `「${m.name}」${m.external_url}`).join("；");
-  return `${WRITE_REFUSAL_HEAD}，给你商家的小程序入口：${body}。${WRITE_REFUSAL_TAIL}`;
+  const body = bits.slice(0, 3).join("；");
+  if (!body) {
+    return `${WRITE_REFUSAL_HEAD}，我没有找到这家店的小程序入口。${NO_MOBILE_ENTRY_HINT}。${WRITE_REFUSAL_TAIL}`;
+  }
+  return `${WRITE_REFUSAL_HEAD}，${body}。${WRITE_REFUSAL_TAIL}`;
 }
 
 function ownMallLabel(mallName: string): string {
@@ -1208,6 +1227,7 @@ function toAskMerchant(m: DiscoverableMerchant, question: string): MallAskMercha
     reason: reasonForMerchant(m, question),
     card_url: m.card_url,
     external_url: m.external_url ?? null,
+    mobile_entries: m.mobile_entries ?? [],
     avatar_state: avatarStateForMerchant(m),
   };
 }
@@ -1405,6 +1425,7 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
             reason: "对比询问",
             card_url: "",
             external_url: shop.external_url,
+            mobile_entries: raw?.mobile_entries ?? [],
             avatar_state: "idle" as const,
           };
       card.external_url = shop.external_url;

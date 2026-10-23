@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 
 import { AgentAvatar } from "./AgentAvatar";
 import { useAgentStatuses } from "../lib/useAgentStatuses";
+import { isAllowlistedShopUrl } from "../lib/shop-url";
 
 type Card = {
   name?: string;
@@ -111,17 +112,17 @@ export function MerchantCardClient({ agentId }: { agentId: string }) {
           </ul>
         </div>
       ) : null}
-      {card.external_url ? (
+      {isAllowlistedShopUrl(card.external_url) ? (
         <a
           href={card.external_url}
           target="_blank"
           rel="noreferrer"
           className="inline-flex rounded-lg bg-sky-600 px-4 py-2 text-sm text-white"
         >
-          打开外链（小程序/官网占位）
+          打开手机入口
         </a>
       ) : (
-        <p className="text-sm text-neutral-500">这家店还没有外链。</p>
+        <p className="text-sm text-neutral-500">这家店还没有可跳转的手机入口。没有核实过的链接不会编出来。</p>
       )}
       <p className="text-xs text-neutral-400">
         本页是薄名片，不是自建点餐页。真实交易请走外链。

@@ -390,7 +390,25 @@ export function MallConnectClient() {
                             </div>
                             <p className="mt-1 text-xs text-neutral-600">{m.reason}</p>
                             <div className="mt-2 flex flex-wrap gap-2">
-                              {m.external_url ? (
+                              {m.mobile_entries && m.mobile_entries.length > 0 ? (
+                                m.mobile_entries.slice(0, 3).map((entry, entryIndex) =>
+                                  entry.url ? (
+                                    <a
+                                      key={`${m.id}-${entryIndex}`}
+                                      href={entry.url}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      className="rounded bg-sky-600 px-2 py-1 text-xs text-white"
+                                    >
+                                      {entry.label}
+                                    </a>
+                                  ) : (
+                                    <p key={`${m.id}-${entryIndex}`} className="text-xs text-neutral-600">
+                                      {entry.label}
+                                    </p>
+                                  ),
+                                )
+                              ) : m.external_url ? (
                                 <a
                                   href={m.external_url}
                                   target="_blank"

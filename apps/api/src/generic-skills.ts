@@ -13,6 +13,8 @@ import { isAllowlistedMiniappUrl } from "./external-url";
 import { MINIAPP_DOMAIN_ALLOWLIST } from "./shop-onboard-rules";
 import { isMerchantOpenAt } from "./opening-at";
 import { answerFromFaq, neutralizeShopText, type FaqAnswer, type FaqEntry } from "./shop-faq";
+import { formatMobileGuidance, NO_MOBILE_ENTRY_HINT, readMobileEntries } from "./mobile-entries";
+import type { MobileEntry } from "@agent-code/db";
 
 async function loadGenericProfile(
   db: Db,
@@ -26,6 +28,7 @@ async function loadGenericProfile(
   floor: number | null;
   unit_number: string | null;
   external_url: string | null;
+  mobile_entries: MobileEntry[];
   opening_hours: Record<string, string> | null;
   is_open: boolean;
   mall: { id: string; name: string } | null;
@@ -38,6 +41,7 @@ async function loadGenericProfile(
       description: genericMerchants.description,
       address: genericMerchants.address,
       externalUrl: genericMerchants.externalUrl,
+      mobileEntries: genericMerchants.mobileEntries,
       openingHours: genericMerchants.openingHours,
       isOpen: genericMerchants.isOpen,
       faq: genericMerchants.faq,
@@ -74,6 +78,7 @@ async function loadGenericProfile(
     floor: row.floor,
     unit_number: row.unitNumber,
     external_url: safeShopUrl(row.externalUrl),
+    mobile_entries: readMobileEntries(row.mobileEntries, row.externalUrl, row.name),
     opening_hours: row.openingHours,
     is_open: row.isOpen,
     mall: row.mallId && row.mallName ? { id: row.mallId, name: row.mallName } : null,
@@ -185,8 +190,15 @@ function floorLine(profile: { floor: number | null; unit_number: string | null }
   return `在 ${profile.floor} 楼${unit}`;
 }
 
-function miniappLine(url: string | null): string {
-  return url ? `给你商家的小程序入口：${url}` : NO_MINIAPP;
+function miniappLine(url: string | null, entries: MobileEntry[]): string {
+  const spoken = formatMobileGuidance(entries);
+  const linked = entries.filter((entry) => entry.url);
+  if (linked.length > 0) {
+    return `给你商家的小程序入口：${linked.map((entry) => entry.url).join("；")}${spoken && !spoken.includes("店铺外链") ? `。${spoken}` : ""}`;
+  }
+  if (spoken) return spoken;
+  if (url) return `给你商家的小程序入口：${url}`;
+  return `${NO_MINIAPP}。${NO_MOBILE_ENTRY_HINT}`;
 }
 
 export type GenericAskMerchant = {
@@ -243,6 +255,7 @@ export async function runGenericAsk(options: {
     at,
   });
   const url = profile.external_url;
+  const entries = profile.mobile_entries;
   const merchant: GenericAskMerchant = {
     id: options.agentId,
     name: profile.name,
@@ -257,9 +270,7 @@ export async function runGenericAsk(options: {
   const toolsUsed = ["get_profile", "list_links"];
 
   if (looksLikeWrite(options.question)) {
-    const reply = url
-      ? `${WRITE_REFUSAL_HEAD}，${miniappLine(url)}。${WRITE_REFUSAL_TAIL}`
-      : `${WRITE_REFUSAL_HEAD}，${NO_MINIAPP}。${WRITE_REFUSAL_TAIL}`;
+    const reply = `${WRITE_REFUSAL_HEAD}，${miniappLine(url, entries)}。${WRITE_REFUSAL_TAIL}`;
     return {
       reply,
       answer: reply,
@@ -277,7 +288,7 @@ export async function runGenericAsk(options: {
     `「${profile.name}」${floorLine(profile)}`,
     description,
     hours ? `营业时间 ${hours}（现在${isOpen ? "营业中" : "没营业"}）` : "营业时间没登记",
-    miniappLine(url),
+    miniappLine(url, entries),
   ];
   // C33e：店主问答当数据带进来；命中的只引用原文回答
   const faqAnswers = answerFromFaq(options.question, profile.faq);

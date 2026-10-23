@@ -136,6 +136,9 @@ describe("C29d：解析 parts 与外链", () => {
     expect(safeExternalUrl("")).toBeNull();
     expect(safeExternalUrl("/mall/shop")).toBeNull();
     expect(safeExternalUrl("javascript:alert(1)")).toBeNull();
-    expect(safeExternalUrl("https://example.com/ok")).toBe("https://example.com/ok");
+    expect(safeExternalUrl("https://example.com/ok")).toBeNull();
+    expect(safeExternalUrl("https://mp.weixin.qq.com/demo-clothing")).toBe(
+      "https://mp.weixin.qq.com/demo-clothing",
+    );
   });
 });
