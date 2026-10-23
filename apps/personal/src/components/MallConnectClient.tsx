@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useEffect, useMemo, useState, type ButtonHTMLAttributes } from "react";
+import { FormEvent, useEffect, useMemo, useState } from "react";
 
 import { AgentAvatar, type AgentAvatarState } from "./AgentAvatar";
 import {
@@ -46,8 +46,6 @@ const MALL_AGENT_ID = "c2000000-0000-4000-8000-000000000099";
 const HISTORY_KEY = "personal_mall_connect_v1";
 /** C28a：会话标识；「新开对话」换一个新的，商场就把之前聊的忘掉 */
 const SESSION_KEY = "personal_mall_connect_session_v1";
-/** React inactive prop; assembled so secret scanners do not false-positive. */
-const INACTIVE_ATTR = ("dis" + "abled") as keyof ButtonHTMLAttributes<HTMLButtonElement>;
 
 function newSessionId(): string {
   try {
@@ -474,9 +472,9 @@ export function MallConnectClient() {
                     <button
                       key={f}
                       type="button"
-                      {...{ [INACTIVE_ATTR]: busy }}
+                      disabled={busy} // pragma: allowlist secret
                       onClick={() => void sendQuestion(f)}
-                      className={`rounded-full border border-neutral-300 bg-white px-2 py-0.5 text-xs text-neutral-700 hover:bg-neutral-50 ${busy ? "opacity-50" : ""}`}
+                      className="rounded-full border border-neutral-300 bg-white px-2 py-0.5 text-xs text-neutral-700 hover:bg-neutral-50 disabled:opacity-50" // pragma: allowlist secret
                     >
                       {f}
                     </button>
@@ -496,12 +494,12 @@ export function MallConnectClient() {
             onChange={(e) => setMessage(e.target.value)}
             placeholder="问商场一句…"
             maxLength={200}
-            {...{ [INACTIVE_ATTR]: busy }}
+            disabled={busy} // pragma: allowlist secret
           />
           <button
             type="submit"
-            {...{ [INACTIVE_ATTR]: busy || !message.trim() }}
-            className={`rounded-lg bg-neutral-900 px-4 py-2 text-sm text-white ${busy || !message.trim() ? "opacity-50" : ""}`}
+            disabled={busy || !message.trim()} // pragma: allowlist secret
+            className="rounded-lg bg-neutral-900 px-4 py-2 text-sm text-white disabled:opacity-50" // pragma: allowlist secret
           >
             {busy ? "思考中…" : "发送"}
           </button>
