@@ -14,6 +14,7 @@ import { vectorToSql, visitorMemory, type Db } from "@agent-code/db";
 import { and, eq, sql } from "drizzle-orm";
 
 import { DEFAULT_SEED_MALL_ID } from "./admin-mall";
+import { dropInjectionText } from "./shop-faq";
 import { listDiscoverableMerchants } from "./mall-skills";
 import { SEED_MALL_AGENT_ID } from "./seed-ids";
 
@@ -134,7 +135,7 @@ export async function writeVisitorMemory(input: WriteVisitorMemoryInput): Promis
       shopId = null;
       if (item.kind === "shop_visit") continue;
     }
-    let text = redactMemoryText(item.text).trim();
+    let text = dropInjectionText(redactMemoryText(item.text).trim());
     if (!text) continue;
     const tokens = await input.embedding.countTokens(text);
     if (tokens > EMBEDDING_TOKEN_WARN_LIMIT) {

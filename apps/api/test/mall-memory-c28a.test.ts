@@ -269,8 +269,8 @@ describe("C28a：清空与边界", () => {
 
   it("按名字问不存在的店 → 明确说没有，且不返回店", async () => {
     const client = await createClient();
-    const body = await ask(client.token, "海底捞在几楼");
-    expect(body.reply).toContain("海底捞");
+    const body = await ask(client.token, "火星烤鱼在几楼");
+    expect(body.reply).toContain("火星烤鱼");
     expect(body.reply).toMatch(/没有查到/);
     expect(body.merchants).toEqual([]);
   });

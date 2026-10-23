@@ -27,6 +27,14 @@ import {
   type Db,
 } from '@agent-code/db';
 
+import {
+  HUAXIN_OPENING_HOURS,
+  HUAXIN_SHOPS,
+  huaxinAddress,
+  huaxinAgentId,
+  huaxinGenericId,
+} from './huaxin-merchants';
+
 // ---------------------------------------------------------------- 写死的 uuid
 
 const ORGANIZATION_ID = 'a0000000-0000-4000-8000-000000000001';
@@ -397,6 +405,44 @@ function buildCinemaRows() {
   };
 }
 
+function buildHuaxinRows() {
+  const publishedAt = new Date('2026-10-23T00:00:00Z');
+  return HUAXIN_SHOPS.map((shop) => ({
+    generic: {
+      id: huaxinGenericId(shop.n),
+      organizationId: ORGANIZATION_ID,
+      name: shop.name,
+      address: huaxinAddress(shop.floor),
+      description: shop.description,
+      externalUrl: null as string | null,
+      mobileEntries: shop.mobileEntries,
+      openingHours: HUAXIN_OPENING_HOURS,
+      isOpen: true,
+      faq: shop.faq,
+      category: shop.category,
+      isPublished: true,
+      publishedAt,
+    },
+    agent: {
+      id: huaxinAgentId(shop.n),
+      restaurantId: null,
+      cinemaId: null,
+      genericMerchantId: huaxinGenericId(shop.n),
+      mallId: MALL_ID,
+      tableId: null,
+      name: shop.name,
+      kind: 'venue' as const,
+      businessType: 'generic' as const,
+      category: '其他',
+      status: 'active' as const,
+      floor: shop.floor,
+      unitNumber: shop.unitNumber,
+      tags: shop.tags,
+      discoverableInMall: true,
+    },
+  }));
+}
+
 async function seed(db: Db): Promise<void> {
   const rows = buildRows();
   const cinema = buildCinemaRows();
@@ -404,6 +450,10 @@ async function seed(db: Db): Promise<void> {
   await db.insert(organizations).values(rows.organizationRows).onConflictDoNothing();
   await db.insert(malls).values(rows.mallRows).onConflictDoNothing();
   await db.insert(genericMerchants).values(rows.genericMerchantRows).onConflictDoNothing();
+  const huaxin = buildHuaxinRows();
+  for (const row of huaxin) {
+    await db.insert(genericMerchants).values(row.generic).onConflictDoNothing();
+  }
   await db.insert(restaurants).values(rows.restaurantRows).onConflictDoNothing();
   await db.insert(cinemas).values(cinema.cinemaRows).onConflictDoNothing();
   for (const row of cinema.cinemaRows) {
@@ -440,6 +490,24 @@ async function seed(db: Db): Promise<void> {
       })
       .where(eq(genericMerchants.id, row.id));
   }
+  for (const row of huaxin) {
+    await db
+      .update(genericMerchants)
+      .set({
+        name: row.generic.name,
+        address: row.generic.address,
+        description: row.generic.description,
+        externalUrl: row.generic.externalUrl,
+        mobileEntries: row.generic.mobileEntries,
+        openingHours: row.generic.openingHours,
+        isOpen: row.generic.isOpen,
+        faq: row.generic.faq,
+        category: row.generic.category,
+        isPublished: row.generic.isPublished,
+        publishedAt: row.generic.publishedAt,
+      })
+      .where(eq(genericMerchants.id, row.generic.id));
+  }
   for (const row of rows.mallRows) {
     await db
       .update(malls)
@@ -461,8 +529,11 @@ async function seed(db: Db): Promise<void> {
   await db.insert(tables).values(rows.tableRows).onConflictDoNothing();
   await db.insert(agents).values(rows.agentRows).onConflictDoNothing();
   await db.insert(agents).values(cinema.cinemaAgentRows).onConflictDoNothing();
+  for (const row of huaxin) {
+    await db.insert(agents).values(row.agent).onConflictDoNothing();
+  }
   // C20a / C35d：已有门店 Agent 补上名称与商场挂载字段（onConflictDoNothing 不会改旧行）
-  for (const row of [...rows.agentRows, ...cinema.cinemaAgentRows]) {
+  for (const row of [...rows.agentRows, ...cinema.cinemaAgentRows, ...huaxin.map((item) => item.agent)]) {
     if (row.kind !== 'venue') {
       continue;
     }

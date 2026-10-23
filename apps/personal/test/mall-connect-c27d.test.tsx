@@ -18,6 +18,7 @@ describe("C27d personal 主路径", () => {
     expect(connect).toContain("/api/personal/mall-ask");
     expect(connect).toContain("AgentAvatar");
     expect(connect).toContain("external_url");
+    expect(connect).toContain("isAllowlistedShopUrl");
     expect(connect).toContain("parseMallAskResponse");
     expect(connect).toContain("shopAskedHint");
     expect(connect).toContain("shopHint");

@@ -148,7 +148,7 @@ describe("C31c：asked_shops 与安全回复", () => {
       .limit(1);
     await db
       .update(genericMerchants)
-      .set({ externalUrl: "javascript:alert(1)" })
+      .set({ externalUrl: "javascript:alert(1)", mobileEntries: [] })
       .where(eq(genericMerchants.id, CLOTHING_GENERIC_ID));
     try {
       fake.script([]);
@@ -170,7 +170,7 @@ describe("C31c：asked_shops 与安全回复", () => {
     } finally {
       await db
         .update(genericMerchants)
-        .set({ externalUrl: orig?.url ?? "https://mp.weixin.qq.com/demo-clothing" })
+        .set({ externalUrl: orig?.url ?? "https://mp.weixin.qq.com/demo-clothing", mobileEntries: [] })
         .where(eq(genericMerchants.id, CLOTHING_GENERIC_ID));
       await db.execute(sql`select pg_advisory_unlock(32001820)`);
     }

@@ -195,7 +195,7 @@ describe("C31f：限流与攻击回归", () => {
       .limit(1);
     await db
       .update(genericMerchants)
-      .set({ externalUrl: "javascript:alert(1)" })
+      .set({ externalUrl: "javascript:alert(1)", mobileEntries: [] })
       .where(eq(genericMerchants.id, CLOTHING_GENERIC_ID));
     try {
       const response = await app.inject({
@@ -210,7 +210,7 @@ describe("C31f：限流与攻击回归", () => {
     } finally {
       await db
         .update(genericMerchants)
-        .set({ externalUrl: orig?.url ?? "https://mp.weixin.qq.com/demo-clothing" })
+        .set({ externalUrl: orig?.url ?? "https://mp.weixin.qq.com/demo-clothing", mobileEntries: [] })
         .where(eq(genericMerchants.id, CLOTHING_GENERIC_ID));
       await db.execute(sql`select pg_advisory_unlock(32001820)`);
     }

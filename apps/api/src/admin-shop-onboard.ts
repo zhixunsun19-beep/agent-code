@@ -5,11 +5,13 @@
  * 店主填的文字「存原文」，对外输出一律在 generic-skills / mall 侧清洗（见 C33e）。
  */
 
-import { agents, genericMerchants, malls, organizations, type Db } from "@agent-code/db";
+import { agents, genericMerchants, malls, organizations, type Db, type MobileEntry } from "@agent-code/db";
 import { and, eq } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 
 import { normalizeMiniappUrl } from "./external-url";
+import { validateMobileEntries } from "./mobile-entries";
+import { dropInjectionText } from "./shop-faq";
 import {
   DESCRIPTION_MAX_CHARS,
   FAQ_LIMITS,
@@ -38,6 +40,7 @@ export type OnboardInput = {
   description: string;
   faq: FaqItem[];
   miniapp_url: string | null;
+  mobile_entries: MobileEntry[];
 };
 
 export type FieldErrors = Record<string, string>;
@@ -69,6 +72,7 @@ export function validateOnboardInput(
     "description",
     "faq",
     "miniapp_url",
+    "mobile_entries",
     "mall_id",
   ]);
   for (const key of Object.keys(body)) {
@@ -126,7 +130,11 @@ export function validateOnboardInput(
       errors.description = `${TOO_LONG_MESSAGE}（介绍最多 ${DESCRIPTION_MAX_CHARS} 字）`;
     else if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u2028\u2029]/.test(v))
       errors.description = "介绍里有不能用的字符";
-    else data.description = v.trim();
+    else {
+      const cleaned = dropInjectionText(v.trim());
+      if (v.trim() && !cleaned) errors.description = "介绍去掉不能保存的句子后是空的";
+      else data.description = cleaned;
+    }
   }
 
   if (!partial || has("faq")) {
@@ -153,7 +161,9 @@ export function validateOnboardInput(
         else if (chars(a) > FAQ_LIMITS.maxAnswerChars)
           errors[`faq.${i}.a`] = `${TOO_LONG_MESSAGE}（回答最多 ${FAQ_LIMITS.maxAnswerChars} 字）`;
         else if (CONTROL_CHARS.test(a)) errors[`faq.${i}.a`] = "回答里有不能用的字符";
-        items.push({ q, a });
+        const cleanQ = dropInjectionText(q);
+        const cleanA = dropInjectionText(a);
+        if (cleanQ && cleanA) items.push({ q: cleanQ, a: cleanA });
       });
       data.faq = items;
     }
@@ -165,6 +175,12 @@ export function validateOnboardInput(
       errors.miniapp_url =
         "链接不在允许范围：只能填微信、抖音、美团、淘宝官方的 https 链接";
     else data.miniapp_url = norm.url;
+  }
+
+  if (has("mobile_entries") || !partial) {
+    const parsed = validateMobileEntries(has("mobile_entries") ? body.mobile_entries : []);
+    if (!parsed.ok) errors.mobile_entries = parsed.error;
+    else data.mobile_entries = parsed.entries;
   }
 
   if (Object.keys(errors).length > 0) return { ok: false, errors };
@@ -182,6 +198,7 @@ export type OnboardShopView = {
   description: string;
   faq: FaqItem[];
   miniapp_url: string | null;
+  mobile_entries: MobileEntry[];
   is_published: boolean;
   published_at: string | null;
   status_label: string;
@@ -199,6 +216,7 @@ export async function loadOnboardShop(db: Db, agentId: string): Promise<OnboardS
       description: genericMerchants.description,
       faq: genericMerchants.faq,
       externalUrl: genericMerchants.externalUrl,
+      mobileEntries: genericMerchants.mobileEntries,
       isPublished: genericMerchants.isPublished,
       publishedAt: genericMerchants.publishedAt,
     })
@@ -217,6 +235,7 @@ export async function loadOnboardShop(db: Db, agentId: string): Promise<OnboardS
     description: row.description,
     faq: row.faq ?? [],
     miniapp_url: row.externalUrl,
+    mobile_entries: row.mobileEntries ?? [],
     is_published: row.isPublished,
     published_at: row.publishedAt ? row.publishedAt.toISOString() : null,
     status_label: row.isPublished ? "已上架" : "已保存，未上架",
@@ -277,6 +296,7 @@ export function registerShopOnboardRoutes(scope: FastifyInstance, db: Db): void 
           openingHours: { "mon-sun": input.opening_hours },
           isOpen: true,
           faq: input.faq,
+          mobileEntries: input.mobile_entries,
           category: input.category,
           isPublished: false,
           publishedAt: null,
@@ -348,6 +368,7 @@ export function registerShopOnboardRoutes(scope: FastifyInstance, db: Db): void 
         if (d.description !== undefined) shopPatch.description = d.description;
         if (d.faq !== undefined) shopPatch.faq = d.faq;
         if (d.miniapp_url !== undefined) shopPatch.externalUrl = d.miniapp_url;
+        if (d.mobile_entries !== undefined) shopPatch.mobileEntries = d.mobile_entries;
         if (d.opening_hours !== undefined) shopPatch.openingHours = { "mon-sun": d.opening_hours };
         await tx.update(genericMerchants).set(shopPatch).where(eq(genericMerchants.id, gid));
         const agentPatch: Partial<typeof agents.$inferInsert> = { updatedAt: now };

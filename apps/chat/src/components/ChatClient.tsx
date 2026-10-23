@@ -6,7 +6,6 @@
 import { FormEvent, useEffect, useState } from "react";
 
 import { isAllowedExternalUrl } from "../lib/external-url";
-import { VISITOR_STORAGE_KEY } from "../lib/visitor";
 
 type Merchant = {
   id: string;
@@ -32,12 +31,6 @@ export function ChatClient({ initialAgentId }: { initialAgentId?: string | null 
     let cancelled = false;
     void (async () => {
       try {
-        const response = await fetch("/api/visitor");
-        if (!response.ok) return;
-        const body = (await response.json()) as { visitor_id?: string };
-        if (body.visitor_id && !cancelled) {
-          localStorage.setItem(VISITOR_STORAGE_KEY, body.visitor_id);
-        }
         const recapRes = await fetch("/api/recap");
         const recapBody = (await recapRes.json().catch(() => ({}))) as { recap?: string | null };
         if (!cancelled && typeof recapBody.recap === "string" && recapBody.recap) {

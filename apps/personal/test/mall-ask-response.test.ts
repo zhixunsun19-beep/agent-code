@@ -136,6 +136,39 @@ describe("C29d：解析 parts 与外链", () => {
     expect(safeExternalUrl("")).toBeNull();
     expect(safeExternalUrl("/mall/shop")).toBeNull();
     expect(safeExternalUrl("javascript:alert(1)")).toBeNull();
-    expect(safeExternalUrl("https://example.com/ok")).toBe("https://example.com/ok");
+    expect(safeExternalUrl("https://example.com/ok")).toBeNull();
+    expect(safeExternalUrl("https://mp.weixin.qq.com/demo-clothing")).toBe(
+      "https://mp.weixin.qq.com/demo-clothing",
+    );
+  });
+
+  it("C36e：白名单外的手机入口不带可点链接", () => {
+    const parsed = parseMallAskResponse({
+      reply: "优衣库在 2 楼。",
+      merchants: [
+        {
+          id: "c1",
+          name: "优衣库",
+          type: "generic",
+          floor: 2,
+          tags: ["服装"],
+          reason: "",
+          card_url: "/x",
+          external_url: "https://evil.example/shop",
+          mobile_entries: [
+            { platform: "wechat_mp", label: "掌上优衣库", search_hint: "掌上优衣库", url: "https://evil.example/u" },
+            { platform: "wechat_mp", label: "官方", search_hint: "官方", url: "https://mp.weixin.qq.com/s/ok" },
+            { platform: "meituan", label: "美团搜：优衣库·重庆", search_hint: "优衣库·重庆" },
+          ],
+        },
+      ],
+    });
+    const shop = parsed.merchants[0];
+    expect(shop?.external_url).toBeNull();
+    expect(shop?.mobile_entries[0]?.url).toBeNull();
+    expect(shop?.mobile_entries[0]?.label).toBe("掌上优衣库");
+    expect(shop?.mobile_entries[1]?.url).toBe("https://mp.weixin.qq.com/s/ok");
+    expect(shop?.mobile_entries[2]?.url).toBeNull();
+    expect(shop?.mobile_entries[2]?.label).toBe("美团搜：优衣库·重庆");
   });
 });

@@ -251,6 +251,9 @@ importers:
       '@agent-code/qr':
         specifier: workspace:*
         version: link:../../packages/qr
+      '@agent-code/shared':
+        specifier: workspace:*
+        version: link:../../packages/shared
       ajv:
         specifier: ^8.17.1
         version: 8.20.0
@@ -294,6 +297,9 @@ importers:
 
   apps/chat:
     dependencies:
+      '@agent-code/shared':
+        specifier: workspace:*
+        version: link:../../packages/shared
       next:
         specifier: ^15.5.0
         version: 15.5.27(@types/node@22.20.4)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
@@ -328,6 +334,9 @@ importers:
 
   apps/personal:
     dependencies:
+      '@agent-code/shared':
+        specifier: workspace:*
+        version: link:../../packages/shared
       next:
         specifier: ^15.5.0
         version: 15.5.27(@types/node@22.20.4)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)

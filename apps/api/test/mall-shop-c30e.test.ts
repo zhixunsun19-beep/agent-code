@@ -122,7 +122,7 @@ describe("C30e：攻击回归", () => {
       .limit(1);
     await db
       .update(genericMerchants)
-      .set({ externalUrl: "data:text/html,hi" })
+      .set({ externalUrl: "data:text/html,hi", mobileEntries: [] })
       .where(eq(genericMerchants.id, CLOTHING_GENERIC_ID));
     try {
       const response = await app.inject({
@@ -139,7 +139,7 @@ describe("C30e：攻击回归", () => {
     } finally {
       await db
         .update(genericMerchants)
-        .set({ externalUrl: orig?.url ?? "https://mp.weixin.qq.com/demo-clothing" })
+        .set({ externalUrl: orig?.url ?? "https://mp.weixin.qq.com/demo-clothing", mobileEntries: [] })
         .where(eq(genericMerchants.id, CLOTHING_GENERIC_ID));
     }
   });

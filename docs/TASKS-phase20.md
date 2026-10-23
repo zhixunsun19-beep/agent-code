@@ -18,3 +18,8 @@
 | C34k | `pnpm demo:chat-memory`、README、旧表到期说明 |
 
 挂起项（C21h、C22f、Phase 11 买票）不动。产品只连接个人 Agent ↔ 商场 Agent；只查店，不代下单 / 订位 / 付款；外链不编造。
+
+## 以后再说
+
+- ~~#22 前端外链对齐后端白名单；visitor 标识不进 localStorage；写入侧 looksLikeInjection 直接丢弃~~ → 已在 Phase 22 C36e 做完。
+- #21 / #21b / #23 不动。

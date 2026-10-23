@@ -151,7 +151,7 @@ describe("C30a：买订硬拒与外链", () => {
     )[0]?.url;
     await db
       .update(genericMerchants)
-      .set({ externalUrl: null })
+      .set({ externalUrl: null, mobileEntries: [] })
       .where(eq(genericMerchants.id, CLOTHING_GENERIC_ID));
     try {
       const book = await send(CLOTHING_AGENT_ID, client.token, "我想订位");
@@ -162,7 +162,7 @@ describe("C30a：买订硬拒与外链", () => {
     } finally {
       await db
         .update(genericMerchants)
-        .set({ externalUrl: orig ?? "https://mp.weixin.qq.com/demo-clothing" })
+        .set({ externalUrl: orig ?? "https://mp.weixin.qq.com/demo-clothing", mobileEntries: [] })
         .where(eq(genericMerchants.id, CLOTHING_GENERIC_ID));
     }
   });
@@ -178,7 +178,7 @@ describe("C30a：买订硬拒与外链", () => {
     )[0]?.url;
     await db
       .update(genericMerchants)
-      .set({ externalUrl: "javascript:alert(1)" })
+      .set({ externalUrl: "javascript:alert(1)", mobileEntries: [] })
       .where(eq(genericMerchants.id, CLOTHING_GENERIC_ID));
     try {
       const response = await send(CLOTHING_AGENT_ID, client.token, "简介是什么");
@@ -190,7 +190,7 @@ describe("C30a：买订硬拒与外链", () => {
     } finally {
       await db
         .update(genericMerchants)
-        .set({ externalUrl: orig ?? "https://mp.weixin.qq.com/demo-clothing" })
+        .set({ externalUrl: orig ?? "https://mp.weixin.qq.com/demo-clothing", mobileEntries: [] })
         .where(eq(genericMerchants.id, CLOTHING_GENERIC_ID));
     }
   });

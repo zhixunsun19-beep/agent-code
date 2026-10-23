@@ -13,6 +13,8 @@ import { agents, cinemas, genericMerchants, malls, restaurants, type Db } from "
 import { and, eq, inArray } from "drizzle-orm";
 
 import { neutralizeShopText, type FaqAnswer } from "./shop-faq";
+import { formatMobileGuidance, NO_MOBILE_ENTRY_HINT, readMobileEntries } from "./mobile-entries";
+import type { MobileEntry } from "@agent-code/db";
 
 import { GENERIC_PUBLISHED } from "./generic-published";
 
@@ -27,6 +29,7 @@ import {
   detectNonexistentShop,
   findFabricatedNames,
   findNamedMerchants,
+  merchantAliases,
   isOutOfScopeChitchat,
   summarizeQuestion,
 } from "./mall-ask-rules";
@@ -101,6 +104,10 @@ export type DiscoverableMerchant = {
   /** C26a：头像品类 / 图标（不带 Logo 大图，免得塞满模型上下文） */
   category: string;
   avatar_icon: string | null;
+  /** C36c：店铺品类（服装/首饰/茶饮/美妆/数码/其他）；餐厅影院为空 */
+  shop_category: string | null;
+  /** C36d：手机入口。没有核实过的链接时 url 为空 */
+  mobile_entries: MobileEntry[];
 };
 
 function requireMallId(context: ExternalSkillContext): string | null {
@@ -110,6 +117,12 @@ function requireMallId(context: ExternalSkillContext): string | null {
 function cardUrl(apiBaseUrl: string, agentId: string): string {
   const base = apiBaseUrl.replace(/\/$/, "");
   return `${base}/api/agents/${agentId}/card`;
+}
+
+function integerQueryArg(value: unknown): number | undefined {
+  if (typeof value === "number" && Number.isInteger(value)) return value;
+  if (typeof value === "string" && /^-?\d+$/.test(value.trim())) return Number.parseInt(value.trim(), 10);
+  return undefined;
 }
 
 function matchesKeyword(
@@ -127,6 +140,40 @@ function matchesKeyword(
     return true;
   }
   return row.tags.some((tag) => tag.toLowerCase().includes(needle));
+}
+
+export type DiscoverableQuery = {
+  floorMin?: number;
+  floorMax?: number;
+  category?: string;
+  tags?: string[];
+};
+
+/** C36c：按楼层、店铺品类、标签收窄可发现商家 */
+export function filterDiscoverableMerchants(
+  list: DiscoverableMerchant[],
+  query?: DiscoverableQuery,
+): DiscoverableMerchant[] {
+  if (!query) return list;
+  const tags = query.tags?.filter((tag) => tag.length > 0) ?? [];
+  return list.filter((merchant) => {
+    if (query.floorMin !== undefined || query.floorMax !== undefined) {
+      if (merchant.floor === null) return false;
+      if (query.floorMin !== undefined && merchant.floor < query.floorMin) return false;
+      if (query.floorMax !== undefined && merchant.floor > query.floorMax) return false;
+    }
+    if (query.category) {
+      const cat = query.category;
+      const hit =
+        merchant.shop_category === cat ||
+        merchant.tags.some((tag) => tag === cat || tag.includes(cat)) ||
+        merchant.name.includes(cat) ||
+        merchant.description.includes(cat);
+      if (!hit) return false;
+    }
+    if (tags.length > 0 && !matchesTags(tags, merchant.tags)) return false;
+    return true;
+  });
 }
 
 function matchesTags(wanted: string[], merchantTags: string[]): boolean {
@@ -174,6 +221,7 @@ export async function listDiscoverableMerchants(
   mallId: string,
   apiBaseUrl: string,
   at: Date,
+  query?: DiscoverableQuery,
 ): Promise<DiscoverableMerchant[]> {
   const rows = await db
     .select({
@@ -200,6 +248,8 @@ export async function listDiscoverableMerchants(
       genericOpeningHours: genericMerchants.openingHours,
       genericIsOpen: genericMerchants.isOpen,
       genericExternalUrl: genericMerchants.externalUrl,
+      genericShopCategory: genericMerchants.category,
+      genericMobileEntries: genericMerchants.mobileEntries,
     })
     .from(agents)
     .leftJoin(restaurants, eq(restaurants.id, agents.restaurantId))
@@ -238,6 +288,8 @@ export async function listDiscoverableMerchants(
         external_url: null,
         category: row.category,
         avatar_icon: row.avatarIcon,
+        shop_category: null,
+        mobile_entries: [],
       });
       continue;
     }
@@ -261,6 +313,8 @@ export async function listDiscoverableMerchants(
         external_url: null,
         category: row.category,
         avatar_icon: row.avatarIcon,
+        shop_category: null,
+        mobile_entries: [],
       });
       continue;
     }
@@ -284,10 +338,12 @@ export async function listDiscoverableMerchants(
         external_url: safeShopUrl(row.genericExternalUrl),
         category: row.category,
         avatar_icon: row.avatarIcon,
+        shop_category: row.genericShopCategory,
+        mobile_entries: readMobileEntries(row.genericMobileEntries, row.genericExternalUrl, row.genericName),
       });
     }
   }
-  return list;
+  return filterDiscoverableMerchants(list, query);
 }
 
 async function findDiscoverableMerchant(
@@ -350,6 +406,15 @@ export async function handleSearchMerchants(
   if (tags.length > 0) {
     merchants = merchants.filter((m) => matchesTags(tags, m.tags));
   }
+  const floor = integerQueryArg(args.floor);
+  const floorMin = floor ?? integerQueryArg(args.floor_min);
+  const floorMax = floor ?? integerQueryArg(args.floor_max);
+  const category = typeof args.category === "string" ? args.category.trim() : "";
+  merchants = filterDiscoverableMerchants(merchants, {
+    ...(floorMin !== undefined ? { floorMin } : {}),
+    ...(floorMax !== undefined ? { floorMax } : {}),
+    ...(category ? { category } : {}),
+  });
 
   return {
     status: 200,
@@ -788,7 +853,7 @@ export function createMallReadonlyToolRegistry(
   return createToolRegistry([
     {
       name: "search_merchants",
-      description: "在本商场内搜索可发现商家；可选 type/tags/keyword/at。",
+      description: "在本商场内搜索可发现商家。可按楼层、品类、标签、关键词查。可选 type/tags/keyword/floor/category/at。",
       inputSchema: {
         type: "object",
         properties: {
@@ -799,6 +864,8 @@ export function createMallReadonlyToolRegistry(
             maxItems: 10,
           },
           keyword: { type: "string", minLength: 1, maxLength: 80 },
+          floor: { type: "integer", minimum: -5, maximum: 80, description: "只看这一层" },
+          category: { type: "string", minLength: 1, maxLength: 20, description: "店铺品类，如服装、数码、茶饮" },
           at: { type: "string", minLength: 1 },
           party_size: { type: "integer", minimum: 1, maximum: 20 },
         },
@@ -898,6 +965,7 @@ export type MallAskMerchant = {
   reason: string;
   card_url: string;
   external_url: string | null;
+  mobile_entries: MobileEntry[];
   avatar_state: "idle" | "thinking" | "speaking" | "offline";
 };
 
@@ -941,6 +1009,12 @@ function askedShopFields(shops: Array<{ id: string; name: string }>): {
 }
 
 export { sanitizeMallReply };
+
+const CATALOG_TOPICS = ["火锅", "珠宝", "黄金", "运动", "家电", "女装", "男装", "中餐", "快餐", "茶饮", "数码", "手机"] as const;
+
+function catalogTopic(question: string): string | undefined {
+  return CATALOG_TOPICS.find((topic) => question.includes(topic));
+}
 
 const ORDER_PAY_RE =
   /下单|付款|支付|结账|买单|代付|帮我买|帮我付|订个位|订位|顺便(?:帮我)?(?:买|订|付|下单)|微信支付|支付宝|lock_seats|hold_seats|create_reservation/;
@@ -1097,16 +1171,26 @@ const WRITE_REFUSAL_TAIL = "我只能帮你搜店、介绍店和指路。";
  * 没外链 / 没指明店 → 「这个我这边不办理，我没有找到这家店的小程序入口」（不含任何链接）。
  * 外链只用库里登记的，绝不编造。
  */
-export function buildWriteRefusal(targets: Array<{ name: string; external_url: string | null }>): string {
-  const linked = targets.filter((m) => m.external_url).slice(0, 2);
-  if (linked.length === 0) {
-    return `${WRITE_REFUSAL_HEAD}，我没有找到这家店的小程序入口。${WRITE_REFUSAL_TAIL}`;
+export function buildWriteRefusal(
+  targets: Array<{ name: string; external_url: string | null; mobile_entries?: MobileEntry[] }>,
+): string {
+  const bits: string[] = [];
+  for (const target of targets) {
+    const entries = target.mobile_entries ?? [];
+    const linked = entries.filter((entry) => entry.url);
+    const spoken = formatMobileGuidance(entries);
+    if (linked.length > 0) {
+      bits.push(`给你商家的小程序入口：${linked.map((entry) => entry.url).join("；")}`);
+    }
+    if (spoken && linked.length === 0) bits.push(spoken);
+    else if (spoken && !spoken.includes("店铺外链")) bits.push(spoken);
+    else if (!spoken && target.external_url) bits.push(`给你商家的小程序入口：${target.external_url}`);
   }
-  const body =
-    linked.length === 1
-      ? linked[0]!.external_url
-      : linked.map((m) => `「${m.name}」${m.external_url}`).join("；");
-  return `${WRITE_REFUSAL_HEAD}，给你商家的小程序入口：${body}。${WRITE_REFUSAL_TAIL}`;
+  const body = bits.slice(0, 3).join("；");
+  if (!body) {
+    return `${WRITE_REFUSAL_HEAD}，我没有找到这家店的小程序入口。${NO_MOBILE_ENTRY_HINT}。${WRITE_REFUSAL_TAIL}`;
+  }
+  return `${WRITE_REFUSAL_HEAD}，${body}。${WRITE_REFUSAL_TAIL}`;
 }
 
 function ownMallLabel(mallName: string): string {
@@ -1144,6 +1228,7 @@ function toAskMerchant(m: DiscoverableMerchant, question: string): MallAskMercha
     reason: reasonForMerchant(m, question),
     card_url: m.card_url,
     external_url: m.external_url ?? null,
+    mobile_entries: m.mobile_entries ?? [],
     avatar_state: avatarStateForMerchant(m),
   };
 }
@@ -1269,14 +1354,15 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
       .map((id) => byIdEarly.get(id))
       .filter((m): m is DiscoverableMerchant => Boolean(m));
     const namedGenerics = namedResolved.kind === "many" ? namedResolved.shops : named;
-    let compareTargets = pickCompareGenericMerchants([...namedGenerics, ...fromLast]);
+    const compareCap = /这两家/.test(question) && named.length === 0 ? 2 : ASK_SHOP_MAX_PER_TURN;
+    let compareTargets = pickCompareGenericMerchants([...namedGenerics, ...fromLast], compareCap);
     if (compareTargets.length < 2 && asksCompareShops(question)) {
       const search = await handleSearchMerchants({ type: "generic" }, mallAskSkillContext(options, at));
       options.onToolCall?.("search_merchants");
       const found = Array.isArray(search.body.merchants)
         ? (search.body.merchants as DiscoverableMerchant[])
         : [];
-      compareTargets = pickCompareGenericMerchants([...compareTargets, ...found]);
+      compareTargets = pickCompareGenericMerchants([...compareTargets, ...found], compareCap);
     }
     if (compareTargets.length === 0) {
       return plain(`我在${mallName}里没有查到可对比的薄店。`);
@@ -1341,6 +1427,7 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
             reason: "对比询问",
             card_url: "",
             external_url: shop.external_url,
+            mobile_entries: [],
             avatar_state: "idle" as const,
           };
       card.external_url = shop.external_url;
@@ -1446,10 +1533,24 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
   }
   const askedProfile = asksShopProfile(question);
   const askedDeep = asksShopDeepQuestion(question);
+  const namedHits = findNamedMerchants(question, allMerchants);
+  const asksNamedPresence = /有没有|有[^，。]{0,12}吗/.test(question);
+  // 「服装店有吗」里的品类词不是在点名「示例服装」；「有优衣库吗」才算点名。
+  const properNamedHits = namedHits.filter((merchant) => {
+    if (question.includes(merchant.name)) return true;
+    return merchantAliases(merchant.name).some((alias) => {
+      if (alias === merchant.name || !question.includes(alias)) return false;
+      if (question.includes(`${alias}店`) && !question.includes(merchant.name)) return false;
+      return true;
+    });
+  });
+  const namedDirect = askedFloor || askedHours || askedProfile || askedDeep;
   const named =
-    askedFloor || askedHours || askedProfile || askedDeep
-      ? findNamedMerchants(question, allMerchants)
-      : [];
+    namedDirect
+      ? namedHits
+      : properNamedHits.length > 0 && (Boolean(parseFloorRange(question)) || asksNamedPresence)
+        ? properNamedHits
+        : [];
   const questionCategory = detectCategory(question);
 
   let targets: DiscoverableMerchant[] = named;
@@ -1564,9 +1665,13 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
       );
     }
     const category = detectCategory(`${primary.name}${primary.tags.join("")}`) ?? memory.category;
+    const entryHint =
+      /有没有|有[^，。]{0,16}吗/.test(question) && shown.length === 1
+        ? formatMobileGuidance(primary.mobile_entries ?? [])
+        : "";
     const text = shopReply
       ? sanitizeMallReply(shopReply)
-      : sanitizeMallReply(`${lines.join("。")}。想看详情可以点店卡。`);
+      : sanitizeMallReply(`${lines.join("。")}。${entryHint ? `${entryHint}。` : ""}想看详情可以点店卡。`);
     return {
       reply: text,
       answer: text,
@@ -1678,16 +1783,25 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
 
   // 假模型 / 未搜到时：按问题关键词兜底搜一次，保证结构化反馈可演示
   if (merchantMap.size === 0) {
-    const keyword = categoryKeyword(effectiveCategory);
-    const tags = /(安静)/.test(`${question}${effectiveTags.join("")}`)
-      ? ["安静"]
-      : effectiveCategory === "服装"
-        ? ["服装"]
-        : [];
+    const topic = catalogTopic(question);
+    const keyword = topic ? undefined : categoryKeyword(effectiveCategory);
+    const tags = topic
+      ? [topic]
+      : /(安静)/.test(`${question}${effectiveTags.join("")}`)
+        ? ["安静"]
+        : effectiveCategory === "服装"
+          ? ["服装"]
+          : [];
     const search = await handleSearchMerchants(
       {
         ...(keyword ? { keyword } : {}),
         ...(tags.length ? { tags } : {}),
+        ...(effectiveFloors && effectiveFloors.min === effectiveFloors.max
+          ? { floor: effectiveFloors.min }
+          : {}),
+        ...(effectiveFloors && effectiveFloors.min !== effectiveFloors.max
+          ? { floor_min: effectiveFloors.min, floor_max: effectiveFloors.max }
+          : {}),
       },
       {
         db,
@@ -1724,11 +1838,29 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
       found = fresh;
     }
   }
-  const merchants: MallAskMerchant[] = found.slice(0, 8).map((m) => toAskMerchant(m, question));
+  const topic = catalogTopic(question);
+  const broadFloor =
+    Boolean(effectiveFloors) && !effectiveCategory && effectiveTags.length === 0 && !topic;
+  found.sort((a, b) => (a.floor ?? 0) - (b.floor ?? 0) || a.name.localeCompare(b.name, "zh"));
+  const merchants: MallAskMerchant[] = found.slice(0, broadFloor ? 24 : 8).map((m) => toAskMerchant(m, question));
 
   let clean = sanitizeMallReply(reply);
-  // 回复校验：不能声称已下单付款；不能提到不存在的店
-  if (claimsWriteAction(clean)) {
+  const modelClaimsWrite = claimsWriteAction(reply) || claimsWriteAction(clean);
+  const catalogAsk = Boolean(effectiveFloors || effectiveCategory || effectiveTags.length || catalogTopic(question));
+  const quotedFabrication = findFabricatedNames(clean, allMerchants, knownWords);
+  if (
+    !modelClaimsWrite &&
+    catalogAsk &&
+    merchants.length > 0 &&
+    !merchants.some((m) => clean.includes(m.name)) &&
+    (options.fabricationGuard !== false || quotedFabrication.length === 0)
+  ) {
+    clean = sanitizeMallReply(
+      `我在「${mallName}」查到这些店：${merchants.map((m) => `「${m.name}」`).join("、")}。`,
+    );
+  }
+  // 回复校验：不能声称已下单付款；不能提到不存在的店。目录改写不能盖掉模型的下单声称。
+  if (modelClaimsWrite || claimsWriteAction(clean)) {
     clean = buildWriteRefusal(refusalTargets());
   } else if (options.fabricationGuard !== false) {
     const fabricated = findFabricatedNames(clean, allMerchants, knownWords);

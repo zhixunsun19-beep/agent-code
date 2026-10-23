@@ -11,6 +11,7 @@ export type MallMerchantView = {
   reason: string;
   card_url: string;
   external_url: string | null;
+  mobile_entries: MobileEntryView[];
   avatar_state: "idle" | "thinking" | "speaking" | "offline";
 };
 
@@ -48,22 +49,42 @@ export function shopAskedHint(
   return `商场已向${names.map((name) => `「${name}」`).join("")}询问`;
 }
 
+import { isAllowlistedShopUrl } from "./shop-url";
+
 export const NO_MINIAPP_HINT = "我没有找到这家店的小程序入口";
 export const OFFICIAL_CHANNEL_HINT = "请到店家官方渠道";
 export const MINIAPP_BUTTON_LABEL = "去商家小程序看看";
 
-/** 只认 http(s)；其它一律丢掉，禁止编造 */
+export type MobileEntryView = {
+  platform: string;
+  label: string;
+  search_hint: string;
+  url: string | null;
+};
+
+/** 只留白名单 https。javascript:、别的网站、http 都不做成链接。 */
 export function safeExternalUrl(value: unknown): string | null {
-  if (typeof value !== "string") return null;
-  const trimmed = value.trim();
-  if (!/^https?:\/\//i.test(trimmed)) return null;
-  try {
-    const url = new URL(trimmed);
-    if (url.protocol !== "http:" && url.protocol !== "https:") return null;
-    return trimmed;
-  } catch {
-    return null;
+  return isAllowlistedShopUrl(value) ? value.trim() : null;
+}
+
+export function readMobileEntryViews(value: unknown): MobileEntryView[] {
+  if (!Array.isArray(value)) return [];
+  const out: MobileEntryView[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== "object") continue;
+    const row = item as Record<string, unknown>;
+    const label = typeof row.label === "string" ? row.label.trim() : "";
+    const hint = typeof row.search_hint === "string" ? row.search_hint.trim() : "";
+    const platform = typeof row.platform === "string" ? row.platform : "";
+    if (!label && !hint) continue;
+    out.push({
+      platform,
+      label: label || hint,
+      search_hint: hint,
+      url: safeExternalUrl(row.url),
+    });
   }
+  return out;
 }
 
 export function missingMiniappHint(externalUrl: string | null): string | null {
@@ -83,6 +104,7 @@ function asMerchant(raw: unknown): MallMerchantView | null {
     reason: typeof m.reason === "string" ? m.reason : "",
     card_url: typeof m.card_url === "string" ? m.card_url : "",
     external_url: safeExternalUrl(m.external_url),
+    mobile_entries: readMobileEntryViews(m.mobile_entries),
     avatar_state:
       m.avatar_state === "thinking" || m.avatar_state === "speaking" || m.avatar_state === "offline"
         ? m.avatar_state

@@ -12,6 +12,7 @@
     "@agent-code/agent-resolver": "workspace:*",
     "@agent-code/agent-tools": "workspace:*",
     "@agent-code/db": "workspace:*",
+    "@agent-code/shared": "workspace:*",
     "@agent-code/qr": "workspace:*",
     "ajv": "^8.17.1",
     "ajv-formats": "^3.0.1",
