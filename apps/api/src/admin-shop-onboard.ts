@@ -130,7 +130,11 @@ export function validateOnboardInput(
       errors.description = `${TOO_LONG_MESSAGE}（介绍最多 ${DESCRIPTION_MAX_CHARS} 字）`;
     else if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u2028\u2029]/.test(v))
       errors.description = "介绍里有不能用的字符";
-    else data.description = dropInjectionText(v.trim());
+    else {
+      const cleaned = dropInjectionText(v.trim());
+      if (v.trim() && !cleaned) errors.description = "介绍去掉不能保存的句子后是空的";
+      else data.description = cleaned;
+    }
   }
 
   if (!partial || has("faq")) {

@@ -13,6 +13,7 @@ import {
   type MallMerchantView,
   type ShopQaView,
 } from "../lib/mall-ask-response";
+import { isAllowlistedShopUrl } from "../lib/shop-url";
 import { useAgentStatuses } from "../lib/useAgentStatuses";
 
 type MallMerchantCard = MallMerchantView;
@@ -392,7 +393,7 @@ export function MallConnectClient() {
                             <div className="mt-2 flex flex-wrap gap-2">
                               {m.mobile_entries && m.mobile_entries.length > 0 ? (
                                 m.mobile_entries.slice(0, 3).map((entry, entryIndex) =>
-                                  entry.url ? (
+                                  entry.url && isAllowlistedShopUrl(entry.url) ? (
                                     <a
                                       key={`${m.id}-${entryIndex}`}
                                       href={entry.url}
@@ -408,7 +409,7 @@ export function MallConnectClient() {
                                     </p>
                                   ),
                                 )
-                              ) : m.external_url ? (
+                              ) : m.external_url && isAllowlistedShopUrl(m.external_url) ? (
                                 <a
                                   href={m.external_url}
                                   target="_blank"

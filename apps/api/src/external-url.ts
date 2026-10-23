@@ -2,6 +2,8 @@
  * C27b：薄店家外链校验 —— 只允许 http/https，拒绝 javascript:、data:、相对路径等。
  */
 
+import { isAllowlistedMiniappUrl as sharedAllowlistedMiniappUrl } from "@agent-code/shared";
+
 export function isAllowedExternalUrl(value: unknown): value is string {
   if (typeof value !== "string") {
     return false;
@@ -95,17 +97,7 @@ export function isAllowlistedMiniappUrl(
   value: unknown,
   allowlist: readonly string[],
 ): value is string {
-  if (!isSafePublicUrl(value)) return false;
-  let parsed: URL;
-  try {
-    parsed = new URL(value.trim());
-  } catch {
-    return false;
-  }
-  if (parsed.protocol !== "https:") return false;
-  if (parsed.port && parsed.port !== "443") return false;
-  const host = parsed.hostname.toLowerCase().replace(/\.$/, "");
-  return allowlist.some((d) => host === d || host.endsWith(`.${d}`));
+  return sharedAllowlistedMiniappUrl(value, allowlist);
 }
 
 /** C33b：写入时用的规范化（白名单版）；空 → null */

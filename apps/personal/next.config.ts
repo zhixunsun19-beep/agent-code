@@ -6,6 +6,7 @@ const apiBaseUrl = process.env.API_BASE_URL ?? "http://localhost:4000";
 const PROXY_TIMEOUT_MS = 65_000;
 
 const nextConfig: NextConfig = {
+  transpilePackages: ["@agent-code/shared"],
   devIndicators: false,
   experimental: {
     proxyTimeout: PROXY_TIMEOUT_MS,
