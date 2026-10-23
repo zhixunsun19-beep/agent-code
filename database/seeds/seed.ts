@@ -253,7 +253,7 @@ function buildRows() {
         cinemaId: null,
         mallId: MALL_ID,
         tableId: null,
-        name: `${MALL_NAME} Agent`,
+        name: MALL_NAME,
         kind: 'venue' as const,
         businessType: 'mall' as const,
         category: '商场',
@@ -461,7 +461,7 @@ async function seed(db: Db): Promise<void> {
   await db.insert(tables).values(rows.tableRows).onConflictDoNothing();
   await db.insert(agents).values(rows.agentRows).onConflictDoNothing();
   await db.insert(agents).values(cinema.cinemaAgentRows).onConflictDoNothing();
-  // C20a：已有门店 Agent 补上商场挂载字段（onConflictDoNothing 不会改旧行）
+  // C20a / C35d：已有门店 Agent 补上名称与商场挂载字段（onConflictDoNothing 不会改旧行）
   for (const row of [...rows.agentRows, ...cinema.cinemaAgentRows]) {
     if (row.kind !== 'venue') {
       continue;
@@ -469,6 +469,7 @@ async function seed(db: Db): Promise<void> {
     await db
       .update(agents)
       .set({
+        name: row.name,
         mallId: row.mallId ?? null,
         floor: row.floor ?? null,
         unitNumber: row.unitNumber ?? null,
