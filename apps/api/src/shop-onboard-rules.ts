@@ -28,7 +28,7 @@ export const TOO_LONG_MESSAGE = "请写短一点";
  * - 微信：weixin.qq.com（mp.weixin.qq.com 等）、wxaurl.cn（微信官方小程序 URL Link 短链）
  * - 抖音：douyin.com（v.douyin.com 分享短链等）、iesdouyin.com（抖音官方分享落地页）
  * - 美团：meituan.com（i.meituan.com 等）
- * - 淘宝：taobao.com（m.taobao.com / item.taobao.com 等）、tb.cn（淘宝官方短链 m.tb.cn）
+ * - 淘宝：taobao.com（m.taobao.com / item.taobao.com 等）、tb.cn（淘宝官方短链 m.tb.cn）、tmall.com（天猫官方域）
  */
 export const MINIAPP_DOMAIN_ALLOWLIST = [
   "weixin.qq.com",
@@ -38,6 +38,7 @@ export const MINIAPP_DOMAIN_ALLOWLIST = [
   "meituan.com",
   "taobao.com",
   "tb.cn",
+  "tmall.com",
 ] as const;
 
 export function onboardRulesPayload() {

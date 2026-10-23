@@ -308,7 +308,17 @@ export const malls = pgTable('malls', {
   ...timestamps,
 });
 
-/** 通用薄模板店家（服装/首饰等）：名片 + 外链，无菜单无收银（C27b） */
+/** C36a：手机入口。url 可空，只有白名单链接才填。 */
+export type MobileEntryPlatform = 'wechat_mp' | 'meituan' | 'taobao' | 'douyin' | 'app';
+
+export type MobileEntry = {
+  platform: MobileEntryPlatform;
+  label: string;
+  search_hint: string;
+  url?: string;
+};
+
+/** 通用薄模板店家（服装/首饰等）：名片 + 手机入口，无菜单无收银（C27b / C36a） */
 export const genericMerchants = pgTable('generic_merchants', {
   id: uuid('id').primaryKey().defaultRandom(),
   organizationId: uuid('organization_id')
@@ -317,8 +327,10 @@ export const genericMerchants = pgTable('generic_merchants', {
   name: text('name').notNull(),
   address: text('address').notNull().default(''),
   description: text('description').notNull().default(''),
-  /** 外链（小程序/官网占位）；仅允许 http/https，应用层校验 */
+  /** 外链（旧字段）。新数据以 mobile_entries 为准；读的时候没有新字段才回退到这里 */
   externalUrl: text('external_url'),
+  /** C36a：手机入口 [{platform,label,search_hint,url?}] */
+  mobileEntries: jsonb('mobile_entries').$type<MobileEntry[]>().notNull().default([]),
   openingHours: jsonb('opening_hours').$type<Record<string, string>>(),
   isOpen: boolean('is_open').notNull().default(true),
   /** C33a：常见问答 [{q,a}]；条数/字数上限见 apps/api/src/shop-onboard-rules.ts（应用层校验） */
