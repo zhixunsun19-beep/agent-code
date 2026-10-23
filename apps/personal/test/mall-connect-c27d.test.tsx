@@ -33,6 +33,14 @@ describe("C27d personal 主路径", () => {
     expect(connect).not.toContain("旧演示：约会");
   });
 
+  it("顶栏主标题去掉 Card 名尾部「 Agent」", () => {
+    const connect = readFileSync(path.join(root, "src/components/MallConnectClient.tsx"), "utf8");
+    expect(connect).toContain("displayMallName");
+    expect(connect).toMatch(/replace\(\/\\s\*Agent\$/);
+    expect(connect).toContain("displayMallName(mallCard.name)");
+    expect(connect).not.toMatch(/const title = mallCard\?\.name/);
+  });
+
   it("C28a / C29c：带会话标识、有「新开对话」按钮并清空本地历史", () => {
     const connect = readFileSync(path.join(root, "src/components/MallConnectClient.tsx"), "utf8");
     expect(connect).toContain("session_id");

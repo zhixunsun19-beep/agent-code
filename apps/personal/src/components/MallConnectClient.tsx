@@ -47,6 +47,13 @@ const HISTORY_KEY = "personal_mall_connect_v1";
 /** C28a：会话标识；「新开对话」换一个新的，商场就把之前聊的忘掉 */
 const SESSION_KEY = "personal_mall_connect_session_v1";
 
+/** 顶栏主标题用商场名本身，去掉 Card 里常见的尾部「 Agent」。 */
+function displayMallName(name: string | null | undefined, fallback = "华新商场"): string {
+  if (!name) return fallback;
+  const trimmed = name.replace(/\s*Agent$/u, "").trim();
+  return trimmed || fallback;
+}
+
 function newSessionId(): string {
   try {
     if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
@@ -255,7 +262,11 @@ export function MallConnectClient() {
     await sendQuestion(message);
   }
 
-  const title = mallCard?.name ?? (cardLoading ? "正在发现商场…" : "跟商场聊聊");
+  const title = mallCard
+    ? displayMallName(mallCard.name)
+    : cardLoading
+      ? "正在发现商场…"
+      : "跟商场聊聊";
   const subtitle =
     mallCard?.description ||
     "连接优先演示：你只问商场，商场搜店并带回店卡与外链。办理请到商家自己的小程序入口。";
@@ -268,7 +279,7 @@ export function MallConnectClient() {
             category="商场"
             state={mallAvatar}
             size={48}
-            label={mallCard?.name ?? "华新商场"}
+            label={displayMallName(mallCard?.name)}
           />
           <div className="min-w-0">
             <h1 className="truncate text-base font-semibold tracking-tight text-neutral-900 sm:text-lg">
@@ -296,7 +307,7 @@ export function MallConnectClient() {
               接上的是这家商场
             </p>
             <p className="mt-1.5 text-[15px] font-semibold leading-snug text-neutral-900">
-              {mallCard.name}
+              {displayMallName(mallCard.name)}
             </p>
             <p className="mt-1 text-sm leading-relaxed text-neutral-600">{mallCard.description}</p>
             <div className="mt-4 border-t border-neutral-100 pt-3">
@@ -353,7 +364,7 @@ export function MallConnectClient() {
               {turn.role === "assistant" ? (
                 <div className="mb-1 flex items-center gap-2 text-xs text-neutral-500">
                   <AgentAvatar category="商场" state="idle" size={20} label="商场" />
-                  {mallCard?.name ?? "华新商场"}
+                  {displayMallName(mallCard?.name)}
                 </div>
               ) : null}
               {turn.shopHint ? (
