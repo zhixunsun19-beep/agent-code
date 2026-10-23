@@ -51,9 +51,9 @@ afterAll(async () => {
 });
 
 describe("C20a 商场数据与步行时间", () => {
-  it("种子有示例商场与示例日料，且日料挂在商场下", async () => {
+  it("种子有华新商场与示例日料，且日料挂在商场下", async () => {
     const [mall] = await db.select().from(malls).where(eq(malls.id, MALL_ID)).limit(1);
-    expect(mall?.name).toContain("示例商场");
+    expect(mall?.name).toContain("华新商场");
     expect(mall?.walkingConfig).toMatchObject(DEFAULT_MALL_WALKING_CONFIG);
 
     const [sushi] = await db

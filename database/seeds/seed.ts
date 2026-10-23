@@ -99,7 +99,7 @@ const VENUE_AGENT_ID = 'c0000000-0000-4000-8000-000000000099';
 // ---------------------------------------------------------------- 商场（C20a · 演示用）
 
 const MALL_ID = 'a2000000-0000-4000-8000-000000000001';
-const MALL_NAME = '示例商场（演示用）';
+const MALL_NAME = '华新商场';
 const MALL_AGENT_ID = 'c2000000-0000-4000-8000-000000000099';
 
 // ---------------------------------------------------------------- 通用薄模板店家（C27b）
@@ -155,7 +155,7 @@ function buildRows() {
         name: MALL_NAME,
         address: '上海市徐汇区演示大道 1 号（演示用，非真实商场）',
         openingHours: { 'mon-sun': '10:00-22:00' },
-        description: '示例商场导览台（演示用）：可查店、楼层与步行时间，不替商家下单。',
+        description: '华新商场导览台（演示用）：可查店、楼层与步行时间，不替商家下单。',
         isEnabled: true,
         walkingConfig: { ...DEFAULT_MALL_WALKING_CONFIG },
       },
@@ -253,7 +253,7 @@ function buildRows() {
         cinemaId: null,
         mallId: MALL_ID,
         tableId: null,
-        name: `${MALL_NAME} Agent`,
+        name: MALL_NAME,
         kind: 'venue' as const,
         businessType: 'mall' as const,
         category: '商场',
@@ -461,7 +461,7 @@ async function seed(db: Db): Promise<void> {
   await db.insert(tables).values(rows.tableRows).onConflictDoNothing();
   await db.insert(agents).values(rows.agentRows).onConflictDoNothing();
   await db.insert(agents).values(cinema.cinemaAgentRows).onConflictDoNothing();
-  // C20a：已有门店 Agent 补上商场挂载字段（onConflictDoNothing 不会改旧行）
+  // C20a / C35d：已有门店 Agent 补上名称与商场挂载字段（onConflictDoNothing 不会改旧行）
   for (const row of [...rows.agentRows, ...cinema.cinemaAgentRows]) {
     if (row.kind !== 'venue') {
       continue;
@@ -469,6 +469,7 @@ async function seed(db: Db): Promise<void> {
     await db
       .update(agents)
       .set({
+        name: row.name,
         mallId: row.mallId ?? null,
         floor: row.floor ?? null,
         unitNumber: row.unitNumber ?? null,
