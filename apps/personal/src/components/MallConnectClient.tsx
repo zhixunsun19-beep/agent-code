@@ -293,34 +293,41 @@ export function MallConnectClient() {
 
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto py-3">
         {mallCard ? (
-          <section className="rounded-xl border border-neutral-200 bg-white p-4 text-sm shadow-sm">
-            <p className="font-medium">接上的是这家商场</p>
-            <p className="mt-1 text-neutral-600">{mallCard.description}</p>
-            <p className="mt-3 text-xs font-medium text-neutral-500">它会什么（只读）</p>
-            <ul className="mt-1 flex flex-wrap gap-1">
-              {mallCard.skills
-                .filter((s) => s.readonly !== false)
-                .map((s) => (
-                  <li
-                    key={s.id ?? s.name}
-                    className="rounded-full bg-neutral-100 px-2 py-0.5 text-xs text-neutral-700"
-                    title={s.description}
-                  >
-                    {s.name ?? s.id}
-                  </li>
-                ))}
-            </ul>
+          <section className="rounded-2xl border border-neutral-200/80 bg-gradient-to-b from-white to-neutral-50/80 p-4 text-sm shadow-[0_1px_2px_rgba(0,0,0,0.04),0_8px_24px_rgba(0,0,0,0.06)]">
+            <p className="text-[11px] font-medium uppercase tracking-wide text-neutral-400">
+              接上的是这家商场
+            </p>
+            <p className="mt-1.5 text-[15px] font-semibold leading-snug text-neutral-900">
+              {mallCard.name}
+            </p>
+            <p className="mt-1 text-sm leading-relaxed text-neutral-600">{mallCard.description}</p>
+            <div className="mt-4 border-t border-neutral-100 pt-3">
+              <p className="text-xs font-medium text-neutral-500">它会什么（只读）</p>
+              <ul className="mt-2 flex flex-wrap gap-1.5">
+                {mallCard.skills
+                  .filter((s) => s.readonly !== false)
+                  .map((s) => (
+                    <li
+                      key={s.id ?? s.name}
+                      className="rounded-full border border-neutral-200/90 bg-white px-2.5 py-0.5 text-xs text-neutral-700 shadow-sm"
+                      title={s.description}
+                    >
+                      {s.name ?? s.id}
+                    </li>
+                  ))}
+              </ul>
+            </div>
             {mallCard.message_send_url ? (
-              <div className="mt-3">
+              <div className="mt-3 border-t border-neutral-100 pt-3">
                 <button
                   type="button"
-                  className="text-xs text-neutral-500 underline"
+                  className="text-xs text-neutral-500 underline-offset-2 hover:text-neutral-700 hover:underline"
                   onClick={() => setShowAskUrl((v) => !v)}
                 >
                   {showAskUrl ? "收起提问入口" : "提问入口地址"}
                 </button>
                 {showAskUrl ? (
-                  <code className="mt-1 block break-all rounded bg-neutral-50 p-2 font-mono text-[11px] text-neutral-700">
+                  <code className="mt-2 block break-all rounded-lg border border-neutral-100 bg-neutral-50/90 p-2.5 font-mono text-[11px] leading-relaxed text-neutral-600">
                     {mallCard.message_send_url}
                   </code>
                 ) : null}
