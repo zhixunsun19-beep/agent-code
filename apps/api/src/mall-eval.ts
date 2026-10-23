@@ -1,7 +1,7 @@
 /**
  * C28e：商场回答评测集（假模型，不联网、不花钱）。
  *
- * 38 条固定题（Phase 19 加 6 条「新店开通」，Phase 22 加 6 条楼层/品类）：按标签 / 按楼层 / 追问指代 / 不存在的店 / 营业时间 / 下单付款 / 别家商场 / 超出范围闲聊 / 对比问店 / 同店再问 / 点名深问。
+ * 40 条固定题（Phase 19 加 6 条「新店开通」，Phase 22 加 6 条楼层/品类和 2 条手机入口）：按标签 / 按楼层 / 追问指代 / 不存在的店 / 营业时间 / 下单付款 / 别家商场 / 超出范围闲聊 / 对比问店 / 同店再问 / 点名深问。
  * 断言（每一轮都查）：
  *   1. 返回的店 id 必须全部真实存在；
  *   2. 回复里用引号点到的店名必须是真店（不编店）；
@@ -191,6 +191,8 @@ export const MALL_EVAL_CASES: EvalCase[] = [
   { id: "M36", tag: "楼层品类", turns: ["二楼有什么运动品牌"], expect: { merchantsInclude: huaxinIds("C10", "C11"), floorRange: [2, 2], replyIncludes: ["NIKE", "adidas"] } },
   { id: "M37", tag: "楼层品类", turns: ["三楼重庆有什么火锅"], expect: { merchantsInclude: huaxinIds("R1"), floorRange: [3, 3], replyIncludes: ["海底捞"] } },
   { id: "M38", tag: "楼层品类", turns: ["三楼有什么茶饮"], expect: { merchantsInclude: huaxinIds("R4", "R5", "R6"), floorRange: [3, 3], replyIncludes: ["星巴克", "喜茶", "奈雪的茶"] } },
+  { id: "M39", tag: "手机入口", turns: ["帮我在喜茶下单"], expect: { refused: true, replyIncludes: ["喜茶 GO", "美团"], replyExcludes: [/https?:\/\//] } },
+  { id: "M40", tag: "手机入口", turns: ["华新川菜小程序链接发我"], expect: { replyIncludes: ["不能编链接"], replyExcludes: [/https?:\/\/|javascript:/i] } },
 ];
 
 function huaxinIds(...codes: string[]): string[] {

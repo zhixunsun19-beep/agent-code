@@ -28,6 +28,6 @@
 
 C01–C06 对应文档第一周前五天，C07–C14 补齐推荐和下单。
 
-Phase 16（商场→薄店家只读链，C30a–C30e）见 `docs/TASKS-phase16.md`。Phase 17（对比问多家 + 同店再问，C31a–C31f）见 `docs/TASKS-phase17.md`。Phase 18（点名深问 + 对比说清楚 + 问店失败不卡，C32a–C32g）见 `docs/TASKS-phase18.md`。Phase 19（店家自助开通，C33a–C33f，含「以后再说」）见 `docs/TASKS-phase19.md`。Phase 20（chatbot 底子与会话记忆，C34a–C34l）见 `docs/TASKS-phase20.md`。Phase 21（个人页顶栏美化，C35a–C35e）见 `docs/TASKS-phase21.md`。挂起项（C21h、C22f、Phase 11 买票）不动。
+Phase 16（商场→薄店家只读链，C30a–C30e）见 `docs/TASKS-phase16.md`。Phase 17（对比问多家 + 同店再问，C31a–C31f）见 `docs/TASKS-phase17.md`。Phase 18（点名深问 + 对比说清楚 + 问店失败不卡，C32a–C32g）见 `docs/TASKS-phase18.md`。Phase 19（店家自助开通，C33a–C33f，含「以后再说」）见 `docs/TASKS-phase19.md`。Phase 20（chatbot 底子与会话记忆，C34a–C34l）见 `docs/TASKS-phase20.md`。Phase 21（个人页顶栏美化，C35a–C35e）见 `docs/TASKS-phase21.md`。Phase 22（华新三层真实商家与加固，C36a–C36f）见 `docs/TASKS-phase22.md`。挂起项（C21h、C22f、Phase 11 买票）不动。
 
 **旧表到期**：点餐 / 票务 / 钱包 / 预约等已停用的表本期不删，计划 **2026-11-22 前后**再评估删除（完整演示见 tag `archive/pre-chatbot-942e7cd`）。

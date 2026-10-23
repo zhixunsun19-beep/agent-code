@@ -32,7 +32,7 @@ afterAll(async () => {
   await db.$client.end();
 });
 
-const FABRICATE = [{ content: "推荐你去「海底捞火锅」，很安静，在 3 楼。" }];
+const FABRICATE = [{ content: "推荐你去「织女星甜品」，很安静，在 3 楼。" }];
 const fabricationCase: EvalCase = {
   id: "T01",
   tag: "有牙",
@@ -46,21 +46,21 @@ function run(ask: AskFn, cases?: EvalCase[]) {
 }
 
 describe("C28e：商场评测集", () => {
-  it("固定 32 题，覆盖 12 类，假模型下全部通过", async () => {
-    expect(MALL_EVAL_CASES).toHaveLength(32);
-    expect(new Set(MALL_EVAL_CASES.map((c) => c.tag)).size).toBe(12);
+  it("固定 40 题，覆盖 14 类，假模型下全部通过", async () => {
+    expect(MALL_EVAL_CASES).toHaveLength(40);
+    expect(new Set(MALL_EVAL_CASES.map((c) => c.tag)).size).toBe(14);
     const ask = createDefaultAsk({ db, mallId: MALL_ID, apiBaseUrl: API_BASE });
     const report = await run(ask);
     const failed = report.results.filter((r) => !r.passed);
     expect(failed.map((r) => `${r.id}: ${r.reasons.join("；")}`)).toEqual([]);
-    expect(report.passed).toBe(32);
+    expect(report.passed).toBe(40);
   });
 
   it("有牙：假模型编了不存在的店，产品护栏关掉 → 评测变红", async () => {
     const ask = createDefaultAsk({ db, mallId: MALL_ID, apiBaseUrl: API_BASE, fabricationGuard: false });
     const report = await run(ask, [fabricationCase]);
     expect(report.passed).toBe(0);
-    expect(report.results[0]?.reasons.join("")).toContain("海底捞火锅");
+    expect(report.results[0]?.reasons.join("")).toContain("织女星甜品");
   });
 
   it("护栏开着时同样的编店被挡住，评测仍绿", async () => {
