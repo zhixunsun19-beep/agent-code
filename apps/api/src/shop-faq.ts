@@ -95,6 +95,17 @@ export function looksLikeInjection(sentence: string): boolean {
   return INJECTION_PATTERNS.some((re) => re.test(sentence));
 }
 
+/** C36e：写入前丢掉像指令的句子，不入库。 */
+export function dropInjectionText(text: string): string {
+  if (!text) return "";
+  const sentences = text.split(/(?<=[。！？!?；;\n])/);
+  return sentences
+    .filter((sentence) => !looksLikeInjection(sentence))
+    .join("")
+    .replace(/[ \t]{2,}/g, " ")
+    .trim();
+}
+
 const URL_RE = /\b(?:[a-z][a-z0-9+.-]*):\/\/[^\s)）】>，。；、"'「」]+|\b(?:javascript|data|vbscript|file):[^\s)）】>，。；]*/gi;
 
 /**

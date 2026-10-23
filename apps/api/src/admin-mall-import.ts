@@ -7,7 +7,7 @@
  * - 只建 generic：从不更新 / 删除任何已有店（餐厅、影院、已有 generic 都不动）；
  * - 幂等：同一商场里「店名（归一化后）」已存在就跳过，所以同一批导两次不会出现重复店；
  * - 外链只认 http/https（复用 external-url.ts），javascript: / data: 等一律拒；
- * - 店家填的文字一律当数据存，不当指令（这里只做校验与入库）。
+ * - 店家填的文字当数据存；像指令的句子在写入前丢掉，不当指令。
  * 要 ADMIN_TOKEN（挂在后台 scope 里，和其他商场接口一样）。
  */
 
@@ -25,6 +25,7 @@ import type { FastifyInstance } from "fastify";
 
 import { DEFAULT_SEED_MALL_ID } from "./admin-mall";
 import { normalizeMiniappUrl } from "./external-url";
+import { dropInjectionText } from "./shop-faq";
 import { MINIAPP_DOMAIN_ALLOWLIST } from "./shop-onboard-rules";
 
 export const IMPORT_MAX_ROWS = 100;
@@ -241,9 +242,10 @@ export function validateImportRow(input: ImportRowInput): { data: ImportRowData 
   if (tags.some((t) => [...t].length > 40)) errors.push("tag_too_long");
   if (tags.some((t) => CONTROL_CHARS.test(t))) errors.push("tag_invalid");
 
-  const description = typeof input.description === "string" ? input.description.trim() : "";
+  let description = typeof input.description === "string" ? input.description.trim() : "";
   if ([...description].length > 1000) errors.push("description_too_long");
   else if (CONTROL_CHARS_TEXT.test(description)) errors.push("description_invalid");
+  else description = dropInjectionText(description);
 
   const urlRaw = typeof input.external_url === "string" ? input.external_url.trim() : input.external_url;
   const url = normalizeMiniappUrl(urlRaw === undefined ? null : urlRaw, MINIAPP_DOMAIN_ALLOWLIST);

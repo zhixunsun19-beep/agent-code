@@ -11,6 +11,7 @@ import type { FastifyInstance } from "fastify";
 
 import { normalizeMiniappUrl } from "./external-url";
 import { validateMobileEntries } from "./mobile-entries";
+import { dropInjectionText } from "./shop-faq";
 import {
   DESCRIPTION_MAX_CHARS,
   FAQ_LIMITS,
@@ -129,7 +130,7 @@ export function validateOnboardInput(
       errors.description = `${TOO_LONG_MESSAGE}（介绍最多 ${DESCRIPTION_MAX_CHARS} 字）`;
     else if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u2028\u2029]/.test(v))
       errors.description = "介绍里有不能用的字符";
-    else data.description = v.trim();
+    else data.description = dropInjectionText(v.trim());
   }
 
   if (!partial || has("faq")) {
@@ -156,7 +157,9 @@ export function validateOnboardInput(
         else if (chars(a) > FAQ_LIMITS.maxAnswerChars)
           errors[`faq.${i}.a`] = `${TOO_LONG_MESSAGE}（回答最多 ${FAQ_LIMITS.maxAnswerChars} 字）`;
         else if (CONTROL_CHARS.test(a)) errors[`faq.${i}.a`] = "回答里有不能用的字符";
-        items.push({ q, a });
+        const cleanQ = dropInjectionText(q);
+        const cleanA = dropInjectionText(a);
+        if (cleanQ && cleanA) items.push({ q: cleanQ, a: cleanA });
       });
       data.faq = items;
     }

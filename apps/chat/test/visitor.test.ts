@@ -38,5 +38,6 @@ describe("C34g chatbot 底子", () => {
     expect(page).toContain("ChatClient");
     const client = readFileSync(path.join(root, "src/components/ChatClient.tsx"), "utf8");
     expect(client).not.toMatch(/signIn|login|Clerk|NextAuth/);
+    expect(client).not.toContain("localStorage");
   });
 });

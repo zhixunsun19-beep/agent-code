@@ -1,6 +1,5 @@
 /**
- * 把 httpOnly cookie 里的匿名编号同步给前端写 localStorage。
- * 不接受请求体里传来的编号。
+ * 只读 httpOnly cookie 里的匿名编号，确认形状。不写 localStorage。
  */
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
