@@ -229,7 +229,7 @@ describe("C20b/c：商场对外能力", () => {
       name: string;
       floors: Array<{ floor: number; merchant_count: number }>;
     };
-    expect(infoBody.name).toContain("示例商场");
+    expect(infoBody.name).toContain("华新商场");
     expect(infoBody.floors.some((f) => f.floor === 5 && f.merchant_count >= 1)).toBe(true);
   });
 

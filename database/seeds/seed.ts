@@ -99,7 +99,7 @@ const VENUE_AGENT_ID = 'c0000000-0000-4000-8000-000000000099';
 // ---------------------------------------------------------------- 商场（C20a · 演示用）
 
 const MALL_ID = 'a2000000-0000-4000-8000-000000000001';
-const MALL_NAME = '示例商场（演示用）';
+const MALL_NAME = '华新商场';
 const MALL_AGENT_ID = 'c2000000-0000-4000-8000-000000000099';
 
 // ---------------------------------------------------------------- 通用薄模板店家（C27b）
@@ -155,7 +155,7 @@ function buildRows() {
         name: MALL_NAME,
         address: '上海市徐汇区演示大道 1 号（演示用，非真实商场）',
         openingHours: { 'mon-sun': '10:00-22:00' },
-        description: '示例商场导览台（演示用）：可查店、楼层与步行时间，不替商家下单。',
+        description: '华新商场导览台（演示用）：可查店、楼层与步行时间，不替商家下单。',
         isEnabled: true,
         walkingConfig: { ...DEFAULT_MALL_WALKING_CONFIG },
       },

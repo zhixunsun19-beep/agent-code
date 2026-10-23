@@ -244,7 +244,7 @@ export function MallConnectClient() {
             category="商场"
             state={mallAvatar}
             size={48}
-            label={mallCard?.name ?? "示例商场"}
+            label={mallCard?.name ?? "华新商场"}
           />
           <div>
             <h1 className="text-xl font-semibold tracking-tight">
@@ -324,7 +324,7 @@ export function MallConnectClient() {
             {turn.role === "assistant" ? (
               <div className="mb-1 flex items-center gap-2 text-xs text-neutral-500">
                 <AgentAvatar category="商场" state="idle" size={20} label="商场" />
-                {mallCard?.name ?? "示例商场"}
+                {mallCard?.name ?? "华新商场"}
               </div>
             ) : null}
             {turn.shopHint ? (

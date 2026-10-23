@@ -9,7 +9,7 @@ function json(status: number, payload: unknown) {
 
 const mall = {
   id: "a2000000-0000-4000-8000-000000000001",
-  name: "示例商场",
+  name: "华新商场",
   address: "a",
   opening_hours: null,
   description: "",
