@@ -17,18 +17,9 @@ import { useAgentStatuses } from "../lib/useAgentStatuses";
 
 type MallMerchantCard = MallMerchantView;
 
-type MallSkill = {
-  id?: string;
-  name?: string;
-  description?: string;
-  readonly?: boolean;
-};
-
 type MallCardSummary = {
   name: string;
   description: string;
-  skills: MallSkill[];
-  message_send_url: string | null;
 };
 
 type Turn = {
@@ -118,7 +109,6 @@ export function MallConnectClient() {
   const [mallCard, setMallCard] = useState<MallCardSummary | null>(null);
   const [cardError, setCardError] = useState<string | null>(null);
   const [cardLoading, setCardLoading] = useState(true);
-  const [showAskUrl, setShowAskUrl] = useState(false);
 
   useEffect(() => {
     setHistory(loadHistory());
@@ -138,16 +128,12 @@ export function MallConnectClient() {
           const body = (await response.json()) as {
             name?: string;
             description?: string;
-            skills?: MallSkill[];
-            message_send_url?: string;
           };
           if (!body.name) continue;
           if (cancelled) return;
           setMallCard({
             name: body.name,
             description: body.description ?? "",
-            skills: Array.isArray(body.skills) ? body.skills : [],
-            message_send_url: body.message_send_url ?? null,
           });
           setCardLoading(false);
           return;
@@ -301,49 +287,6 @@ export function MallConnectClient() {
       </header>
 
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto py-3">
-        {mallCard ? (
-          <section className="rounded-2xl border border-neutral-200/80 bg-gradient-to-b from-white to-neutral-50/80 p-4 text-sm shadow-[0_1px_2px_rgba(0,0,0,0.04),0_8px_24px_rgba(0,0,0,0.06)]">
-            <p className="text-[11px] font-medium uppercase tracking-wide text-neutral-400">
-              接上的是这家商场
-            </p>
-            <p className="mt-1.5 text-[15px] font-semibold leading-snug text-neutral-900">
-              {displayMallName(mallCard.name)}
-            </p>
-            <p className="mt-1 text-sm leading-relaxed text-neutral-600">{mallCard.description}</p>
-            <div className="mt-4 border-t border-neutral-100 pt-3">
-              <p className="text-xs font-medium text-neutral-500">它会什么（只读）</p>
-              <ul className="mt-2 flex flex-wrap gap-1.5">
-                {mallCard.skills
-                  .filter((s) => s.readonly !== false)
-                  .map((s) => (
-                    <li
-                      key={s.id ?? s.name}
-                      className="rounded-full border border-neutral-200/90 bg-white px-2.5 py-0.5 text-xs text-neutral-700 shadow-sm"
-                      title={s.description}
-                    >
-                      {s.name ?? s.id}
-                    </li>
-                  ))}
-              </ul>
-            </div>
-            {mallCard.message_send_url ? (
-              <div className="mt-3 border-t border-neutral-100 pt-3">
-                <button
-                  type="button"
-                  className="text-xs text-neutral-500 underline-offset-2 hover:text-neutral-700 hover:underline"
-                  onClick={() => setShowAskUrl((v) => !v)}
-                >
-                  {showAskUrl ? "收起提问入口" : "提问入口地址"}
-                </button>
-                {showAskUrl ? (
-                  <code className="mt-2 block break-all rounded-lg border border-neutral-100 bg-neutral-50/90 p-2.5 font-mono text-[11px] leading-relaxed text-neutral-600">
-                    {mallCard.message_send_url}
-                  </code>
-                ) : null}
-              </div>
-            ) : null}
-          </section>
-        ) : null}
         {cardError ? <p className="text-sm text-rose-600">{cardError}</p> : null}
 
         <div className="flex flex-col gap-3 rounded-xl border border-neutral-200 bg-white p-4 shadow-sm">
