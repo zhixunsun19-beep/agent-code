@@ -13,7 +13,7 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="zh-CN">
-      <body className="bg-neutral-50 text-neutral-900">{children}</body>
+      <body className="bg-[#f3faf8] text-neutral-900">{children}</body>
     </html>
   );
 }
