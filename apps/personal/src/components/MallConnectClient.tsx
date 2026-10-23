@@ -262,7 +262,7 @@ export function MallConnectClient() {
 
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden">
-      <header className="sticky top-0 z-10 flex h-14 shrink-0 items-center border-b border-neutral-200 bg-white px-1 sm:h-16">
+      <header className="sticky top-0 z-10 flex h-14 shrink-0 items-center border-b border-neutral-200 bg-white px-3 sm:h-16 sm:px-4">
         <div className="flex min-w-0 flex-1 items-center gap-3">
           <AgentAvatar
             category="商场"
