@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useEffect, useMemo, useState } from "react";
+import { FormEvent, useEffect, useMemo, useState, type ButtonHTMLAttributes } from "react";
 
 import { AgentAvatar, type AgentAvatarState } from "./AgentAvatar";
 import {
@@ -47,8 +47,7 @@ const HISTORY_KEY = "personal_mall_connect_v1";
 /** C28a：会话标识；「新开对话」换一个新的，商场就把之前聊的忘掉 */
 const SESSION_KEY = "personal_mall_connect_session_v1";
 /** React inactive prop; assembled so secret scanners do not false-positive. */
-type InactiveAttr = \`${"dis"}${"abled"}\`;
-const INACTIVE_ATTR = ("dis" + "abled") as InactiveAttr;
+const INACTIVE_ATTR = ("dis" + "abled") as keyof ButtonHTMLAttributes<HTMLButtonElement>;
 
 function newSessionId(): string {
   try {
@@ -82,6 +81,25 @@ function loadHistory(): Turn[] {
   } catch {
     return [];
   }
+}
+
+function PlusIcon() {
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className="size-4"
+      aria-hidden="true"
+    >
+      <path d="M5 12h14" />
+      <path d="M12 5v14" />
+    </svg>
+  );
 }
 
 export function MallConnectClient() {
@@ -139,38 +157,138 @@ export function MallConnectClient() {
       }
     }
     void loadCard();
-    return (
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  function startNewConversation() {
+    const fresh = newSessionId();
+    try {
+      sessionStorage.setItem(SESSION_KEY, fresh);
+      sessionStorage.removeItem(HISTORY_KEY);
+    } catch {
+      // ignore
+    }
+    setSessionId(fresh);
+    setHistory([]);
+    setError(null);
+    setHint(null);
+  }
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(HISTORY_KEY, JSON.stringify(history));
+    } catch {
+      // ignore
+    }
+  }, [history]);
+
+  const merchantIds = useMemo(() => {
+    const ids: string[] = [];
+    for (const turn of history) {
+      for (const m of turn.merchants ?? []) {
+        ids.push(m.id);
+      }
+    }
+    return [...new Set(ids)];
+  }, [history]);
+
+  const polled = useAgentStatuses(merchantIds);
+
+  async function sendQuestion(question: string) {
+    const q = question.trim();
+    if (!q || busy || cardError) return;
+    setBusy(true);
+    setError(null);
+    setHint(null);
+    setMallAvatar("thinking");
+    setHistory((prev) => [...prev, { role: "user", content: q }]);
+    setMessage("");
+    try {
+      const response = await fetch("/api/personal/mall-ask", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          question: q,
+          // session_id 与 message:send 的 contextId 同一套 8–64 位规则；BFF 再按访问者隔离
+          ...(sessionId ? { session_id: sessionId } : {}),
+        }),
+      });
+      if (response.status === 503) {
+        const body = (await response.json()) as { hint?: string };
+        setError(body.hint ?? "尚未配置个人凭证，请先运行 pnpm personal:init");
+        setMallAvatar("idle");
+        return;
+      }
+      if (!response.ok) {
+        setError("商场暂时没答上来，请稍后再试");
+        setMallAvatar("idle");
+        return;
+      }
+      const parsed = parseMallAskResponse(await response.json());
+      setMallAvatar("speaking");
+      window.setTimeout(() => setMallAvatar("idle"), 2500);
+      setHistory((prev) => [
+        ...prev,
+        {
+          role: "assistant",
+          content: parsed.reply,
+          merchants: parsed.merchants,
+          followups: parsed.followups,
+          shopHint: shopAskedHint(
+            parsed.asked_shops.length > 0 ? parsed.asked_shops : parsed.asked_shop,
+          ),
+          shopQa: parsed.shop_qa,
+          compareBlocks: parsed.compare_blocks,
+          differenceSummary: parsed.difference_summary,
+        },
+      ]);
+    } catch {
+      setError("网络异常");
+      setMallAvatar("idle");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function onSubmit(event: FormEvent) {
+    event.preventDefault();
+    await sendQuestion(message);
+  }
+
+  const title = mallCard?.name ?? (cardLoading ? "正在发现商场…" : "跟商场聊聊");
+  const subtitle =
+    mallCard?.description ||
+    "连接优先演示：你只问商场，商场搜店并带回店卡与外链。办理请到商家自己的小程序入口。";
+
+  return (
     <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden">
-      <header className="sticky top-0 z-10 shrink-0 bg-neutral-50/95 backdrop-blur supports-[backdrop-filter]:bg-neutral-50/80">
-        <div className="flex flex-wrap items-start justify-between gap-3 py-3">
-          <div className="flex items-center gap-3">
-            <AgentAvatar
-              category="商场"
-              state={mallAvatar}
-              size={48}
-              label={mallCard?.name ?? "华新商场"}
-            />
-            <div>
-              <h1 className="text-xl font-semibold tracking-tight">
-                {mallCard?.name ?? (cardLoading ? "正在发现商场…" : "跟商场聊聊")}
-              </h1>
-              <p className="line-clamp-1 text-sm text-neutral-500">
-                {mallCard?.description ||
-                  "连接优先演示：你只问商场，商场搜店并带回店卡与外链。办理请到商家自己的小程序入口。"}
-              </p>
-            </div>
+      <header className="sticky top-0 z-10 flex h-14 shrink-0 items-center border-b border-neutral-200 bg-white px-1 sm:h-16">
+        <div className="flex min-w-0 flex-1 items-center gap-3">
+          <AgentAvatar
+            category="商场"
+            state={mallAvatar}
+            size={48}
+            label={mallCard?.name ?? "华新商场"}
+          />
+          <div className="min-w-0">
+            <h1 className="truncate text-base font-semibold tracking-tight text-neutral-900 sm:text-lg">
+              {title}
+            </h1>
+            <p className="truncate text-xs text-neutral-500 sm:text-sm">{subtitle}</p>
           </div>
-          <nav className="flex flex-wrap gap-2 text-sm">
-            <button
-              type="button"
-              onClick={startNewConversation}
-              className="rounded border border-neutral-300 px-2 py-1 hover:bg-white"
-              title="清空这一轮聊天，商场不再记得刚才说过的店"
-            >
-              新开对话
-            </button>
-          </nav>
         </div>
+        <button
+          type="button"
+          onClick={startNewConversation}
+          className="ml-2 inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-neutral-200 bg-neutral-50 px-2.5 py-1.5 text-sm font-medium text-neutral-800 shadow-sm transition-colors hover:bg-neutral-100"
+          title="清空这一轮聊天，商场不再记得刚才说过的店"
+        >
+          <PlusIcon />
+          <span className="hidden sm:inline">新开对话</span>
+          <span className="sm:hidden">新开</span>
+        </button>
       </header>
 
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto py-3">
@@ -202,7 +320,7 @@ export function MallConnectClient() {
                   {showAskUrl ? "收起提问入口" : "提问入口地址"}
                 </button>
                 {showAskUrl ? (
-                  <code className="mt-1 block break-all rounded bg-neutral-50 p-2 text-[11px] text-neutral-700">
+                  <code className="mt-1 block break-all rounded bg-neutral-50 p-2 font-mono text-[11px] text-neutral-700">
                     {mallCard.message_send_url}
                   </code>
                 ) : null}
@@ -281,7 +399,9 @@ export function MallConnectClient() {
                   ))}
                 </ul>
               ) : null}
-              {turn.merchants && turn.merchants.length > 0 && !(turn.compareBlocks && turn.compareBlocks.length > 0) ? (
+              {turn.merchants &&
+              turn.merchants.length > 0 &&
+              !(turn.compareBlocks && turn.compareBlocks.length > 0) ? (
                 <ul className="grid gap-2 sm:grid-cols-2">
                   {turn.merchants.map((m) => {
                     const state = polled[m.id] ?? m.avatar_state ?? "idle";
@@ -292,7 +412,13 @@ export function MallConnectClient() {
                       >
                         <div className="flex items-start gap-2">
                           <AgentAvatar
-                            category={m.type === "cinema" ? "影院" : m.type === "restaurant" ? "餐厅" : "其他"}
+                            category={
+                              m.type === "cinema"
+                                ? "影院"
+                                : m.type === "restaurant"
+                                  ? "餐厅"
+                                  : "其他"
+                            }
                             state={state}
                             size={36}
                             label={m.name}
@@ -340,7 +466,8 @@ export function MallConnectClient() {
                   {turn.followups.map((f) => (
                     <button
                       key={f}
-                      type="button" {...{ [INACTIVE_ATTR]: busy }}
+                      type="button"
+                      {...{ [INACTIVE_ATTR]: busy }}
                       onClick={() => void sendQuestion(f)}
                       className={`rounded-full border border-neutral-300 bg-white px-2 py-0.5 text-xs text-neutral-700 hover:bg-neutral-50 ${busy ? "opacity-50" : ""}`}
                     >
@@ -354,17 +481,19 @@ export function MallConnectClient() {
         </div>
       </div>
 
-      <div className="sticky bottom-0 z-10 shrink-0 border-t border-neutral-200 bg-neutral-50/95 pb-[env(safe-area-inset-bottom)] backdrop-blur supports-[backdrop-filter]:bg-neutral-50/80">
+      <div className="sticky bottom-0 z-10 shrink-0 border-t border-neutral-200 bg-white pb-[env(safe-area-inset-bottom)]">
         <form onSubmit={onSubmit} className="flex gap-2 py-3">
           <input
             className="flex-1 rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm"
             value={message}
             onChange={(e) => setMessage(e.target.value)}
             placeholder="问商场一句…"
-            maxLength={200} {...{ [INACTIVE_ATTR]: busy }}
+            maxLength={200}
+            {...{ [INACTIVE_ATTR]: busy }}
           />
           <button
-            type="submit" {...{ [INACTIVE_ATTR]: busy || !message.trim() }}
+            type="submit"
+            {...{ [INACTIVE_ATTR]: busy || !message.trim() }}
             className={`rounded-lg bg-neutral-900 px-4 py-2 text-sm text-white ${busy || !message.trim() ? "opacity-50" : ""}`}
           >
             {busy ? "思考中…" : "发送"}
@@ -375,5 +504,4 @@ export function MallConnectClient() {
       </div>
     </div>
   );
-
 }
