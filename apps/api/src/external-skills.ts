@@ -136,7 +136,7 @@ export const MALL_SKILL_DEFINITIONS: ExternalSkillDefinition[] = [
   {
     name: "search_merchants",
     description:
-      "在本商场内搜索可发现的商家（餐厅/影院/通用薄模板）。可按类型、标签、关键词过滤；可选 at（ISO）按营业时间判断 is_open。不返回价格/菜单/场次。party_size 仅作提示，不参与过滤。",
+      "在本商场内搜索可发现的商家（餐厅/影院/通用薄模板）。可按楼层、品类、类型、标签、关键词过滤；可选 at（ISO）按营业时间判断 is_open。不返回价格/菜单/场次。party_size 仅作提示，不参与过滤。",
     inputSchema: {
       type: "object",
       properties: {
@@ -147,6 +147,13 @@ export const MALL_SKILL_DEFINITIONS: ExternalSkillDefinition[] = [
           maxItems: 10,
         },
         keyword: { type: "string", minLength: 1, maxLength: 80 },
+        floor: { type: "integer", minimum: -5, maximum: 80, description: "只看这一层" },
+        category: {
+          type: "string",
+          minLength: 1,
+          maxLength: 20,
+          description: "店铺品类，如服装、首饰、数码、茶饮",
+        },
         at: { type: "string", minLength: 1, description: "判断营业用的时刻 ISO-8601" },
         party_size: {
           type: "integer",
