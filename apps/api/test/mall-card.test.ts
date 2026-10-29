@@ -229,6 +229,8 @@ describe("C20b：商场 Agent Card 层级", () => {
     const mallEntry = body.agents.find((a) => a.card.includes(MALL_AGENT_ID));
     expect(mallEntry?.business_type).toBe("mall");
     expect(mallEntry?.mall).toBeUndefined();
+    expect(body.agents.filter((a) => a.business_type === "mall")).toHaveLength(1);
+    expect(JSON.stringify(body.agents)).not.toContain("c2000000-0000-4000-8000-00000000ae01");
 
     const sushi = body.agents.find((a) => a.card.includes(SUSHI_VENUE));
     expect(sushi?.business_type).toBe("restaurant");

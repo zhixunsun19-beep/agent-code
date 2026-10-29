@@ -631,6 +631,7 @@ export function registerAdminMallOnScope(scope: FastifyInstance, db: Db): void {
           // C33a：商场管理员直接建的店沿用老行为（建好即上架）；店主自助开通走 /mall/shop-onboard，默认未上架
           isPublished: true,
           publishedAt: new Date(),
+          reviewStatus: "published",
         })
         .returning({ id: genericMerchants.id });
 

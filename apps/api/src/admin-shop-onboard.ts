@@ -506,20 +506,32 @@ export function registerShopOnboardRoutes(scope: FastifyInstance, db: Db): void 
           return;
         }
         const now = new Date();
-        await db
-          .update(genericMerchants)
-          .set(
-            action === "publish"
-              ? {
-                  isPublished: true,
-                  publishedAt: now,
-                  updatedAt: now,
-                  reviewStatus: "published",
-                  rejectionReason: null,
-                }
-              : { isPublished: false, updatedAt: now, reviewStatus: "draft" },
-          )
-          .where(eq(genericMerchants.id, gid));
+        if (action === "publish") {
+          const [current] = await db
+            .select({ reviewStatus: genericMerchants.reviewStatus })
+            .from(genericMerchants)
+            .where(eq(genericMerchants.id, gid))
+            .limit(1);
+          if (current?.reviewStatus !== "pending") {
+            reply.code(409).send({ error: "not_pending" });
+            return;
+          }
+          await db
+            .update(genericMerchants)
+            .set({
+              isPublished: true,
+              publishedAt: now,
+              updatedAt: now,
+              reviewStatus: "published",
+              rejectionReason: null,
+            })
+            .where(eq(genericMerchants.id, gid));
+        } else {
+          await db
+            .update(genericMerchants)
+            .set({ isPublished: false, updatedAt: now, reviewStatus: "draft" })
+            .where(eq(genericMerchants.id, gid));
+        }
         reply.send({ shop: await loadOnboardShop(db, request.params.agentId) });
       },
     );

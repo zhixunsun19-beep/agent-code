@@ -5,7 +5,7 @@ import path from "node:path";
 
 import { createFakeChatModel } from "@agent-code/agent-core";
 import { agents, createDb, genericMerchants } from "@agent-code/db";
-import { inArray } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import { config } from "dotenv";
 import { afterAll, describe, expect, it } from "vitest";
 
@@ -164,6 +164,14 @@ describe("C37d：审核上架", () => {
     expect(tooSoon.statusCode).toBe(409);
     expect((tooSoon.json() as { error: string }).error).toBe("not_pending");
 
+    const skipPublish = await app.inject({
+      method: "POST",
+      url: `/api/admin/mall/generic-merchants/${agent_id}/publish`,
+      headers: ops,
+    });
+    expect(skipPublish.statusCode).toBe(409);
+    expect((skipPublish.json() as { error: string }).error).toBe("not_pending");
+
     await app.inject({
       method: "POST",
       url: `/api/admin/mall/shop-onboard/${agent_id}/submit`,
@@ -177,5 +185,77 @@ describe("C37d：审核上架", () => {
     });
     expect(emptyReject.statusCode).toBe(400);
     expect((emptyReject.json() as { error: string }).error).toBe("rejection_reason_required");
+  });
+
+  it("仅 is_published、review_status 不是 published 时发现不可见；pending 后 publish 才可上架", async () => {
+    const createdRes = await app.inject({
+      method: "POST",
+      url: "/api/admin/mall/shop-onboard",
+      headers: ops,
+      payload: {
+        name: "C37d假上架茶饮",
+        category: "茶饮",
+        floor: 2,
+        opening_hours: "10:00-22:00",
+        description: "假上架",
+        faq: [],
+        miniapp_url: null,
+      },
+    });
+    const { agent_id } = createdRes.json() as { agent_id: string };
+    created.push(agent_id);
+    const [row] = await db
+      .select({ gid: agents.genericMerchantId })
+      .from(agents)
+      .where(eq(agents.id, agent_id))
+      .limit(1);
+    expect(row?.gid).toBeTruthy();
+    await db
+      .update(genericMerchants)
+      .set({ isPublished: true })
+      .where(eq(genericMerchants.id, row!.gid!));
+
+    const client = await app.inject({
+      method: "POST",
+      url: "/api/admin/external-clients",
+      headers: ops,
+      payload: { name: `c37d-pub-${Date.now()}`, allowedSkills: ["search_merchants"] },
+    });
+    const token = (client.json() as { token: string }).token;
+    const search = await app.inject({
+      method: "POST",
+      url: `/api/agents/${MALL_AGENT}/skills/search_merchants`,
+      headers: { authorization: `Bearer ${token}` },
+      payload: { keyword: "C37d假上架" },
+    });
+    expect(
+      (search.json() as { merchants: Array<{ name: string }> }).merchants.some((m) => m.name === "C37d假上架茶饮"),
+    ).toBe(false);
+
+    const submit = await app.inject({
+      method: "POST",
+      url: `/api/admin/mall/shop-onboard/${agent_id}/submit`,
+      headers: ops,
+    });
+    expect(submit.statusCode).toBe(200);
+    const viaOldPublish = await app.inject({
+      method: "POST",
+      url: `/api/admin/mall/generic-merchants/${agent_id}/publish`,
+      headers: ops,
+    });
+    expect(viaOldPublish.statusCode).toBe(200);
+    expect((viaOldPublish.json() as { shop: { review_status: string; is_published: boolean } }).shop).toMatchObject({
+      review_status: "published",
+      is_published: true,
+    });
+    const search2 = await app.inject({
+      method: "POST",
+      url: `/api/agents/${MALL_AGENT}/skills/search_merchants`,
+      headers: { authorization: `Bearer ${token}` },
+      payload: { keyword: "C37d假上架" },
+    });
+    expect(
+      (search2.json() as { merchants: Array<{ name: string }> }).merchants.some((m) => m.name === "C37d假上架茶饮"),
+    ).toBe(true);
   });
 });

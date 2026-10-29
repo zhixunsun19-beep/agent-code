@@ -160,6 +160,8 @@ describe("C28b：/.well-known/agent-card.json", () => {
       agent_card?: string;
     };
     expect(body.agents.some((a) => a.business_type === "mall")).toBe(true);
+    expect(body.agents.filter((a) => a.business_type === "mall")).toHaveLength(1);
+    expect(body.agents.find((a) => a.business_type === "mall")?.card).toContain(MALL_AGENT_ID);
     expect(body.agents.every((a) => a.card.endsWith("/card"))).toBe(true);
     expect(body.agent_card).toBe(`${API_BASE}/.well-known/agent-card.json`);
   });

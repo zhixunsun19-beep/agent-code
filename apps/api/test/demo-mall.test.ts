@@ -105,6 +105,10 @@ describe("C20e：demo:mall 主流程（只读建议方案）", () => {
       },
     });
 
+    const listed = await app.inject({ method: "GET", url: "/.well-known/agent.json" });
+    const agents = (listed.json() as { agents: Array<{ business_type: string; card: string }> }).agents;
+    expect(agents.filter((a) => a.business_type === "mall")).toHaveLength(1);
+    expect(JSON.stringify(agents)).not.toContain("c2000000-0000-4000-8000-00000000ae01");
     expect(result.mallAgentId).toBe(MALL_AGENT_ID);
     expect(result.mallCardName.length).toBeGreaterThan(0);
     expect(result.restaurantAgentId).toBe(RESTAURANT_AGENT_ID);

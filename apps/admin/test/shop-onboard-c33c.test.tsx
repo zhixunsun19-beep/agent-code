@@ -50,7 +50,14 @@ beforeEach(() => {
         }
         return json(201, { agent_id: savedShop.agent_id, shop: savedShop });
       }
-      if (url.endsWith("/publish")) return json(200, { shop: { ...savedShop, is_published: true, status_label: "已上架" } });
+      if (url.endsWith("/submit")) {
+        return json(200, { shop: { ...savedShop, review_status: "pending", status_label: "待审核" } });
+      }
+      if (url.endsWith("/approve")) {
+        return json(200, {
+          shop: { ...savedShop, is_published: true, review_status: "published", status_label: "已上架" },
+        });
+      }
       return json(200, {});
     }),
   );

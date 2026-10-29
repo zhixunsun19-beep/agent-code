@@ -15,6 +15,7 @@ import type { PgTable } from 'drizzle-orm/pg-core';
 
 import {
   agentCodes,
+  agentStatusEnum,
   agents,
   cinemas,
   createDb,
@@ -339,7 +340,7 @@ function buildRows() {
         kind: 'venue' as const,
         businessType: 'mall' as const,
         category: '商场',
-        status: 'active' as const,
+        status: agentStatusEnum.enumValues[1],
         floor: null,
         unitNumber: null,
         tags: [],
@@ -711,6 +712,7 @@ async function seed(db: Db): Promise<void> {
         unitNumber: row.unitNumber ?? null,
         tags: row.tags ?? [],
         discoverableInMall: row.discoverableInMall ?? true,
+        status: row.status,
       })
       .where(eq(agents.id, row.id));
   }

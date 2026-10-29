@@ -56,29 +56,28 @@ export async function runDemoConnect(options: DemoConnectOptions): Promise<DemoC
   const auth = { authorization: `Bearer ${options.clientToken}` };
   const question = options.question ?? "今晚想买条裙子，安静一点的店";
 
-  log("1) 读平台入口 /.well-known/agent.json …");
-  const discovery = await requestJson(fetchImpl, `${base}/.well-known/agent.json`);
-  if (discovery.status !== 200) {
-    throw new Error(`discovery ${discovery.status}`);
+  log("1) 读当前启用商场名片 /.well-known/agent-card.json …");
+  const cardRes = await requestJson(fetchImpl, `${base}/.well-known/agent-card.json`);
+  if (cardRes.status !== 200) {
+    throw new Error(`agent-card ${cardRes.status}`);
   }
-  const agents = (discovery.body as { agents?: Array<{ business_type?: string; card?: string }> })
-    .agents ?? [];
-  const mall = agents.find((a) => a.business_type === "mall");
-  if (!mall?.card) {
-    throw new Error("平台入口没有商场 Agent");
-  }
-  const mallAgentId = mall.card.match(/\/api\/agents\/([^/]+)\/card/)?.[1];
+  const card = cardRes.body as {
+    name?: string;
+    url?: string;
+    message_send_url?: string;
+    supportedInterfaces?: Array<{ url?: string }>;
+    merchants?: Array<{ name: string; type: string }>;
+  };
+  const mallAgentId =
+    (card.url ?? card.message_send_url ?? card.supportedInterfaces?.[0]?.url ?? "").match(
+      /\/api\/agents\/([^/]+)/,
+    )?.[1] ?? null;
   if (!mallAgentId) {
-    throw new Error("无法解析商场 Agent id");
+    throw new Error("启用商场名片里没有 Agent id");
   }
   log(`   商场 Agent: ${mallAgentId}`);
 
   log("2) 读商场 Card …");
-  const cardRes = await requestJson(fetchImpl, `${base}/api/agents/${mallAgentId}/card`);
-  if (cardRes.status !== 200) {
-    throw new Error(`card ${cardRes.status}`);
-  }
-  const card = cardRes.body as { name?: string; merchants?: Array<{ name: string; type: string }> };
   log(`   Card: ${card.name ?? "?"}`);
   const genericOnCard = (card.merchants ?? []).filter((m) => m.type === "generic");
   log(`   下属 generic 店: ${genericOnCard.map((m) => m.name).join("、") || "（无）"}`);

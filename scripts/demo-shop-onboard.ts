@@ -97,11 +97,20 @@ export async function runDemoShopOnboard(options: DemoShopOnboardOptions): Promi
   const before = await ask(`问问${name}营业到几点`);
   log(`2) 未上架时问：${before.reply ?? ""}`);
 
-  const pub = await requestJson(fetchImpl, `${base}/api/admin/mall/generic-merchants/${agentId}/publish`, {
-    method: "POST",
-    headers: { authorization: admin.authorization },
-  });
-  if (pub.status !== 200) throw new Error(`上架失败 ${pub.status}`);
+  const submitted = await requestJson(
+    fetchImpl,
+    `${base}/api/admin/mall/shop-onboard/${agentId}/submit`,
+    { method: "POST", headers: { authorization: admin.authorization } },
+  );
+  if (submitted.status !== 200) {
+    throw new Error(`提交审核失败 ${submitted.status}: ${JSON.stringify(submitted.body)}`);
+  }
+  const pub = await requestJson(
+    fetchImpl,
+    `${base}/api/admin/mall/generic-merchants/${agentId}/approve`,
+    { method: "POST", headers: { authorization: admin.authorization } },
+  );
+  if (pub.status !== 200) throw new Error(`审批上架失败 ${pub.status}`);
   log("3) 已上架");
 
   const hours = await ask(`问问${name}营业到几点`);

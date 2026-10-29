@@ -1,5 +1,5 @@
 import { agents, cinemas, genericMerchants, halls, malls, restaurants, tables, type Db } from "@agent-code/db";
-import { and, asc, count, eq, inArray, isNotNull } from "drizzle-orm";
+import { and, asc, count, eq, inArray, isNotNull, isNull, or } from "drizzle-orm";
 import { neutralizeShopText } from "./shop-faq";
 import { clickableShopUrl, readMobileEntries } from "./mobile-entries";
 
@@ -547,6 +547,8 @@ export function registerAgentCardRoutes(app: FastifyInstance, options: AgentCard
           eq(agents.status, "active"),
           isNotNull(agents.businessType),
           GENERIC_PUBLISHED,
+          // 归档 / 停用商场（is_enabled=false）不对外发现
+          or(isNull(agents.mallId), eq(malls.isEnabled, true)),
         ),
       );
 
@@ -554,11 +556,13 @@ export function registerAgentCardRoutes(app: FastifyInstance, options: AgentCard
     const mallAgentRows = await db
       .select({ id: agents.id, mallId: agents.mallId })
       .from(agents)
+      .innerJoin(malls, eq(malls.id, agents.mallId))
       .where(
         and(
           eq(agents.kind, "venue"),
           eq(agents.businessType, "mall"),
           eq(agents.status, "active"),
+          eq(malls.isEnabled, true),
           isNotNull(agents.mallId),
         ),
       );

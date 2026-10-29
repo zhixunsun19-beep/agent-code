@@ -68,6 +68,7 @@ async function loadGenericProfile(
         eq(agents.kind, "venue"),
         eq(agents.status, "active"),
         eq(genericMerchants.isPublished, true),
+        eq(genericMerchants.reviewStatus, "published"),
       ),
     )
     .limit(1);

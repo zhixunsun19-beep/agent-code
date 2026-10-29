@@ -121,9 +121,24 @@ export function makeC33Env(tag: string): C33Env {
   }
 
   async function setPublished(agentId: string, on: boolean) {
+    if (on) {
+      const submit = await app.inject({
+        method: "POST",
+        url: `/api/admin/mall/shop-onboard/${agentId}/submit`,
+        headers: admin,
+      });
+      expect(submit.statusCode).toBe(200);
+      const res = await app.inject({
+        method: "POST",
+        url: `/api/admin/mall/generic-merchants/${agentId}/approve`,
+        headers: admin,
+      });
+      expect(res.statusCode).toBe(200);
+      return res.json() as { shop: { is_published: boolean; status_label: string } };
+    }
     const res = await app.inject({
       method: "POST",
-      url: `/api/admin/mall/generic-merchants/${agentId}/${on ? "publish" : "unpublish"}`,
+      url: `/api/admin/mall/generic-merchants/${agentId}/unpublish`,
       headers: admin,
     });
     expect(res.statusCode).toBe(200);

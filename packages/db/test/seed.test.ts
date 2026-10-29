@@ -8,6 +8,7 @@ import { afterAll, describe, expect, it } from "vitest";
 
 import {
   agentCodes,
+  agentStatusEnum,
   agents,
   cinemas,
   createDb,
@@ -111,6 +112,11 @@ describe("种子数据", () => {
     expect(archived.every((row) => row.discoverable === false)).toBe(true);
     expect(inActive.some((row) => row.name === "试点占位店")).toBe(false);
     expect(inActive.filter((row) => row.published).length).toBeGreaterThanOrEqual(34);
+    const [archiveAgent] = await db
+      .select({ status: agents.status })
+      .from(agents)
+      .where(eq(agents.id, "c2000000-0000-4000-8000-00000000ae01"));
+    expect(archiveAgent?.status).toBe(agentStatusEnum.enumValues[1]);
     expect(inActive.some((row) => row.name.includes("优衣库"))).toBe(true);
     expect(inActive.some((row) => row.name.includes("Apple"))).toBe(true);
   });

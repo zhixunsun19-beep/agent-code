@@ -57,7 +57,7 @@ function tonightAt1900Iso(now = new Date()): string {
 }
 
 function parseAgentIdFromCardUrl(cardUrl: string): string | null {
-  const match = cardUrl.match(/\/api\/agents\/([^/]+)\/card/);
+  const match = cardUrl.match(/\/api\/agents\/([^/]+)/);
   return match?.[1] ?? null;
 }
 
@@ -118,32 +118,29 @@ export async function runDemoMall(options: DemoMallOptions): Promise<DemoMallRes
   const auth = { Authorization: `Bearer ${options.clientToken}` };
   const now = new Date();
 
-  log("1) 读取平台入口 /.well-known/agent.json，找商场 Card");
-  const discovery = await requestJson(fetchImpl, `${apiBase}/.well-known/agent.json`);
-  if (discovery.status !== 200) {
-    throw new Error(`读取平台入口失败：HTTP ${discovery.status}`);
+  log("1) 读当前启用商场名片 /.well-known/agent-card.json");
+  const mallCardRes = await requestJson(fetchImpl, `${apiBase}/.well-known/agent-card.json`);
+  if (mallCardRes.status !== 200) {
+    throw new Error(`读取启用商场名片失败：HTTP ${mallCardRes.status}`);
   }
-  const agents =
-    (
-      discovery.body as {
-        agents?: Array<{ name: string; card: string; business_type?: string }>;
-      }
-    ).agents ?? [];
-  const mallEntry = agents.find((a) => a.business_type === "mall");
-  if (!mallEntry) {
-    throw new Error("入口列表里没有商场 Agent（business_type===mall）");
-  }
-  const mallAgentId = parseAgentIdFromCardUrl(mallEntry.card);
+  const mallCardPreview = mallCardRes.body as {
+    name?: string;
+    url?: string;
+    message_send_url?: string;
+    supportedInterfaces?: Array<{ url?: string }>;
+  };
+  const mallAgentId = parseAgentIdFromCardUrl(
+    mallCardPreview.url ??
+      mallCardPreview.message_send_url ??
+      mallCardPreview.supportedInterfaces?.[0]?.url ??
+      "",
+  );
   if (!mallAgentId) {
-    throw new Error("无法从商场 Card 地址解析 agentId");
+    throw new Error("无法从启用商场名片解析 agentId");
   }
-  log(`   找到商场：${mallEntry.name}`);
+  log(`   找到商场：${mallCardPreview.name ?? mallAgentId}`);
 
   log("2) 读取商场 Agent Card");
-  const mallCardRes = await requestJson(fetchImpl, mallEntry.card);
-  if (mallCardRes.status !== 200) {
-    throw new Error(`读取商场 Card 失败：HTTP ${mallCardRes.status}`);
-  }
   const mallCard = mallCardRes.body as { name: string; skills?: Array<{ name: string }> };
   log(`   Card：${mallCard.name}，能力数 ${(mallCard.skills ?? []).length}`);
 

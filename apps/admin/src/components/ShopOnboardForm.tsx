@@ -245,8 +245,18 @@ export function ShopOnboardForm({
       if (!shop) return;
       setBusy(true);
       try {
+        if (publish) {
+          const submitted = await fetch(`/api/admin/mall/shop-onboard/${shop.agent_id}/submit`, {
+            method: "POST",
+            headers: { authorization: `Bearer ${token}` },
+          });
+          if (!submitted.ok) {
+            setMessage("上架失败");
+            return;
+          }
+        }
         const res = await fetch(
-          `/api/admin/mall/generic-merchants/${shop.agent_id}/${publish ? "publish" : "unpublish"}`,
+          `/api/admin/mall/generic-merchants/${shop.agent_id}/${publish ? "approve" : "unpublish"}`,
           { method: "POST", headers: { authorization: `Bearer ${token}` } },
         );
         const body = (await res.json().catch(() => ({}))) as { shop?: OnboardShop };
