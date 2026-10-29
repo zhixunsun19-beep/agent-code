@@ -80,6 +80,22 @@ export function makeC33Env(tag: string): C33Env {
   }
 
   async function createShop(overrides: Record<string, unknown> = {}, publish = true) {
+    const { mobile_entries: entriesOverride, miniapp_url: urlOverride, ...rest } = overrides;
+    const miniapp_url =
+      urlOverride === undefined ? "https://mp.weixin.qq.com/s/test-tea" : urlOverride;
+    const mobile_entries =
+      entriesOverride ??
+      (typeof miniapp_url === "string" && miniapp_url.startsWith("https://")
+        ? [
+            {
+              platform: "wechat_mp",
+              label: "店铺外链",
+              search_hint: "测试茶饮店",
+              url: miniapp_url,
+              verified: true,
+            },
+          ]
+        : []);
     const res = await app.inject({
       method: "POST",
       url: "/api/admin/mall/shop-onboard",
@@ -92,17 +108,9 @@ export function makeC33Env(tag: string): C33Env {
         opening_hours: "10:00-22:00",
         description: "手作果茶（测试用）",
         faq: [{ q: "能外送吗", a: "不外送" }],
-        miniapp_url: "https://mp.weixin.qq.com/s/test-tea",
-        mobile_entries: [
-          {
-            platform: "wechat_mp",
-            label: "店铺外链",
-            search_hint: "测试茶饮店",
-            url: "https://mp.weixin.qq.com/s/test-tea",
-            verified: true,
-          },
-        ],
-        ...overrides,
+        miniapp_url,
+        mobile_entries,
+        ...rest,
       },
     });
     expect(res.statusCode).toBe(201);

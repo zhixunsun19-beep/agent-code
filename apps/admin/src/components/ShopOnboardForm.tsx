@@ -289,8 +289,8 @@ export function ShopOnboardForm({
       </h2>
       <p className="text-xs text-zinc-500">
         {role === "shop"
-          ? "保存资料不会上架。上架由商场运营审核。小程序链接只能填微信、抖音、美团、淘宝官方的 https 链接。"
-          : "填完点「保存」，再点「上架」，商场就能问到这家店。小程序链接只能填微信、抖音、美团、淘宝官方的 https 链接。"}
+          ? "保存资料不会上架。点「提交审核」后状态为待审；通过或驳回由商场运营处理。小程序链接只能填微信、抖音、美团、淘宝官方的 https 链接。"
+          : "保存只建草稿，不等于上架。店主入口提交后，请到待审列表通过或驳回。本页「上架」仅运营直通。小程序链接只能填微信、抖音、美团、淘宝官方的 https 链接。"}
       </p>
       <form onSubmit={handleSave} className="space-y-3" noValidate>
         <div className="grid gap-2 sm:grid-cols-2">

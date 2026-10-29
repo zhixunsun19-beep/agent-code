@@ -565,12 +565,12 @@ async function seed(db: Db): Promise<void> {
         address: row.address,
         description: row.description,
         externalUrl: row.externalUrl,
-        mobileEntries: 'mobileEntries' in row ? row.mobileEntries : undefined,
+        mobileEntries: "mobileEntries" in row && Array.isArray(row.mobileEntries) ? row.mobileEntries : [],
         openingHours: row.openingHours,
         isOpen: row.isOpen,
         category: row.category,
         isPublished: row.isPublished,
-        reviewStatus: 'reviewStatus' in row ? row.reviewStatus : row.isPublished ? 'published' : 'draft',
+        reviewStatus: row.reviewStatus,
         publishedAt: row.publishedAt,
       })
       .where(eq(genericMerchants.id, row.id));

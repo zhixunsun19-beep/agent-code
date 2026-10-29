@@ -131,6 +131,9 @@ describe("C28d：纯函数", () => {
         [normalizeShopName("示例服装"), "generic"],
         [normalizeShopName("川味小馆"), "restaurant"],
       ]),
+      genericByName: new Map([
+        [normalizeShopName("示例服装"), { genericId: "g1", agentId: "a1" }],
+      ]),
     };
     const results = classifyRows(
       [{ name: "Cafe A" }, { name: "ｃａｆｅ  ａ" }, { name: "示例服装" }, { name: "川味小馆" }],

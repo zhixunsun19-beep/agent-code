@@ -48,7 +48,7 @@ afterAll(async () => {
 });
 
 const ENTRY = {
-  platform: "wechat_mp",
+  platform: "wechat_mp" as const,
   label: "店铺外链",
   search_hint: "核验店",
   url: "https://mp.weixin.qq.com/s/c37e-shop",

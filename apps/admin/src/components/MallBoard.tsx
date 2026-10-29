@@ -235,7 +235,7 @@ export function MallBoard() {
           const pendingBody = (await pendingRes.json()) as {
             shops: Array<{ agent_id: string; name: string; status_label: string }>;
           };
-          setPendingShops(pendingBody.shops);
+          setPendingShops(Array.isArray(pendingBody.shops) ? pendingBody.shops : []);
         }
         setErrorMessage(null);
       } catch {
@@ -696,9 +696,14 @@ export function MallBoard() {
       <h1 className="text-2xl font-semibold tracking-tight text-zinc-50">商场</h1>
       <p className="mt-1 text-sm text-zinc-400">修改商场信息、步行规则，以及餐厅/影院/通用店家入驻与可发现性</p>
 
-      {pendingShops.length > 0 ? (
-        <section className="mt-6 space-y-3 rounded border border-amber-900 bg-zinc-950/40 p-4" data-testid="pending-reviews">
-          <h2 className="text-lg font-medium text-zinc-50">待审店铺</h2>
+      <section className="mt-6 space-y-3 rounded border border-amber-900 bg-zinc-950/40 p-4" data-testid="pending-reviews">
+        <h2 className="text-lg font-medium text-zinc-50">待审店铺</h2>
+        <p className="text-xs text-zinc-500">
+          店主入口申请、运营在此审批。通过后才进商场发现；驳回须写原因。店主看不到别家草稿。
+        </p>
+        {pendingShops.length === 0 ? (
+          <p className="text-sm text-zinc-500">暂无待审。</p>
+        ) : (
           <ul className="space-y-3">
             {pendingShops.map((shop) => (
               <li key={shop.agent_id} className="rounded border border-zinc-800 p-3">
@@ -733,13 +738,14 @@ export function MallBoard() {
                     className="rounded border border-rose-700 px-3 py-1 text-sm text-rose-200"
                     onClick={() =>
                       void (async () => {
+                        const reason = (rejectReason[shop.agent_id] ?? "").trim() || "资料不符";
                         await fetch(`/api/admin/mall/generic-merchants/${shop.agent_id}/reject`, {
                           method: "POST",
                           headers: {
                             authorization: `Bearer ${token}`,
                             "content-type": "application/json",
                           },
-                          body: JSON.stringify({ reason: rejectReason[shop.agent_id] ?? "资料不符" }),
+                          body: JSON.stringify({ reason }),
                         });
                         if (token) await load(token);
                       })()
@@ -751,8 +757,8 @@ export function MallBoard() {
               </li>
             ))}
           </ul>
-        </section>
-      ) : null}
+        )}
+      </section>
 
       <form onSubmit={handleSaveMall} className="mt-6 space-y-4 border-b border-zinc-800 pb-8">
         <label className="flex flex-col gap-1 text-sm text-zinc-300">
@@ -894,7 +900,7 @@ export function MallBoard() {
         <h2 className="text-lg font-medium text-zinc-50">批量导入薄店家</h2>
         <p className="text-xs text-zinc-500">
           从表格里复制粘贴（也可以粘 CSV）。列：店名、楼层、标签（用「、」分隔）、简介、外链（可空，只许 http/https）。
-          一次最多 {IMPORT_MAX_ROWS} 行；只导入当前启用商场（或所选 mall_id）下的通用店家。默认同名跳过；勾选「覆盖本商场已有店」才会更新本商场 generic，不会改餐厅/影院，也不会动别的商场。
+          一次最多 {IMPORT_MAX_ROWS} 行；只导入当前启用商场（或所选 mall_id）下的通用店家。不会改已有的餐厅、影院或店（除非勾选覆盖本商场 generic）。默认同名跳过，也不会动别的商场。
           先「预览」检查，再「确认写入」。真实商家清单未到时，用此工具导入。
         </p>
         <textarea

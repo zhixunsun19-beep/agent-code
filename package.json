@@ -26,7 +26,8 @@
     "demo:mall-shop": "tsx scripts/demo-mall-shop.ts",
     "demo:mall-deep-ask": "tsx scripts/demo-mall-deep-ask.ts",
     "demo:shop-onboard": "tsx scripts/demo-shop-onboard.ts",
-    "demo:huaxin-floors": "tsx scripts/demo-huaxin-floors.ts"
+    "demo:huaxin-floors": "tsx scripts/demo-huaxin-floors.ts",
+    "demo:mall-pilot": "tsx scripts/demo-mall-pilot.ts"
   },
   "devDependencies": {
     "@agent-code/db": "workspace:*",

@@ -79,6 +79,15 @@ export async function runDemoShopOnboard(options: DemoShopOnboardOptions): Promi
       description: "手作果茶（演示用）",
       faq: [{ q: "能外送吗", a: "不外送" }],
       miniapp_url: "https://mp.weixin.qq.com/s/demo-tea",
+      mobile_entries: [
+        {
+          platform: "wechat_mp",
+          label: "店铺外链",
+          search_hint: name,
+          url: "https://mp.weixin.qq.com/s/demo-tea",
+          verified: true,
+        },
+      ],
     }),
   });
   if (created.status !== 201) throw new Error(`建店失败 ${created.status}: ${JSON.stringify(created.body)}`);
