@@ -546,6 +546,7 @@ export function registerMallImportRoutes(scope: FastifyInstance, db: Db): void {
               // C33a：管理员批量导入沿用老行为（导入即上架）
               isPublished: true,
               publishedAt: new Date(),
+              reviewStatus: "published",
             })
             .returning({ id: genericMerchants.id });
           if (!shop) throw new Error("create_failed");

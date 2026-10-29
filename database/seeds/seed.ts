@@ -366,6 +366,7 @@ function buildRows() {
         isOpen: true,
         category: '服装',
         isPublished: true,
+        reviewStatus: 'published' as const,
         publishedAt: new Date('2026-10-01T00:00:00Z'),
       },
       {
@@ -379,6 +380,7 @@ function buildRows() {
         isOpen: true,
         category: '首饰',
         isPublished: true,
+        reviewStatus: 'published' as const,
         publishedAt: new Date('2026-10-01T00:00:00Z'),
       },
       {
@@ -393,6 +395,7 @@ function buildRows() {
         isOpen: true,
         category: '其他',
         isPublished: true,
+        reviewStatus: 'published' as const,
         publishedAt: new Date('2026-10-01T00:00:00Z'),
       },
     ],
@@ -549,6 +552,7 @@ async function seed(db: Db): Promise<void> {
         isOpen: row.isOpen,
         category: row.category,
         isPublished: row.isPublished,
+        reviewStatus: 'reviewStatus' in row ? row.reviewStatus : row.isPublished ? 'published' : 'draft',
         publishedAt: row.publishedAt,
       })
       .where(eq(genericMerchants.id, row.id));
@@ -567,6 +571,7 @@ async function seed(db: Db): Promise<void> {
         faq: row.generic.faq,
         category: row.generic.category,
         isPublished: row.generic.isPublished,
+        reviewStatus: row.generic.isPublished ? 'published' : 'draft',
         publishedAt: row.generic.publishedAt,
       })
       .where(eq(genericMerchants.id, row.generic.id));

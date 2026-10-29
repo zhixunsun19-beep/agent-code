@@ -37,6 +37,9 @@ export function isShopSelfPath(method: string, url: string): boolean {
   if (/\/mall\/shop-onboard\/[0-9a-fA-F-]{36}$/.test(p) && (method === "GET" || method === "PATCH")) {
     return true;
   }
+  if (/\/mall\/shop-onboard\/[0-9a-fA-F-]{36}\/submit$/.test(p) && method === "POST") {
+    return true;
+  }
   if (/\/mall\/generic-merchants\/[0-9a-fA-F-]{36}\/(publish|unpublish)$/.test(p) && method === "POST") {
     return true;
   }

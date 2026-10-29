@@ -342,11 +342,18 @@ export const genericMerchants = pgTable('generic_merchants', {
   publishedAt: timestamp('published_at', { withTimezone: true }),
   /** C37c：店主口令哈希（明文只在生成/重置时返回一次） */
   shopTokenHash: text('shop_token_hash'),
+  /** C37d：draft → pending → published / rejected */
+  reviewStatus: text('review_status').notNull().default('draft'),
+  rejectionReason: text('rejection_reason'),
   ...timestamps,
 }, (table) => [
   check(
     'generic_merchants_category_check',
     sql`${table.category} IN ('服装', '首饰', '茶饮', '美妆', '数码', '其他')`,
+  ),
+  check(
+    'generic_merchants_review_status_check',
+    sql`${table.reviewStatus} IN ('draft', 'pending', 'published', 'rejected')`,
   ),
 ]);
 

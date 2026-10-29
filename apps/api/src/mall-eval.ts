@@ -81,6 +81,7 @@ export async function ensureOnboardEvalFixtures(db: Db, mallId: string): Promise
       faq: [...f.faq],
       category: f.category,
       isPublished: f.published,
+      reviewStatus: f.published ? "published" : "draft",
       publishedAt: f.published ? new Date() : null,
     });
     await db.insert(agents).values({

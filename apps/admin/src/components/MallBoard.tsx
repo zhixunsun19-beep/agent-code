@@ -162,6 +162,8 @@ export function MallBoard() {
 
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [savedMessage, setSavedMessage] = useState<string | null>(null);
+  const [pendingShops, setPendingShops] = useState<Array<{ agent_id: string; name: string; status_label: string }>>([]);
+  const [rejectReason, setRejectReason] = useState<Record<string, string>>({});
 
   useEffect(() => {
     const stored = readStoredToken();
@@ -226,6 +228,15 @@ export function MallBoard() {
         const merchantsBody = (await merchantsRes.json()) as { merchants: Merchant[] };
         applyMall(mallBody.mall);
         applyMerchants(merchantsBody.merchants);
+        const pendingRes = await fetch("/api/admin/mall/reviews/pending", {
+          headers: { Authorization: `Bearer ${currentToken}` },
+        });
+        if (pendingRes.ok) {
+          const pendingBody = (await pendingRes.json()) as {
+            shops: Array<{ agent_id: string; name: string; status_label: string }>;
+          };
+          setPendingShops(pendingBody.shops);
+        }
         setErrorMessage(null);
       } catch {
         setErrorMessage("网络异常");
@@ -684,6 +695,64 @@ export function MallBoard() {
     <main className="mx-auto min-h-screen max-w-3xl px-6 py-8">
       <h1 className="text-2xl font-semibold tracking-tight text-zinc-50">商场</h1>
       <p className="mt-1 text-sm text-zinc-400">修改商场信息、步行规则，以及餐厅/影院/通用店家入驻与可发现性</p>
+
+      {pendingShops.length > 0 ? (
+        <section className="mt-6 space-y-3 rounded border border-amber-900 bg-zinc-950/40 p-4" data-testid="pending-reviews">
+          <h2 className="text-lg font-medium text-zinc-50">待审店铺</h2>
+          <ul className="space-y-3">
+            {pendingShops.map((shop) => (
+              <li key={shop.agent_id} className="rounded border border-zinc-800 p-3">
+                <div className="font-medium text-zinc-100">{shop.name}</div>
+                <p className="text-xs text-zinc-500">{shop.status_label}</p>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    className="rounded bg-emerald-500 px-3 py-1 text-sm text-zinc-950"
+                    onClick={() =>
+                      void (async () => {
+                        await fetch(`/api/admin/mall/generic-merchants/${shop.agent_id}/approve`, {
+                          method: "POST",
+                          headers: { authorization: `Bearer ${token}` },
+                        });
+                        if (token) await load(token);
+                      })()
+                    }
+                  >
+                    通过上架
+                  </button>
+                  <input
+                    className="rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-sm text-zinc-50"
+                    placeholder="驳回原因"
+                    value={rejectReason[shop.agent_id] ?? ""}
+                    onChange={(event) =>
+                      setRejectReason((prev) => ({ ...prev, [shop.agent_id]: event.target.value }))
+                    }
+                  />
+                  <button
+                    type="button"
+                    className="rounded border border-rose-700 px-3 py-1 text-sm text-rose-200"
+                    onClick={() =>
+                      void (async () => {
+                        await fetch(`/api/admin/mall/generic-merchants/${shop.agent_id}/reject`, {
+                          method: "POST",
+                          headers: {
+                            authorization: `Bearer ${token}`,
+                            "content-type": "application/json",
+                          },
+                          body: JSON.stringify({ reason: rejectReason[shop.agent_id] ?? "资料不符" }),
+                        });
+                        if (token) await load(token);
+                      })()
+                    }
+                  >
+                    驳回
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
 
       <form onSubmit={handleSaveMall} className="mt-6 space-y-4 border-b border-zinc-800 pb-8">
         <label className="flex flex-col gap-1 text-sm text-zinc-300">

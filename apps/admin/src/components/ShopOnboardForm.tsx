@@ -29,6 +29,8 @@ export type OnboardShop = {
   faq: Array<{ q: string; a: string }>;
   miniapp_url: string | null;
   is_published: boolean;
+  review_status?: "draft" | "pending" | "published" | "rejected";
+  rejection_reason?: string | null;
   status_label: string;
 };
 
@@ -188,14 +190,41 @@ export function ShopOnboardForm({
         }
         setServerErrors({});
         setShop(body.shop);
-        setMessage(body.shop.is_published ? "已保存，已上架（改动马上生效）" : "已保存，未上架");
+        setMessage(
+          role === "shop"
+            ? "已保存。点「提交审核」后等商场运营处理，顾客还看不见。"
+            : body.shop.is_published
+              ? "已保存，已上架（改动马上生效）"
+              : "已保存，未上架",
+        );
         onChanged?.();
       } finally {
         setBusy(false);
       }
     },
-    [hasLocalErrors, rules, name, category, floor, unitNumber, hours, description, filledFaq, miniappUrl, shop, token, onChanged],
+    [hasLocalErrors, rules, name, category, floor, unitNumber, hours, description, filledFaq, miniappUrl, shop, token, onChanged, role],
   );
+
+  const submitReview = useCallback(async () => {
+    if (!shop) return;
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/admin/mall/shop-onboard/${shop.agent_id}/submit`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}` },
+      });
+      const body = (await res.json().catch(() => ({}))) as { shop?: OnboardShop };
+      if (!res.ok || !body.shop) {
+        setMessage("提交审核失败");
+        return;
+      }
+      setShop(body.shop);
+      setMessage("已提交审核，顾客暂时看不见这家店");
+      onChanged?.();
+    } finally {
+      setBusy(false);
+    }
+  }, [shop, token, onChanged]);
 
   const setPublished = useCallback(
     async (publish: boolean) => {
@@ -351,6 +380,11 @@ export function ShopOnboardForm({
           >
             保存
           </button>
+          {role === "shop" && shop ? (
+            <button type="button" disabled={busy} onClick={() => void submitReview()} // pragma: allowlist secret className="rounded bg-sky-500 px-4 py-2 text-sm font-medium text-zinc-950">
+              提交审核
+            </button>
+          ) : null}
           {role === "ops" && shop ? (
             shop.is_published ? (
               <button type="button" disabled={busy} onClick={() => void setPublished(false)} className="rounded border border-zinc-600 px-4 py-2 text-sm text-zinc-100">

@@ -337,6 +337,13 @@
       "when": 1792910000000,
       "tag": "0047_shop_token",
       "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "7",
+      "when": 1792920000000,
+      "tag": "0048_review_status",
+      "breakpoints": true
     }
   ]
 }
