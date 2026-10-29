@@ -51,9 +51,9 @@ afterAll(async () => {
 });
 
 describe("C20a 商场数据与步行时间", () => {
-  it("种子有试点商场（重庆）与示例日料，且日料挂在商场下", async () => {
+  it("种子有龙湖·北城天街与示例日料，且日料挂在商场下", async () => {
     const [mall] = await db.select().from(malls).where(eq(malls.id, MALL_ID)).limit(1);
-    expect(mall?.name).toContain("试点商场（重庆）");
+    expect(mall?.name).toContain("龙湖·北城天街");
     expect(mall?.name).not.toContain("华新");
     expect(mall?.walkingConfig).toMatchObject(DEFAULT_MALL_WALKING_CONFIG);
 

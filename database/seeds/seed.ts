@@ -107,8 +107,8 @@ const VENUE_AGENT_ID = 'c0000000-0000-4000-8000-000000000099';
 // ---------------------------------------------------------------- 商场（C20a · 演示用）
 
 const MALL_ID = 'a2000000-0000-4000-8000-000000000001';
-/** C37a：清单未到前用占位名；合入前换成侦察员真名 */
-const MALL_NAME = '试点商场（重庆）';
+/** C37a：启用商场真名（侦察员清单：龙湖·北城天街 / 观音桥） */
+const MALL_NAME = '龙湖·北城天街';
 const MALL_AGENT_ID = 'c2000000-0000-4000-8000-000000000099';
 /** C37b：华新演示店从启用商场撤到归档，避免混进发现 */
 const ARCHIVE_MALL_ID = 'a2000000-0000-4000-8000-00000000ae01';
@@ -167,9 +167,9 @@ function buildRows() {
       {
         id: MALL_ID,
         name: MALL_NAME,
-        address: '重庆市（试点占位，真实地址以商家清单为准）',
+        address: '重庆市两江新区北城天街 6、8 号',
         openingHours: { 'mon-sun': '10:00-22:00' },
-        description: '试点商场导览台：可查店、楼层与步行时间，不替商家下单、不编外链。',
+        description: '龙湖·北城天街导览台（观音桥）：可查店、楼层与步行时间，不替商家下单、不编外链。',
         isEnabled: true,
         walkingConfig: { ...DEFAULT_MALL_WALKING_CONFIG },
       },

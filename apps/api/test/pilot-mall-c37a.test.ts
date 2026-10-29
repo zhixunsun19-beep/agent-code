@@ -1,5 +1,5 @@
 /**
- * C37a：当前启用商场档案。占位名「试点商场（重庆）」；PATCH /mall 改资料；发现挂在这家 mall。
+ * C37a：当前启用商场档案。真名「龙湖·北城天街」；PATCH /mall 改资料；发现挂在这家 mall。
  */
 import path from "node:path";
 
@@ -33,9 +33,9 @@ afterAll(async () => {
   await db
     .update(malls)
     .set({
-      name: "试点商场（重庆）",
-      address: "重庆市（试点占位，真实地址以商家清单为准）",
-      description: "试点商场导览台：可查店、楼层与步行时间，不替商家下单、不编外链。",
+      name: "龙湖·北城天街",
+      address: "重庆市两江新区北城天街 6、8 号",
+      description: "龙湖·北城天街导览台（观音桥）：可查店、楼层与步行时间，不替商家下单、不编外链。",
     })
     .where(eq(malls.id, DEFAULT_ACTIVE_MALL_ID));
   await db.$client.end();
@@ -56,7 +56,7 @@ describe("C37a：试点商场档案", () => {
     expect(res.statusCode).toBe(200);
     const body = res.json() as { mall: { id: string; name: string; agent_id: string | null } };
     expect(body.mall.id).toBe(DEFAULT_ACTIVE_MALL_ID);
-    expect(body.mall.name).toBe("试点商场（重庆）");
+    expect(body.mall.name).toBe("龙湖·北城天街");
     expect(body.mall.name).not.toMatch(/华新/);
     expect(body.mall.agent_id).toBe("c2000000-0000-4000-8000-000000000099");
   });
@@ -65,7 +65,7 @@ describe("C37a：试点商场档案", () => {
     const res = await app.inject({ method: "GET", url: "/.well-known/agent-card.json" });
     expect(res.statusCode).toBe(200);
     const card = res.json() as { name: string; message_send_url?: string };
-    expect(card.name).toContain("试点商场（重庆）");
+    expect(card.name).toContain("龙湖·北城天街");
     expect(card.name).not.toMatch(/华新/);
     expect(card.message_send_url).toContain("c2000000-0000-4000-8000-000000000099");
   });
@@ -79,7 +79,7 @@ describe("C37a：试点商场档案", () => {
     });
     expect(patched.statusCode).toBe(200);
     const body = patched.json() as { mall: { description: string; name: string } };
-    expect(body.mall.name).toBe("试点商场（重庆）");
+    expect(body.mall.name).toBe("龙湖·北城天街");
     expect(body.mall.description).toContain("C37a 测改简介");
 
     const publicMall = await app.inject({ method: "GET", url: "/api/mall/active" });

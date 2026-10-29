@@ -10,7 +10,7 @@ import type { FastifyInstance } from "fastify";
 
 import { normalizeWalkingConfig } from "./mall-walking";
 
-/** 种子试点商场（写入种子 / 缺省 ACTIVE_MALL_ID） */
+/** 种子启用商场龙湖·北城天街（写入种子 / 缺省 ACTIVE_MALL_ID） */
 export const DEFAULT_ACTIVE_MALL_ID = "a2000000-0000-4000-8000-000000000001";
 /** 种子商场导览 Agent（写入种子；运行时请 loadActiveMallAgentId） */
 export const SEED_MALL_AGENT_ID = "c2000000-0000-4000-8000-000000000099";
