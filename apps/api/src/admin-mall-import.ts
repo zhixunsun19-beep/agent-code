@@ -49,7 +49,7 @@ export type ImportRowData = {
   unit_number: string | null;
 };
 
-export type ImportRowStatus = "new" | "exists" | "error";
+export type ImportRowStatus = "new" | "exists" | "update" | "error";
 
 export type ImportRowResult = {
   /** 第几行数据（不含表头，从 1 开始） */
@@ -274,6 +274,13 @@ export function validateImportRow(input: ImportRowInput): { data: ImportRowData 
 export type ExistingShops = {
   /** 归一化店名 → 该商场里已有的类型 */
   byName: Map<string, "generic" | "restaurant" | "cinema">;
+  /** 本商场已有 generic：覆盖/更新时用 */
+  genericByName: Map<string, { genericId: string; agentId: string }>;
+};
+
+export type ClassifyOptions = {
+  /** upsert：本商场已有 generic 标为 update（覆盖资料）；默认 exists 跳过 */
+  upsert?: boolean;
 };
 
 /** 出错行也要看得见用户填的店名：去控制字符、截 100 字 */
@@ -282,8 +289,12 @@ function displayInputName(value: unknown): string {
   return [...text].slice(0, 100).join("");
 }
 
-/** 逐行分类：error / exists（已有 generic，跳过）/ new（会写入） */
-export function classifyRows(inputs: ImportRowInput[], existing: ExistingShops): ImportRowResult[] {
+/** 逐行分类：error / exists（已有 generic，跳过）/ update（覆盖本商场店）/ new */
+export function classifyRows(
+  inputs: ImportRowInput[],
+  existing: ExistingShops,
+  options: ClassifyOptions = {},
+): ImportRowResult[] {
   const seen = new Set<string>();
   return inputs.map((input, index) => {
     const { data, errors } = validateImportRow(input);
@@ -303,7 +314,7 @@ export function classifyRows(inputs: ImportRowInput[], existing: ExistingShops):
         seen.add(key);
         const kind = existing.byName.get(key);
         if (kind === "generic") {
-          result.status = "exists";
+          result.status = options.upsert ? "update" : "exists";
         } else if (kind) {
           result.errors.push("name_taken_by_non_generic");
         }
@@ -321,12 +332,14 @@ export function summarize(results: ImportRowResult[]): {
   total: number;
   new: number;
   exists: number;
+  update: number;
   error: number;
 } {
   return {
     total: results.length,
     new: results.filter((r) => r.status === "new").length,
     exists: results.filter((r) => r.status === "exists").length,
+    update: results.filter((r) => r.status === "update").length,
     error: results.filter((r) => r.status === "error").length,
   };
 }
@@ -368,6 +381,8 @@ type ImportBody = {
   text?: string;
   rows?: ImportRowInput[];
   mall_id?: string;
+  /** insert（默认）跳过已有 generic；upsert 覆盖本商场同名 generic */
+  mode?: "insert" | "upsert";
 };
 
 async function resolveRows(
@@ -393,9 +408,11 @@ type DbOrTx = Pick<Db, "select">;
 async function loadExistingShops(db: DbOrTx, mallId: string): Promise<ExistingShops> {
   const rows = await db
     .select({
+      agentId: agents.id,
       businessType: agents.businessType,
       restaurantName: restaurants.name,
       cinemaName: cinemas.name,
+      genericId: genericMerchants.id,
       genericName: genericMerchants.name,
     })
     .from(agents)
@@ -404,16 +421,19 @@ async function loadExistingShops(db: DbOrTx, mallId: string): Promise<ExistingSh
     .leftJoin(genericMerchants, eq(genericMerchants.id, agents.genericMerchantId))
     .where(and(eq(agents.mallId, mallId), eq(agents.kind, "venue")));
   const byName = new Map<string, "generic" | "restaurant" | "cinema">();
+  const genericByName = new Map<string, { genericId: string; agentId: string }>();
   for (const row of rows) {
-    if (row.businessType === "generic" && row.genericName) {
-      byName.set(normalizeShopName(row.genericName), "generic");
+    if (row.businessType === "generic" && row.genericName && row.genericId) {
+      const key = normalizeShopName(row.genericName);
+      byName.set(key, "generic");
+      genericByName.set(key, { genericId: row.genericId, agentId: row.agentId });
     } else if (row.businessType === "restaurant" && row.restaurantName) {
       byName.set(normalizeShopName(row.restaurantName), "restaurant");
     } else if (row.businessType === "cinema" && row.cinemaName) {
       byName.set(normalizeShopName(row.cinemaName), "cinema");
     }
   }
-  return { byName };
+  return { byName, genericByName };
 }
 
 const importBodySchema = {
@@ -423,6 +443,7 @@ const importBodySchema = {
     text: { type: "string", maxLength: MAX_TEXT_CHARS },
     rows: { type: "array", maxItems: IMPORT_MAX_ROWS + 1, items: { type: "object" } },
     mall_id: { type: "string", format: "uuid" },
+    mode: { type: "string", enum: ["insert", "upsert"] },
   },
 };
 
@@ -449,7 +470,7 @@ export function registerMallImportRoutes(scope: FastifyInstance, db: Db): void {
         return;
       }
       const existing = await loadExistingShops(db, mallId);
-      const results = classifyRows(resolved.rows, existing);
+      const results = classifyRows(resolved.rows, existing, { upsert: request.body.mode === "upsert" });
       reply.send({ mall_id: mallId, max_rows: IMPORT_MAX_ROWS, summary: summarize(results), rows: results });
     },
   );
@@ -478,11 +499,40 @@ export function registerMallImportRoutes(scope: FastifyInstance, db: Db): void {
       const outcome = await db.transaction(async (tx) => {
         await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`mall-import:${mallId}`}))`);
         const existing = await loadExistingShops(tx, mallId);
-        const results = classifyRows(resolved.rows, existing);
+        const upsert = request.body.mode === "upsert";
+        const results = classifyRows(resolved.rows, existing, { upsert });
         const created: Array<{ row: number; agent_id: string; name: string }> = [];
+        const updated: Array<{ row: number; agent_id: string; name: string }> = [];
         for (const result of results) {
-          if (result.status !== "new" || !result.data) continue;
+          if (!result.data) continue;
           const data = result.data;
+          if (result.status === "update") {
+            const key = normalizeShopName(data.name);
+            const ids = existing.genericByName.get(key);
+            if (!ids) continue;
+            const now = new Date();
+            await tx
+              .update(genericMerchants)
+              .set({
+                description: data.description,
+                externalUrl: data.external_url,
+                updatedAt: now,
+              })
+              .where(eq(genericMerchants.id, ids.genericId));
+            await tx
+              .update(agents)
+              .set({
+                floor: data.floor,
+                unitNumber: data.unit_number,
+                tags: data.tags,
+                name: `${data.name} Agent`,
+                updatedAt: now,
+              })
+              .where(eq(agents.id, ids.agentId));
+            updated.push({ row: result.row, agent_id: ids.agentId, name: data.name });
+            continue;
+          }
+          if (result.status !== "new") continue;
           const [shop] = await tx
             .insert(genericMerchants)
             .values({
@@ -522,19 +572,24 @@ export function registerMallImportRoutes(scope: FastifyInstance, db: Db): void {
           if (!agent) throw new Error("create_failed");
           created.push({ row: result.row, agent_id: agent.id, name: data.name });
         }
-        return { results, created };
+        return { results, created, updated };
       });
 
       reply.code(201).send({
         mall_id: mallId,
-        summary: { ...summarize(outcome.results), created: outcome.created.length },
+        summary: {
+          ...summarize(outcome.results),
+          created: outcome.created.length,
+          updated: outcome.updated.length,
+        },
         created: outcome.created,
+        updated: outcome.updated,
         rows: outcome.results,
       });
     },
   );
 
-  /** 导出当前商场的 generic 店 CSV（改完可以再导入；已有店会被跳过，不会被覆盖） */
+  /** 导出指定商场（默认启用商场）的 generic 店 CSV。insert 模式再导入会跳过已有店；upsert 会覆盖本商场同名店。 */
   scope.get<{ Querystring: { mall_id?: string } }>(
     "/mall/generic-merchants/export.csv",
     {

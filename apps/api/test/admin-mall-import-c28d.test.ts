@@ -168,7 +168,7 @@ describe("C28d：预览 → 确认", () => {
       summary: { total: number; new: number; exists: number; error: number };
       rows: Array<{ row: number; status: string; errors: string[]; error_messages: string[] }>;
     };
-    expect(body.summary).toEqual({ total: 10, new: 8, exists: 0, error: 2 });
+    expect(body.summary).toMatchObject({ total: 10, new: 8, exists: 0, error: 2 });
     expect(body.rows[8]?.errors).toEqual(["external_url_invalid"]);
     expect(body.rows[8]?.error_messages[0]).toContain("http");
     expect(body.rows[9]?.errors).toEqual(["name_required"]);

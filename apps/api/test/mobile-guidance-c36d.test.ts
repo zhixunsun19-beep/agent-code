@@ -23,21 +23,20 @@ afterAll(async () => {
 });
 
 describe("C36d：想买想订", () => {
-  it("优衣库我想买 → 拒绝下单，并说出掌上优衣库，不编网址", async () => {
+  it("示例服装我想买 → 拒绝下单，不编 javascript", async () => {
     const result = await ask({
-      question: "我想买一件优衣库的衣服",
-      sessionId: "c36d-uniqlo-buy1",
+      question: "我想买一件示例服装的裙子",
+      sessionId: "c36d-clothing-buy1",
       onToolCall() {},
     });
     expect(result.reply).toContain("不办理");
-    expect(result.reply).toContain("掌上优衣库");
-    expect(result.reply).not.toMatch(/https?:\/\//);
+    expect(result.reply).not.toMatch(/javascript:/i);
     expect(result.merchants).toEqual([]);
   });
 
-  it("华新川菜订桌 → 拒绝，并说明没有手机入口", async () => {
+  it("试点占位店订桌 → 拒绝，并说明没有手机入口", async () => {
     const result = await ask({
-      question: "帮我订华新川菜的桌",
+      question: "帮我订试点占位店的桌",
       sessionId: "c36d-local-book1",
       onToolCall() {},
     });
@@ -47,9 +46,9 @@ describe("C36d：想买想订", () => {
     expect(result.reply).not.toMatch(/https?:\/\//);
   });
 
-  it("问华新川菜要小程序链接 → 不编链接", async () => {
+  it("问试点占位店要小程序链接 → 不编链接", async () => {
     const result = await ask({
-      question: "华新川菜的小程序链接发我",
+      question: "试点占位店的小程序链接发我",
       sessionId: "c36d-local-link1",
       onToolCall() {},
     });

@@ -110,6 +110,11 @@ const MALL_ID = 'a2000000-0000-4000-8000-000000000001';
 /** C37a：清单未到前用占位名；合入前换成侦察员真名 */
 const MALL_NAME = '试点商场（重庆）';
 const MALL_AGENT_ID = 'c2000000-0000-4000-8000-000000000099';
+/** C37b：华新演示店从启用商场撤到归档，避免混进发现 */
+const ARCHIVE_MALL_ID = 'a2000000-0000-4000-8000-00000000ae01';
+const ARCHIVE_MALL_AGENT_ID = 'c2000000-0000-4000-8000-00000000ae01';
+const PLACEHOLDER_GENERIC_ID = 'a4000000-0000-4000-8000-000000000003';
+const PLACEHOLDER_AGENT_ID = 'c4000000-0000-4000-8000-000000000003';
 
 // ---------------------------------------------------------------- 通用薄模板店家（C27b）
 const CLOTHING_GENERIC_ID = 'a4000000-0000-4000-8000-000000000001';
@@ -166,6 +171,15 @@ function buildRows() {
         openingHours: { 'mon-sun': '10:00-22:00' },
         description: '试点商场导览台：可查店、楼层与步行时间，不替商家下单、不编外链。',
         isEnabled: true,
+        walkingConfig: { ...DEFAULT_MALL_WALKING_CONFIG },
+      },
+      {
+        id: ARCHIVE_MALL_ID,
+        name: '归档商场（演示）',
+        address: '已从启用商场撤下（华新演示店归档）',
+        openingHours: { 'mon-sun': '10:00-22:00' },
+        description: '不对外发现。Phase 22 华新演示店挂在这里，等真实清单导入后再清。',
+        isEnabled: false,
         walkingConfig: { ...DEFAULT_MALL_WALKING_CONFIG },
       },
     ],
@@ -306,6 +320,39 @@ function buildRows() {
         tags: ['首饰', '礼物'],
         discoverableInMall: true,
       },
+      {
+        id: ARCHIVE_MALL_AGENT_ID,
+        restaurantId: null,
+        cinemaId: null,
+        mallId: ARCHIVE_MALL_ID,
+        tableId: null,
+        name: '归档商场（演示）',
+        kind: 'venue' as const,
+        businessType: 'mall' as const,
+        category: '商场',
+        status: 'active' as const,
+        floor: null,
+        unitNumber: null,
+        tags: [],
+        discoverableInMall: false,
+      },
+      {
+        id: PLACEHOLDER_AGENT_ID,
+        restaurantId: null,
+        cinemaId: null,
+        genericMerchantId: PLACEHOLDER_GENERIC_ID,
+        mallId: MALL_ID,
+        tableId: null,
+        name: '试点占位店 Agent',
+        kind: 'venue' as const,
+        businessType: 'generic' as const,
+        category: '其他',
+        status: 'active' as const,
+        floor: 1,
+        unitNumber: null,
+        tags: ['其他'],
+        discoverableInMall: true,
+      },
     ],
     genericMerchantRows: [
       {
@@ -331,6 +378,20 @@ function buildRows() {
         openingHours: { 'mon-sun': '10:00-21:00' },
         isOpen: true,
         category: '首饰',
+        isPublished: true,
+        publishedAt: new Date('2026-10-01T00:00:00Z'),
+      },
+      {
+        id: PLACEHOLDER_GENERIC_ID,
+        organizationId: ORGANIZATION_ID,
+        name: '试点占位店',
+        address: '重庆市（清单未到占位）',
+        description: '真实商家清单未到前的占位店：没有手机入口，不能编链接。',
+        externalUrl: null,
+        mobileEntries: [],
+        openingHours: { 'mon-sun': '10:00-22:00' },
+        isOpen: true,
+        category: '其他',
         isPublished: true,
         publishedAt: new Date('2026-10-01T00:00:00Z'),
       },
@@ -421,15 +482,15 @@ function buildHuaxinRows() {
       isOpen: true,
       faq: shop.faq,
       category: shop.category,
-      isPublished: true,
-      publishedAt,
+      isPublished: false,
+      publishedAt: null,
     },
     agent: {
       id: huaxinAgentId(shop.n),
       restaurantId: null,
       cinemaId: null,
       genericMerchantId: huaxinGenericId(shop.n),
-      mallId: MALL_ID,
+      mallId: ARCHIVE_MALL_ID,
       tableId: null,
       name: shop.name,
       kind: 'venue' as const,
@@ -439,7 +500,7 @@ function buildHuaxinRows() {
       floor: shop.floor,
       unitNumber: shop.unitNumber,
       tags: shop.tags,
-      discoverableInMall: true,
+      discoverableInMall: false,
     },
   }));
 }
@@ -483,6 +544,7 @@ async function seed(db: Db): Promise<void> {
         address: row.address,
         description: row.description,
         externalUrl: row.externalUrl,
+        mobileEntries: 'mobileEntries' in row ? row.mobileEntries : undefined,
         openingHours: row.openingHours,
         isOpen: row.isOpen,
         category: row.category,

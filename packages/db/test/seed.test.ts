@@ -29,12 +29,12 @@ if (!databaseUrl) {
 const db = createDb(databaseUrl);
 
 const expectedCounts = {
-  malls: 1,
-  genericMerchants: 38,
+  malls: 2,
+  genericMerchants: 39,
   restaurants: 2,
   cinemas: 1,
   tables: 14,
-  agents: 56,
+  agents: 58,
   agentCodes: 15,
   activeCodes: 14,
   disabledCodes: 1,
@@ -89,37 +89,26 @@ describe("种子数据", () => {
     expect(restaurant).toEqual({ phone: "028-8888-0000", coverImage: null });
   });
 
-  it("C36b：华新商场三层 36 家已上架，抽查楼层和手机入口", async () => {
+  it("C37b：华新演示店已从启用商场撤到归档，发现列表不含华新川菜", async () => {
+    const activeId = "a2000000-0000-4000-8000-000000000001";
+    const archiveId = "a2000000-0000-4000-8000-00000000ae01";
     const rows = await db
       .select({
         name: genericMerchants.name,
-        floor: agents.floor,
         published: genericMerchants.isPublished,
-        entries: genericMerchants.mobileEntries,
-        description: genericMerchants.description,
         address: genericMerchants.address,
         mallId: agents.mallId,
+        discoverable: agents.discoverableInMall,
       })
       .from(genericMerchants)
-      .innerJoin(agents, eq(agents.genericMerchantId, genericMerchants.id))
-      .where(eq(agents.mallId, "a2000000-0000-4000-8000-000000000001"));
-    const huaxin = rows.filter((row) => row.address.includes("华新商场·重庆"));
-    expect(huaxin.length).toBeGreaterThanOrEqual(36);
-    const byName = new Map(huaxin.map((row) => [row.name, row]));
-    expect(byName.get("周大福")?.floor).toBe(1);
-    expect(byName.get("优衣库")?.floor).toBe(2);
-    expect(byName.get("海底捞")?.floor).toBe(3);
-    expect(byName.get("华新本地女装")?.entries).toEqual([]);
-    expect(byName.get("华新川菜")?.entries).toEqual([]);
-    expect(byName.get("米家生活")?.description).toContain("智能家电");
-    expect(byName.get("小米")?.description).toContain("手机数码");
-    expect(byName.get("米家生活")?.description).not.toBe(byName.get("小米")?.description);
-    for (const row of huaxin) {
-      expect(row.published).toBe(true);
-      for (const entry of row.entries ?? []) {
-        if (entry.platform === "meituan") expect(entry.search_hint).toContain("重庆");
-        expect(entry.url ?? null).toBeNull();
-      }
-    }
+      .innerJoin(agents, eq(agents.genericMerchantId, genericMerchants.id));
+    const inActive = rows.filter((row) => row.mallId === activeId);
+    expect(inActive.some((row) => row.name.includes("华新"))).toBe(false);
+    expect(inActive.some((row) => row.address.includes("华新商场·重庆"))).toBe(false);
+    const archived = rows.filter((row) => row.mallId === archiveId && row.address.includes("华新商场·重庆"));
+    expect(archived.length).toBeGreaterThanOrEqual(36);
+    expect(archived.every((row) => row.published === false)).toBe(true);
+    expect(archived.every((row) => row.discoverable === false)).toBe(true);
+    expect(inActive.some((row) => row.name === "试点占位店")).toBe(true);
   });
 });
