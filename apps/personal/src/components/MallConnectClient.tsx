@@ -121,6 +121,25 @@ export function MallConnectClient() {
     async function loadCard() {
       setCardLoading(true);
       setCardError(null);
+      try {
+        const activeRes = await fetch("/api/mall/active");
+        if (activeRes.ok) {
+          const activeBody = (await activeRes.json()) as {
+            mall?: { name?: string; description?: string };
+          };
+          if (activeBody.mall?.name) {
+            if (cancelled) return;
+            setMallCard({
+              name: activeBody.mall.name,
+              description: activeBody.mall.description ?? "",
+            });
+            setCardLoading(false);
+            return;
+          }
+        }
+      } catch {
+        // 档案读不到再退回 Card，不写死商场名
+      }
       const urls = ["/.well-known/agent-card.json", "/api/personal/mall-card"];
       for (const url of urls) {
         try {
