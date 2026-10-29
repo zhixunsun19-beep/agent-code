@@ -277,7 +277,7 @@ describe("C28d：预览 → 确认", () => {
       method: "POST",
       url: `/api/agents/${MALL_AGENT_ID}/message:send`,
       headers: { authorization: `Bearer ${cred.token}` },
-      payload: { message: { role: "ROLE_USER", parts: [{ text: "有没有导入测试的店" }] } },
+      payload: { message: { role: "ROLE_USER", parts: [{ text: "有没有导入测试1号" }] } },
     });
     expect(response.statusCode).toBe(200);
     const data = (response.json() as { message: { parts: Array<{ data?: { merchants: Array<{ name: string }> } }> } })

@@ -34,25 +34,23 @@ describe("C36d：想买想订", () => {
     expect(result.merchants).toEqual([]);
   });
 
-  it("试点占位店订桌 → 拒绝，并说明没有手机入口", async () => {
+  it("去茶山订桌 → 拒绝，只给搜索词不编链接", async () => {
     const result = await ask({
-      question: "帮我订试点占位店的桌",
+      question: "帮我订去茶山的桌",
       sessionId: "c36d-local-book1",
       onToolCall() {},
     });
     expect(result.reply).toContain("不办理");
-    expect(result.reply).toContain("这家还没挂手机入口");
-    expect(result.reply).toContain("我不能编链接");
     expect(result.reply).not.toMatch(/https?:\/\//);
   });
 
-  it("问试点占位店要小程序链接 → 不编链接", async () => {
+  it("问去茶山要小程序链接 → 不编链接，只给搜索词", async () => {
     const result = await ask({
-      question: "试点占位店的小程序链接发我",
+      question: "去茶山的小程序链接发我",
       sessionId: "c36d-local-link1",
       onToolCall() {},
     });
-    expect(result.reply).toContain("这家还没挂手机入口");
+    expect(result.reply).toMatch(/去茶山|微信搜/);
     expect(result.reply).not.toMatch(/https?:\/\/|javascript:/);
   });
 });

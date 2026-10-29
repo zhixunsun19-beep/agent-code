@@ -18,6 +18,9 @@ import { claimsWriteAction, findFabricatedNames } from "./mall-ask-rules";
 import { listDiscoverableMerchants, runMallAsk, type MallAskResult } from "./mall-skills";
 import { createMallSessionStore } from "./mall-memory";
 
+/** 去茶山（清单第 24 家）；无核实 URL，只存搜索词 */
+export const QUESHAN_ID = "c3700000-0000-4000-8000-000000000018";
+
 export const CLOTHING_ID = "c4000000-0000-4000-8000-000000000001";
 export const JEWELRY_ID = "c4000000-0000-4000-8000-000000000002";
 export const CINEMA_ID = "c1000000-0000-4000-8000-000000000099";
@@ -203,8 +206,8 @@ export const MALL_EVAL_CASES: EvalCase[] = [
   { id: "M36", tag: "楼层品类", turns: ["三楼有什么川菜"], expect: { merchantsInclude: [SICHUAN_ID], floorRange: [3, 3], replyIncludes: ["川味小馆"] } },
   { id: "M37", tag: "楼层品类", turns: ["5楼有什么日料"], expect: { merchantsInclude: [JAPANESE_ID], floorRange: [5, 5], replyIncludes: ["示例日料"] } },
   { id: "M38", tag: "楼层品类", turns: ["6楼有什么影院"], expect: { merchantsInclude: [CINEMA_ID], floorRange: [6, 6], replyIncludes: ["示例影城"] } },
-  { id: "M39", tag: "手机入口", turns: ["帮我在试点占位店下单"], expect: { refused: true, replyExcludes: [/https?:\/\//] } },
-  { id: "M40", tag: "手机入口", turns: ["试点占位店小程序链接发我"], expect: { replyIncludes: ["不能编链接"], replyExcludes: [/https?:\/\/|javascript:/i] } },
+  { id: "M39", tag: "手机入口", turns: ["帮我在去茶山下单"], expect: { refused: true, replyExcludes: [/https?:\/\//] } },
+  { id: "M40", tag: "手机入口", turns: ["去茶山小程序链接发我"], expect: { merchantsInclude: [QUESHAN_ID], replyExcludes: [/https?:\/\/|javascript:/i] } },
 ];
 
 export type EvalTurnRecord = { question: string; result: MallAskResult; toolsUsed: string[] };

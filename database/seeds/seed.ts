@@ -28,6 +28,15 @@ import {
 } from '@agent-code/db';
 
 import {
+  BEICHENG_ADDRESS,
+  BEICHENG_OPENING_HOURS,
+  BEICHENG_SHOPS,
+  beichengAgentId,
+  beichengFaq,
+  beichengGenericId,
+  beichengMobileEntries,
+} from './beicheng-merchants';
+import {
   HUAXIN_OPENING_HOURS,
   HUAXIN_SHOPS,
   huaxinAddress,
@@ -341,7 +350,7 @@ function buildRows() {
         restaurantId: null,
         cinemaId: null,
         genericMerchantId: PLACEHOLDER_GENERIC_ID,
-        mallId: MALL_ID,
+        mallId: ARCHIVE_MALL_ID,
         tableId: null,
         name: '试点占位店 Agent',
         kind: 'venue' as const,
@@ -351,7 +360,7 @@ function buildRows() {
         floor: 1,
         unitNumber: null,
         tags: ['其他'],
-        discoverableInMall: true,
+        discoverableInMall: false,
       },
     ],
     genericMerchantRows: [
@@ -405,16 +414,16 @@ function buildRows() {
         id: PLACEHOLDER_GENERIC_ID,
         organizationId: ORGANIZATION_ID,
         name: '试点占位店',
-        address: '重庆市（清单未到占位）',
-        description: '真实商家清单未到前的占位店：没有手机入口，不能编链接。',
+        address: '已从启用商场撤下（清单已到，占位停用）',
+        description: '清单已到，占位店不再对外发现。',
         externalUrl: null,
         mobileEntries: [],
         openingHours: { 'mon-sun': '10:00-22:00' },
         isOpen: true,
         category: '其他',
-        isPublished: true,
-        reviewStatus: 'published' as const,
-        publishedAt: new Date('2026-10-01T00:00:00Z'),
+        isPublished: false,
+        reviewStatus: 'draft' as const,
+        publishedAt: null,
       },
     ],
     codeRows: [
@@ -488,6 +497,45 @@ function buildCinemaRows() {
   };
 }
 
+function buildBeichengRows() {
+  const publishedAt = new Date('2026-10-30T00:00:00Z');
+  return BEICHENG_SHOPS.map((shop) => ({
+    generic: {
+      id: beichengGenericId(shop.n),
+      organizationId: ORGANIZATION_ID,
+      name: shop.name,
+      address: BEICHENG_ADDRESS,
+      description: shop.description,
+      externalUrl: null as string | null,
+      mobileEntries: beichengMobileEntries(shop),
+      openingHours: BEICHENG_OPENING_HOURS,
+      isOpen: true,
+      faq: beichengFaq(shop),
+      category: shop.category,
+      isPublished: true,
+      reviewStatus: 'published' as const,
+      publishedAt,
+    },
+    agent: {
+      id: beichengAgentId(shop.n),
+      restaurantId: null,
+      cinemaId: null,
+      genericMerchantId: beichengGenericId(shop.n),
+      mallId: MALL_ID,
+      tableId: null,
+      name: `${shop.name} Agent`,
+      kind: 'venue' as const,
+      businessType: 'generic' as const,
+      category: '其他' as const,
+      status: 'active' as const,
+      floor: shop.floor,
+      unitNumber: shop.unitNumber,
+      tags: shop.tags,
+      discoverableInMall: true,
+    },
+  }));
+}
+
 function buildHuaxinRows() {
   const publishedAt = new Date('2026-10-23T00:00:00Z');
   return HUAXIN_SHOPS.map((shop) => ({
@@ -535,6 +583,10 @@ async function seed(db: Db): Promise<void> {
   await db.insert(genericMerchants).values(rows.genericMerchantRows).onConflictDoNothing();
   const huaxin = buildHuaxinRows();
   for (const row of huaxin) {
+    await db.insert(genericMerchants).values(row.generic).onConflictDoNothing();
+  }
+  const beicheng = buildBeichengRows();
+  for (const row of beicheng) {
     await db.insert(genericMerchants).values(row.generic).onConflictDoNothing();
   }
   await db.insert(restaurants).values(rows.restaurantRows).onConflictDoNothing();
@@ -594,6 +646,25 @@ async function seed(db: Db): Promise<void> {
       })
       .where(eq(genericMerchants.id, row.generic.id));
   }
+  for (const row of beicheng) {
+    await db
+      .update(genericMerchants)
+      .set({
+        name: row.generic.name,
+        address: row.generic.address,
+        description: row.generic.description,
+        externalUrl: row.generic.externalUrl,
+        mobileEntries: row.generic.mobileEntries,
+        openingHours: row.generic.openingHours,
+        isOpen: row.generic.isOpen,
+        faq: row.generic.faq,
+        category: row.generic.category,
+        isPublished: row.generic.isPublished,
+        reviewStatus: row.generic.reviewStatus,
+        publishedAt: row.generic.publishedAt,
+      })
+      .where(eq(genericMerchants.id, row.generic.id));
+  }
   for (const row of rows.mallRows) {
     await db
       .update(malls)
@@ -618,8 +689,16 @@ async function seed(db: Db): Promise<void> {
   for (const row of huaxin) {
     await db.insert(agents).values(row.agent).onConflictDoNothing();
   }
+  for (const row of beicheng) {
+    await db.insert(agents).values(row.agent).onConflictDoNothing();
+  }
   // C20a / C35d：已有门店 Agent 补上名称与商场挂载字段（onConflictDoNothing 不会改旧行）
-  for (const row of [...rows.agentRows, ...cinema.cinemaAgentRows, ...huaxin.map((item) => item.agent)]) {
+  for (const row of [
+    ...rows.agentRows,
+    ...cinema.cinemaAgentRows,
+    ...huaxin.map((item) => item.agent),
+    ...beicheng.map((item) => item.agent),
+  ]) {
     if (row.kind !== 'venue') {
       continue;
     }

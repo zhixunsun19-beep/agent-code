@@ -30,11 +30,11 @@ const db = createDb(databaseUrl);
 
 const expectedCounts = {
   malls: 2,
-  genericMerchants: 39,
+  genericMerchants: 73,
   restaurants: 2,
   cinemas: 1,
   tables: 14,
-  agents: 58,
+  agents: 92,
   agentCodes: 15,
   activeCodes: 14,
   disabledCodes: 1,
@@ -109,6 +109,9 @@ describe("种子数据", () => {
     expect(archived.length).toBeGreaterThanOrEqual(36);
     expect(archived.every((row) => row.published === false)).toBe(true);
     expect(archived.every((row) => row.discoverable === false)).toBe(true);
-    expect(inActive.some((row) => row.name === "试点占位店")).toBe(true);
+    expect(inActive.some((row) => row.name === "试点占位店")).toBe(false);
+    expect(inActive.filter((row) => row.published).length).toBeGreaterThanOrEqual(34);
+    expect(inActive.some((row) => row.name.includes("优衣库"))).toBe(true);
+    expect(inActive.some((row) => row.name.includes("Apple"))).toBe(true);
   });
 });

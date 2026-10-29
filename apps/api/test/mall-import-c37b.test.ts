@@ -138,5 +138,6 @@ describe("C37b：按商场过滤 + upsert", () => {
     expect(res.statusCode).toBe(200);
     expect(res.body).not.toContain("华新川菜");
     expect(res.body).toContain("示例服装");
+    expect(res.body).toContain("优衣库");
   });
 });

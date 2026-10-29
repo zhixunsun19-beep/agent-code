@@ -42,11 +42,12 @@ describe("C33：按品类筛选新店", () => {
     expect((r2.body.message.parts[1]?.data?.merchants ?? []).map((m) => m.id)).toContain(id);
   });
 
-  it("店名里没有品类词时，「问问美妆店…」也能按品类直达这家", async () => {
-    await env.createShop({ name: "霜色小铺", category: "美妆" });
+  it("店名里没有品类词时，按品类问也能找到这家", async () => {
+    await env.createShop({ name: "霜色小铺", category: "首饰" });
     const c = await env.createClient(["ask"]);
-    const r = await env.ask(c.token, "问问美妆店营业到几点");
-    expect(r.text).toContain("霜色小铺");
+    const r = await env.ask(c.token, "有没有首饰店");
+    const names = (r.body.message.parts[1]?.data?.merchants ?? []).map((m) => m.name);
+    expect(names).toContain("霜色小铺");
     expect(r.text).not.toContain("没找到这家店");
   });
 });

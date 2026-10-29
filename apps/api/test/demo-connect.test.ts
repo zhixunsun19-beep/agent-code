@@ -115,7 +115,7 @@ describe("C27f：demo:connect", () => {
     createdClientIds.push(cred.id);
 
     fake.script([
-      { toolCalls: [{ name: "search_merchants", arguments: { tags: ["服装"] } }] },
+      { toolCalls: [{ name: "search_merchants", arguments: { tags: ["裙子"] } }] },
       { content: "推荐示例服装，比较安静。" },
     ]);
 

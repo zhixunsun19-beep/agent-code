@@ -104,7 +104,7 @@ describe("C28b：/.well-known/agent-card.json", () => {
 
     // A2A AgentCard 必填：name / description / supportedInterfaces / version / capabilities /
     // defaultInputModes / defaultOutputModes / skills
-    expect(card.name).toContain("商场");
+    expect(card.name).toContain("龙湖·北城天街");
     expect(card.description.length).toBeGreaterThan(0);
     expect(card.version).toBeTruthy();
     expect(card.supportedInterfaces).toEqual([
