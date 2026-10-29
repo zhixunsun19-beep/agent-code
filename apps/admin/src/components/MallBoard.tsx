@@ -15,6 +15,7 @@ type Mall = {
   opening_hours: Record<string, string> | null;
   description: string;
   is_enabled: boolean;
+  agent_id?: string | null;
   walking_config: {
     same_floor_minutes: number;
     per_floor_minutes: number;
@@ -42,19 +43,28 @@ const AVATAR_OPTIONS = ["餐厅", "影院", "商场", "其他"] as const;
 /** C28d：批量导入预览里的一行 */
 type ImportPreviewRow = {
   row: number;
-  status: "new" | "exists" | "error";
+  status: "new" | "exists" | "update" | "error";
   errors: string[];
   error_messages: string[];
   input_name?: string;
   data: { name: string; floor: number | null; tags: string[]; external_url: string | null } | null;
 };
 
-type ImportSummary = { total: number; new: number; exists: number; error: number; created?: number };
+type ImportSummary = {
+  total: number;
+  new: number;
+  exists: number;
+  update?: number;
+  error: number;
+  created?: number;
+  updated?: number;
+};
 
 const IMPORT_MAX_ROWS = 100;
 const IMPORT_STATUS_LABEL: Record<ImportPreviewRow["status"], string> = {
   new: "将新增",
   exists: "已存在（跳过）",
+  update: "将更新（本商场）",
   error: "有错（不写入）",
 };
 
@@ -120,6 +130,7 @@ export function MallBoard() {
   const [importRows, setImportRows] = useState<ImportPreviewRow[] | null>(null);
   const [importSummary, setImportSummary] = useState<ImportSummary | null>(null);
   const [importBusy, setImportBusy] = useState(false);
+  const [importUpsert, setImportUpsert] = useState(false);
   const [importMessage, setImportMessage] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<
     Record<
@@ -151,6 +162,8 @@ export function MallBoard() {
 
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [savedMessage, setSavedMessage] = useState<string | null>(null);
+  const [pendingShops, setPendingShops] = useState<Array<{ agent_id: string; name: string; status_label: string }>>([]);
+  const [rejectReason, setRejectReason] = useState<Record<string, string>>({});
 
   useEffect(() => {
     const stored = readStoredToken();
@@ -215,6 +228,15 @@ export function MallBoard() {
         const merchantsBody = (await merchantsRes.json()) as { merchants: Merchant[] };
         applyMall(mallBody.mall);
         applyMerchants(merchantsBody.merchants);
+        const pendingRes = await fetch("/api/admin/mall/reviews/pending", {
+          headers: { Authorization: `Bearer ${currentToken}` },
+        });
+        if (pendingRes.ok) {
+          const pendingBody = (await pendingRes.json()) as {
+            shops: Array<{ agent_id: string; name: string; status_label: string }>;
+          };
+          setPendingShops(Array.isArray(pendingBody.shops) ? pendingBody.shops : []);
+        }
         setErrorMessage(null);
       } catch {
         setErrorMessage("网络异常");
@@ -514,7 +536,11 @@ export function MallBoard() {
       const response = await fetch(`/api/admin/mall/generic-merchants/import/${mode}`, {
         method: "POST",
         headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-        body: JSON.stringify({ text: importText, ...(mallId ? { mall_id: mallId } : {}) }),
+        body: JSON.stringify({
+          text: importText,
+          mode: importUpsert ? "upsert" : "insert",
+          ...(mallId ? { mall_id: mallId } : {}),
+        }),
       });
       if (response.status === 401) {
         clearStoredToken();
@@ -539,7 +565,7 @@ export function MallBoard() {
       setImportSummary(body.summary);
       if (mode === "confirm") {
         setImportMessage(
-          `已写入 ${body.summary.created ?? 0} 家；跳过已存在 ${body.summary.exists} 行；有错 ${body.summary.error} 行未写入`,
+          `已写入 ${body.summary.created ?? 0} 家；更新 ${body.summary.updated ?? 0} 家；跳过已存在 ${body.summary.exists} 行；有错 ${body.summary.error} 行未写入`,
         );
         // 刷新入驻商家列表，让新店出现
         await load(token);
@@ -643,7 +669,7 @@ export function MallBoard() {
       <main className="mx-auto flex min-h-[50vh] max-w-lg flex-col justify-center gap-6 px-6 py-10">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-zinc-50">商场</h1>
-          <p className="mt-2 text-sm text-zinc-400">输入管理员口令后编辑商场与入驻商家。</p>
+          <p className="mt-2 text-sm text-zinc-400">输入商场运营口令后编辑商场与入驻商家。店主请走店主入口。</p>
         </div>
         <form onSubmit={handleSaveToken} className="flex flex-col gap-3">
           <label className="text-sm text-zinc-300" htmlFor="admin-token-mall">
@@ -669,6 +695,70 @@ export function MallBoard() {
     <main className="mx-auto min-h-screen max-w-3xl px-6 py-8">
       <h1 className="text-2xl font-semibold tracking-tight text-zinc-50">商场</h1>
       <p className="mt-1 text-sm text-zinc-400">修改商场信息、步行规则，以及餐厅/影院/通用店家入驻与可发现性</p>
+
+      <section className="mt-6 space-y-3 rounded border border-amber-900 bg-zinc-950/40 p-4" data-testid="pending-reviews">
+        <h2 className="text-lg font-medium text-zinc-50">待审店铺</h2>
+        <p className="text-xs text-zinc-500">
+          店主入口申请、运营在此审批。通过后才进商场发现；驳回须写原因。店主看不到别家草稿。
+        </p>
+        {pendingShops.length === 0 ? (
+          <p className="text-sm text-zinc-500">暂无待审。</p>
+        ) : (
+          <ul className="space-y-3">
+            {pendingShops.map((shop) => (
+              <li key={shop.agent_id} className="rounded border border-zinc-800 p-3">
+                <div className="font-medium text-zinc-100">{shop.name}</div>
+                <p className="text-xs text-zinc-500">{shop.status_label}</p>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    className="rounded bg-emerald-500 px-3 py-1 text-sm text-zinc-950"
+                    onClick={() =>
+                      void (async () => {
+                        await fetch(`/api/admin/mall/generic-merchants/${shop.agent_id}/approve`, {
+                          method: "POST",
+                          headers: { authorization: `Bearer ${token}` },
+                        });
+                        if (token) await load(token);
+                      })()
+                    }
+                  >
+                    通过上架
+                  </button>
+                  <input
+                    className="rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-sm text-zinc-50"
+                    placeholder="驳回原因"
+                    value={rejectReason[shop.agent_id] ?? ""}
+                    onChange={(event) =>
+                      setRejectReason((prev) => ({ ...prev, [shop.agent_id]: event.target.value }))
+                    }
+                  />
+                  <button
+                    type="button"
+                    className="rounded border border-rose-700 px-3 py-1 text-sm text-rose-200"
+                    onClick={() =>
+                      void (async () => {
+                        const reason = (rejectReason[shop.agent_id] ?? "").trim() || "资料不符";
+                        await fetch(`/api/admin/mall/generic-merchants/${shop.agent_id}/reject`, {
+                          method: "POST",
+                          headers: {
+                            authorization: `Bearer ${token}`,
+                            "content-type": "application/json",
+                          },
+                          body: JSON.stringify({ reason }),
+                        });
+                        if (token) await load(token);
+                      })()
+                    }
+                  >
+                    驳回
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
 
       <form onSubmit={handleSaveMall} className="mt-6 space-y-4 border-b border-zinc-800 pb-8">
         <label className="flex flex-col gap-1 text-sm text-zinc-300">
@@ -810,8 +900,8 @@ export function MallBoard() {
         <h2 className="text-lg font-medium text-zinc-50">批量导入薄店家</h2>
         <p className="text-xs text-zinc-500">
           从表格里复制粘贴（也可以粘 CSV）。列：店名、楼层、标签（用「、」分隔）、简介、外链（可空，只许 http/https）。
-          一次最多 {IMPORT_MAX_ROWS} 行；只新增通用店家，不会改已有的餐厅、影院或店；同名店只会跳过，重复导入不会出现重复店。
-          先「预览」检查，再「确认写入」。
+          一次最多 {IMPORT_MAX_ROWS} 行；只导入当前启用商场（或所选 mall_id）下的通用店家。不会改已有的餐厅、影院或店（除非勾选覆盖本商场 generic）。默认同名跳过，也不会动别的商场。
+          先「预览」检查，再「确认写入」。真实商家清单未到时，用此工具导入。
         </p>
         <textarea
           className="h-40 w-full rounded border border-zinc-700 bg-zinc-900 px-3 py-2 font-mono text-xs text-zinc-50"
@@ -825,6 +915,14 @@ export function MallBoard() {
           placeholder={"店名\t楼层\t标签\t简介\t外链\n示例鞋店\t2\t鞋靴、安静\t安静的小鞋店\thttps://example.com/shoes"}
           aria-label="批量导入内容"
         />
+        <label className="flex items-center gap-2 text-sm text-zinc-300">
+          <input
+            type="checkbox"
+            checked={importUpsert}
+            onChange={(event) => setImportUpsert(event.target.checked)}
+          />
+          覆盖本商场已有店（按 mall 过滤，不改别家商场）
+        </label>
         <div className="flex flex-wrap gap-2">
           <button
             type="button"
@@ -836,11 +934,11 @@ export function MallBoard() {
           </button>
           <button
             type="button"
-            disabled={importBusy || !importSummary || importSummary.new === 0}
+            disabled={importBusy || !importSummary || ((importSummary.new ?? 0) + (importSummary.update ?? 0) === 0)} // pragma: allowlist secret
             onClick={() => void runImport("confirm")}
             className="rounded bg-emerald-500 px-4 py-2 text-sm font-medium text-zinc-950 disabled:opacity-40"
           >
-            确认写入{importSummary ? `（${importSummary.new} 家）` : ""}
+            确认写入{importSummary ? `（新增 ${importSummary.new} / 更新 ${importSummary.update ?? 0}）` : ""}
           </button>
           <button
             type="button"
@@ -852,7 +950,7 @@ export function MallBoard() {
         </div>
         {importSummary ? (
           <p className="text-sm text-zinc-300" data-testid="import-summary">
-            共 {importSummary.total} 行：将新增 {importSummary.new}，已存在 {importSummary.exists}，有错 {importSummary.error}
+            共 {importSummary.total} 行：将新增 {importSummary.new}，将更新 {importSummary.update ?? 0}，已存在 {importSummary.exists}，有错 {importSummary.error}
           </p>
         ) : null}
         {importMessage ? <p className="text-sm text-emerald-400">{importMessage}</p> : null}

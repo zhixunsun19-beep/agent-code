@@ -60,6 +60,7 @@ function loadTrustProxy(): false | string[] {
 const app = buildApp({
   db,
   adminToken: process.env.ADMIN_TOKEN ?? "",
+  mallOpsToken: process.env.MALL_OPS_TOKEN ?? "",
   webBaseUrl: process.env.WEB_BASE_URL,
   apiBaseUrl: process.env.API_BASE_URL,
   chatModel,

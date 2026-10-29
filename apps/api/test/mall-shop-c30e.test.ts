@@ -19,6 +19,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { buildApp } from "../src/app";
 import { createRateLimiter } from "../src/external-rate-limit";
 import { beijingWallToUtc } from "../src/opening-at";
+import { CLOTHING_SEED_EXTERNAL_URL, CLOTHING_SEED_MOBILE_ENTRIES } from "./clothing-seed-entries";
 
 const repoRoot = path.resolve(process.cwd(), "../..");
 config({ path: path.join(repoRoot, ".env") });
@@ -139,7 +140,10 @@ describe("C30e：攻击回归", () => {
     } finally {
       await db
         .update(genericMerchants)
-        .set({ externalUrl: orig?.url ?? "https://mp.weixin.qq.com/demo-clothing", mobileEntries: [] })
+        .set({
+          externalUrl: orig?.url ?? CLOTHING_SEED_EXTERNAL_URL,
+          mobileEntries: CLOTHING_SEED_MOBILE_ENTRIES,
+        })
         .where(eq(genericMerchants.id, CLOTHING_GENERIC_ID));
     }
   });

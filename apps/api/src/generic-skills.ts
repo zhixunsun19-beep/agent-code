@@ -13,7 +13,13 @@ import { isAllowlistedMiniappUrl } from "./external-url";
 import { MINIAPP_DOMAIN_ALLOWLIST } from "./shop-onboard-rules";
 import { isMerchantOpenAt } from "./opening-at";
 import { answerFromFaq, neutralizeShopText, type FaqAnswer, type FaqEntry } from "./shop-faq";
-import { formatMobileGuidance, NO_MOBILE_ENTRY_HINT, readMobileEntries } from "./mobile-entries";
+import {
+  clickableShopUrl,
+  formatMobileGuidance,
+  NO_MOBILE_ENTRY_HINT,
+  publicizeMobileEntries,
+  readMobileEntries,
+} from "./mobile-entries";
 import type { MobileEntry } from "@agent-code/db";
 
 async function loadGenericProfile(
@@ -62,6 +68,7 @@ async function loadGenericProfile(
         eq(agents.kind, "venue"),
         eq(agents.status, "active"),
         eq(genericMerchants.isPublished, true),
+        eq(genericMerchants.reviewStatus, "published"),
       ),
     )
     .limit(1);
@@ -70,6 +77,7 @@ async function loadGenericProfile(
     return null;
   }
 
+  const entries = readMobileEntries(row.mobileEntries, row.externalUrl, row.name);
   return {
     name: neutralizeShopText(row.name),
     description: neutralizeShopText(row.description),
@@ -77,8 +85,8 @@ async function loadGenericProfile(
     tags: row.tags ?? [],
     floor: row.floor,
     unit_number: row.unitNumber,
-    external_url: safeShopUrl(row.externalUrl),
-    mobile_entries: readMobileEntries(row.mobileEntries, row.externalUrl, row.name),
+    mobile_entries: publicizeMobileEntries(entries),
+    external_url: clickableShopUrl(entries),
     opening_hours: row.openingHours,
     is_open: row.isOpen,
     mall: row.mallId && row.mallName ? { id: row.mallId, name: row.mallName } : null,
@@ -140,7 +148,10 @@ export async function handleListLinks(
   }
 
   const links: Array<{ label: string; url: string }> = [];
-  if (profile.external_url) {
+  for (const entry of profile.mobile_entries) {
+    if (entry.url) links.push({ label: entry.label, url: entry.url });
+  }
+  if (links.length === 0 && profile.external_url) {
     links.push({ label: "店铺外链", url: profile.external_url });
   }
 
@@ -192,9 +203,9 @@ function floorLine(profile: { floor: number | null; unit_number: string | null }
 
 function miniappLine(url: string | null, entries: MobileEntry[]): string {
   const spoken = formatMobileGuidance(entries);
-  const linked = entries.filter((entry) => entry.url);
+  const linked = entries.map((entry) => entry.url).filter((item): item is string => Boolean(item));
   if (linked.length > 0) {
-    return `给你商家的小程序入口：${linked.map((entry) => entry.url).join("；")}${spoken && !spoken.includes("店铺外链") ? `。${spoken}` : ""}`;
+    return `给你商家的小程序入口：${linked.join("；")}${spoken && !spoken.includes("店铺外链") ? `。${spoken}` : ""}`;
   }
   if (spoken) return spoken;
   if (url) return `给你商家的小程序入口：${url}`;

@@ -26,6 +26,8 @@ export function ChatClient({ initialAgentId }: { initialAgentId?: string | null 
   const [draft, setDraft] = useState("");
   const [ready, setReady] = useState(false);
   const [sessionId] = useState(newSessionId);
+  const [mallName, setMallName] = useState<string | null>(null);
+  const [mallDescription, setMallDescription] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -38,6 +40,27 @@ export function ChatClient({ initialAgentId }: { initialAgentId?: string | null 
         }
       } finally {
         if (!cancelled) setReady(true);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await fetch("/api/mall-active");
+        const body = (await res.json().catch(() => ({}))) as {
+          mall?: { name?: string; description?: string };
+        };
+        if (!cancelled && body.mall?.name) {
+          setMallName(body.mall.name);
+          setMallDescription(typeof body.mall.description === "string" ? body.mall.description : null);
+        }
+      } catch {
+        // 档案读不到时顶栏用中性文案，不写死某家商场
       }
     })();
     return () => {
@@ -81,9 +104,9 @@ export function ChatClient({ initialAgentId }: { initialAgentId?: string | null 
   return (
     <main className="mx-auto flex min-h-screen max-w-2xl flex-col gap-4 px-4 py-8">
       <header>
-        <h1 className="text-xl font-semibold tracking-tight">跟商场聊聊</h1>
+        <h1 className="text-xl font-semibold tracking-tight">{mallName ?? "跟商场聊聊"}</h1>
         <p className="text-sm text-zinc-500">
-          不用登录。只查店，不替你下单。
+          {mallDescription || "不用登录。只查店，不替你下单。"}
           {initialAgentId ? "已经带上你扫码的那家店。" : null}
         </p>
         {ready ? null : <p className="text-xs text-zinc-400">正在准备匿名编号…</p>}

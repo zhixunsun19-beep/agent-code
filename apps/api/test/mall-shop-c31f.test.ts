@@ -20,6 +20,7 @@ import { buildApp } from "../src/app";
 import { createRateLimiter } from "../src/external-rate-limit";
 import { ASK_SHOP_MAX_PER_TURN, createMallReadonlyToolRegistry } from "../src/mall-skills";
 import { beijingWallToUtc } from "../src/opening-at";
+import { CLOTHING_SEED_EXTERNAL_URL, CLOTHING_SEED_MOBILE_ENTRIES } from "./clothing-seed-entries";
 
 const repoRoot = path.resolve(process.cwd(), "../..");
 config({ path: path.join(repoRoot, ".env") });
@@ -210,7 +211,10 @@ describe("C31f：限流与攻击回归", () => {
     } finally {
       await db
         .update(genericMerchants)
-        .set({ externalUrl: orig?.url ?? "https://mp.weixin.qq.com/demo-clothing", mobileEntries: [] })
+        .set({
+          externalUrl: orig?.url ?? CLOTHING_SEED_EXTERNAL_URL,
+          mobileEntries: CLOTHING_SEED_MOBILE_ENTRIES,
+        })
         .where(eq(genericMerchants.id, CLOTHING_GENERIC_ID));
       await db.execute(sql`select pg_advisory_unlock(32001820)`);
     }

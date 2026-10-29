@@ -15,6 +15,7 @@ import type { PgTable } from 'drizzle-orm/pg-core';
 
 import {
   agentCodes,
+  agentStatusEnum,
   agents,
   cinemas,
   createDb,
@@ -27,6 +28,15 @@ import {
   type Db,
 } from '@agent-code/db';
 
+import {
+  BEICHENG_ADDRESS,
+  BEICHENG_OPENING_HOURS,
+  BEICHENG_SHOPS,
+  beichengAgentId,
+  beichengFaq,
+  beichengGenericId,
+  beichengMobileEntries,
+} from './beicheng-merchants';
 import {
   HUAXIN_OPENING_HOURS,
   HUAXIN_SHOPS,
@@ -107,8 +117,14 @@ const VENUE_AGENT_ID = 'c0000000-0000-4000-8000-000000000099';
 // ---------------------------------------------------------------- 商场（C20a · 演示用）
 
 const MALL_ID = 'a2000000-0000-4000-8000-000000000001';
-const MALL_NAME = '华新商场';
+/** C37a：启用商场真名（侦察员清单：龙湖·北城天街 / 观音桥） */
+const MALL_NAME = '龙湖·北城天街';
 const MALL_AGENT_ID = 'c2000000-0000-4000-8000-000000000099';
+/** C37b：华新演示店从启用商场撤到归档，避免混进发现 */
+const ARCHIVE_MALL_ID = 'a2000000-0000-4000-8000-00000000ae01';
+const ARCHIVE_MALL_AGENT_ID = 'c2000000-0000-4000-8000-00000000ae01';
+const PLACEHOLDER_GENERIC_ID = 'a4000000-0000-4000-8000-000000000003';
+const PLACEHOLDER_AGENT_ID = 'c4000000-0000-4000-8000-000000000003';
 
 // ---------------------------------------------------------------- 通用薄模板店家（C27b）
 const CLOTHING_GENERIC_ID = 'a4000000-0000-4000-8000-000000000001';
@@ -161,10 +177,19 @@ function buildRows() {
       {
         id: MALL_ID,
         name: MALL_NAME,
-        address: '上海市徐汇区演示大道 1 号（演示用，非真实商场）',
+        address: '重庆市两江新区北城天街 6、8 号',
         openingHours: { 'mon-sun': '10:00-22:00' },
-        description: '华新商场导览台（演示用）：可查店、楼层与步行时间，不替商家下单。',
+        description: '龙湖·北城天街导览台（观音桥）：可查店、楼层与步行时间，不替商家下单、不编外链。',
         isEnabled: true,
+        walkingConfig: { ...DEFAULT_MALL_WALKING_CONFIG },
+      },
+      {
+        id: ARCHIVE_MALL_ID,
+        name: '归档商场（演示）',
+        address: '已从启用商场撤下（华新演示店归档）',
+        openingHours: { 'mon-sun': '10:00-22:00' },
+        description: '不对外发现。Phase 22 华新演示店挂在这里，等真实清单导入后再清。',
+        isEnabled: false,
         walkingConfig: { ...DEFAULT_MALL_WALKING_CONFIG },
       },
     ],
@@ -305,6 +330,39 @@ function buildRows() {
         tags: ['首饰', '礼物'],
         discoverableInMall: true,
       },
+      {
+        id: ARCHIVE_MALL_AGENT_ID,
+        restaurantId: null,
+        cinemaId: null,
+        mallId: ARCHIVE_MALL_ID,
+        tableId: null,
+        name: '归档商场（演示）',
+        kind: 'venue' as const,
+        businessType: 'mall' as const,
+        category: '商场',
+        status: agentStatusEnum.enumValues[1],
+        floor: null,
+        unitNumber: null,
+        tags: [],
+        discoverableInMall: false,
+      },
+      {
+        id: PLACEHOLDER_AGENT_ID,
+        restaurantId: null,
+        cinemaId: null,
+        genericMerchantId: PLACEHOLDER_GENERIC_ID,
+        mallId: ARCHIVE_MALL_ID,
+        tableId: null,
+        name: '试点占位店 Agent',
+        kind: 'venue' as const,
+        businessType: 'generic' as const,
+        category: '其他',
+        status: 'active' as const,
+        floor: 1,
+        unitNumber: null,
+        tags: ['其他'],
+        discoverableInMall: false,
+      },
     ],
     genericMerchantRows: [
       {
@@ -314,10 +372,20 @@ function buildRows() {
         address: '上海市徐汇区演示大道 1 号 L2-05（演示用）',
         description: '安静一点的服装店（演示用）：薄模板名片 + 外链，无菜单无收银。',
         externalUrl: 'https://mp.weixin.qq.com/demo-clothing',
+        mobileEntries: [
+          {
+            platform: 'wechat_mp' as const,
+            label: '店铺外链',
+            search_hint: '示例服装',
+            url: 'https://mp.weixin.qq.com/demo-clothing',
+            verified: true,
+          },
+        ],
         openingHours: { 'mon-sun': '10:00-22:00' },
         isOpen: true,
         category: '服装',
         isPublished: true,
+        reviewStatus: 'published' as const,
         publishedAt: new Date('2026-10-01T00:00:00Z'),
       },
       {
@@ -327,11 +395,36 @@ function buildRows() {
         address: '上海市徐汇区演示大道 1 号 L1-18（演示用）',
         description: '精致首饰小店（演示用）：薄模板名片 + 外链，真实交易走外链。',
         externalUrl: 'https://mp.weixin.qq.com/demo-jewelry',
+        mobileEntries: [
+          {
+            platform: 'wechat_mp' as const,
+            label: '店铺外链',
+            search_hint: '示例首饰',
+            url: 'https://mp.weixin.qq.com/demo-jewelry',
+            verified: true,
+          },
+        ],
         openingHours: { 'mon-sun': '10:00-21:00' },
         isOpen: true,
         category: '首饰',
         isPublished: true,
+        reviewStatus: 'published' as const,
         publishedAt: new Date('2026-10-01T00:00:00Z'),
+      },
+      {
+        id: PLACEHOLDER_GENERIC_ID,
+        organizationId: ORGANIZATION_ID,
+        name: '试点占位店',
+        address: '已从启用商场撤下（清单已到，占位停用）',
+        description: '清单已到，占位店不再对外发现。',
+        externalUrl: null,
+        mobileEntries: [],
+        openingHours: { 'mon-sun': '10:00-22:00' },
+        isOpen: true,
+        category: '其他',
+        isPublished: false,
+        reviewStatus: 'draft' as const,
+        publishedAt: null,
       },
     ],
     codeRows: [
@@ -405,6 +498,45 @@ function buildCinemaRows() {
   };
 }
 
+function buildBeichengRows() {
+  const publishedAt = new Date('2026-10-30T00:00:00Z');
+  return BEICHENG_SHOPS.map((shop) => ({
+    generic: {
+      id: beichengGenericId(shop.n),
+      organizationId: ORGANIZATION_ID,
+      name: shop.name,
+      address: BEICHENG_ADDRESS,
+      description: shop.description,
+      externalUrl: null as string | null,
+      mobileEntries: beichengMobileEntries(shop),
+      openingHours: BEICHENG_OPENING_HOURS,
+      isOpen: true,
+      faq: beichengFaq(shop),
+      category: shop.category,
+      isPublished: true,
+      reviewStatus: 'published' as const,
+      publishedAt,
+    },
+    agent: {
+      id: beichengAgentId(shop.n),
+      restaurantId: null,
+      cinemaId: null,
+      genericMerchantId: beichengGenericId(shop.n),
+      mallId: MALL_ID,
+      tableId: null,
+      name: `${shop.name} Agent`,
+      kind: 'venue' as const,
+      businessType: 'generic' as const,
+      category: '其他' as const,
+      status: 'active' as const,
+      floor: shop.floor,
+      unitNumber: shop.unitNumber,
+      tags: shop.tags,
+      discoverableInMall: true,
+    },
+  }));
+}
+
 function buildHuaxinRows() {
   const publishedAt = new Date('2026-10-23T00:00:00Z');
   return HUAXIN_SHOPS.map((shop) => ({
@@ -420,15 +552,15 @@ function buildHuaxinRows() {
       isOpen: true,
       faq: shop.faq,
       category: shop.category,
-      isPublished: true,
-      publishedAt,
+      isPublished: false,
+      publishedAt: null,
     },
     agent: {
       id: huaxinAgentId(shop.n),
       restaurantId: null,
       cinemaId: null,
       genericMerchantId: huaxinGenericId(shop.n),
-      mallId: MALL_ID,
+      mallId: ARCHIVE_MALL_ID,
       tableId: null,
       name: shop.name,
       kind: 'venue' as const,
@@ -438,7 +570,7 @@ function buildHuaxinRows() {
       floor: shop.floor,
       unitNumber: shop.unitNumber,
       tags: shop.tags,
-      discoverableInMall: true,
+      discoverableInMall: false,
     },
   }));
 }
@@ -452,6 +584,10 @@ async function seed(db: Db): Promise<void> {
   await db.insert(genericMerchants).values(rows.genericMerchantRows).onConflictDoNothing();
   const huaxin = buildHuaxinRows();
   for (const row of huaxin) {
+    await db.insert(genericMerchants).values(row.generic).onConflictDoNothing();
+  }
+  const beicheng = buildBeichengRows();
+  for (const row of beicheng) {
     await db.insert(genericMerchants).values(row.generic).onConflictDoNothing();
   }
   await db.insert(restaurants).values(rows.restaurantRows).onConflictDoNothing();
@@ -482,10 +618,12 @@ async function seed(db: Db): Promise<void> {
         address: row.address,
         description: row.description,
         externalUrl: row.externalUrl,
+        mobileEntries: "mobileEntries" in row && Array.isArray(row.mobileEntries) ? row.mobileEntries : [],
         openingHours: row.openingHours,
         isOpen: row.isOpen,
         category: row.category,
         isPublished: row.isPublished,
+        reviewStatus: row.reviewStatus,
         publishedAt: row.publishedAt,
       })
       .where(eq(genericMerchants.id, row.id));
@@ -504,6 +642,26 @@ async function seed(db: Db): Promise<void> {
         faq: row.generic.faq,
         category: row.generic.category,
         isPublished: row.generic.isPublished,
+        reviewStatus: row.generic.isPublished ? 'published' : 'draft',
+        publishedAt: row.generic.publishedAt,
+      })
+      .where(eq(genericMerchants.id, row.generic.id));
+  }
+  for (const row of beicheng) {
+    await db
+      .update(genericMerchants)
+      .set({
+        name: row.generic.name,
+        address: row.generic.address,
+        description: row.generic.description,
+        externalUrl: row.generic.externalUrl,
+        mobileEntries: row.generic.mobileEntries,
+        openingHours: row.generic.openingHours,
+        isOpen: row.generic.isOpen,
+        faq: row.generic.faq,
+        category: row.generic.category,
+        isPublished: row.generic.isPublished,
+        reviewStatus: row.generic.reviewStatus,
         publishedAt: row.generic.publishedAt,
       })
       .where(eq(genericMerchants.id, row.generic.id));
@@ -532,8 +690,16 @@ async function seed(db: Db): Promise<void> {
   for (const row of huaxin) {
     await db.insert(agents).values(row.agent).onConflictDoNothing();
   }
+  for (const row of beicheng) {
+    await db.insert(agents).values(row.agent).onConflictDoNothing();
+  }
   // C20a / C35d：已有门店 Agent 补上名称与商场挂载字段（onConflictDoNothing 不会改旧行）
-  for (const row of [...rows.agentRows, ...cinema.cinemaAgentRows, ...huaxin.map((item) => item.agent)]) {
+  for (const row of [
+    ...rows.agentRows,
+    ...cinema.cinemaAgentRows,
+    ...huaxin.map((item) => item.agent),
+    ...beicheng.map((item) => item.agent),
+  ]) {
     if (row.kind !== 'venue') {
       continue;
     }
@@ -546,6 +712,7 @@ async function seed(db: Db): Promise<void> {
         unitNumber: row.unitNumber ?? null,
         tags: row.tags ?? [],
         discoverableInMall: row.discoverableInMall ?? true,
+        status: row.status,
       })
       .where(eq(agents.id, row.id));
   }

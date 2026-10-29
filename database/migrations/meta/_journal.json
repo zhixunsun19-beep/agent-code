@@ -323,6 +323,27 @@
       "when": 1792800000000,
       "tag": "0045_mobile_entries",
       "breakpoints": true
+    },
+    {
+      "idx": 46,
+      "version": "7",
+      "when": 1792900000000,
+      "tag": "0046_pilot_mall_profile",
+      "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "7",
+      "when": 1792910000000,
+      "tag": "0047_shop_token",
+      "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "7",
+      "when": 1792920000000,
+      "tag": "0048_review_status",
+      "breakpoints": true
     }
   ]
 }

@@ -1,9 +1,10 @@
 import { agents, cinemas, genericMerchants, halls, malls, restaurants, tables, type Db } from "@agent-code/db";
-import { and, asc, count, eq, inArray, isNotNull } from "drizzle-orm";
+import { and, asc, count, eq, inArray, isNotNull, isNull, or } from "drizzle-orm";
 import { neutralizeShopText } from "./shop-faq";
-import { safeShopUrl } from "./generic-skills";
+import { clickableShopUrl, readMobileEntries } from "./mobile-entries";
 
 import { GENERIC_PUBLISHED } from "./generic-published";
+import { resolveActiveMallId } from "./active-mall";
 import type { FastifyInstance } from "fastify";
 
 import {
@@ -143,6 +144,7 @@ async function loadVenueAgent(db: Db, agentId: string): Promise<VenueAgentRow | 
       genericIsOpen: genericMerchants.isOpen,
       genericDescription: genericMerchants.description,
       genericExternalUrl: genericMerchants.externalUrl,
+      genericMobileEntries: genericMerchants.mobileEntries,
     })
     .from(agents)
     .leftJoin(restaurants, eq(restaurants.id, agents.restaurantId))
@@ -249,7 +251,9 @@ async function loadVenueAgent(db: Db, agentId: string): Promise<VenueAgentRow | 
       cinemaId: null,
       mallId: row.mallId,
       genericMerchantId: row.genericMerchantId,
-      externalUrl: safeShopUrl(row.genericExternalUrl),
+      externalUrl: clickableShopUrl(
+        readMobileEntries(row.genericMobileEntries, row.genericExternalUrl, row.genericName ?? ""),
+      ),
       description: neutralizeShopText(row.genericDescription ?? ""),
       belongingMall,
     };
@@ -543,6 +547,8 @@ export function registerAgentCardRoutes(app: FastifyInstance, options: AgentCard
           eq(agents.status, "active"),
           isNotNull(agents.businessType),
           GENERIC_PUBLISHED,
+          // 归档 / 停用商场（is_enabled=false）不对外发现
+          or(isNull(agents.mallId), eq(malls.isEnabled, true)),
         ),
       );
 
@@ -550,11 +556,13 @@ export function registerAgentCardRoutes(app: FastifyInstance, options: AgentCard
     const mallAgentRows = await db
       .select({ id: agents.id, mallId: agents.mallId })
       .from(agents)
+      .innerJoin(malls, eq(malls.id, agents.mallId))
       .where(
         and(
           eq(agents.kind, "venue"),
           eq(agents.businessType, "mall"),
           eq(agents.status, "active"),
+          eq(malls.isEnabled, true),
           isNotNull(agents.mallId),
         ),
       );
@@ -612,6 +620,7 @@ export function registerAgentCardRoutes(app: FastifyInstance, options: AgentCard
    * （和 /api/agents/<商场>/card 完全一致）；旧的 /.well-known/agent.json 平台列表不动。
    */
   app.get("/.well-known/agent-card.json", async (_request, reply) => {
+    const activeMallId = resolveActiveMallId();
     const [mallAgent] = await db
       .select({ id: agents.id })
       .from(agents)
@@ -622,6 +631,7 @@ export function registerAgentCardRoutes(app: FastifyInstance, options: AgentCard
           eq(agents.businessType, "mall"),
           eq(agents.status, "active"),
           eq(malls.isEnabled, true),
+          eq(malls.id, activeMallId),
         ),
       )
       .orderBy(asc(agents.createdAt))

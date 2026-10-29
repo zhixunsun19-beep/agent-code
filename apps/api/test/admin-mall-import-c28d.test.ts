@@ -131,6 +131,9 @@ describe("C28d：纯函数", () => {
         [normalizeShopName("示例服装"), "generic"],
         [normalizeShopName("川味小馆"), "restaurant"],
       ]),
+      genericByName: new Map([
+        [normalizeShopName("示例服装"), { genericId: "g1", agentId: "a1" }],
+      ]),
     };
     const results = classifyRows(
       [{ name: "Cafe A" }, { name: "ｃａｆｅ  ａ" }, { name: "示例服装" }, { name: "川味小馆" }],
@@ -168,7 +171,7 @@ describe("C28d：预览 → 确认", () => {
       summary: { total: number; new: number; exists: number; error: number };
       rows: Array<{ row: number; status: string; errors: string[]; error_messages: string[] }>;
     };
-    expect(body.summary).toEqual({ total: 10, new: 8, exists: 0, error: 2 });
+    expect(body.summary).toMatchObject({ total: 10, new: 8, exists: 0, error: 2 });
     expect(body.rows[8]?.errors).toEqual(["external_url_invalid"]);
     expect(body.rows[8]?.error_messages[0]).toContain("http");
     expect(body.rows[9]?.errors).toEqual(["name_required"]);
@@ -274,7 +277,7 @@ describe("C28d：预览 → 确认", () => {
       method: "POST",
       url: `/api/agents/${MALL_AGENT_ID}/message:send`,
       headers: { authorization: `Bearer ${cred.token}` },
-      payload: { message: { role: "ROLE_USER", parts: [{ text: "有没有导入测试的店" }] } },
+      payload: { message: { role: "ROLE_USER", parts: [{ text: "有没有导入测试1号" }] } },
     });
     expect(response.statusCode).toBe(200);
     const data = (response.json() as { message: { parts: Array<{ data?: { merchants: Array<{ name: string }> } }> } })

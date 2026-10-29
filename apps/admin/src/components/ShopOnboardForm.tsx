@@ -28,7 +28,10 @@ export type OnboardShop = {
   description: string;
   faq: Array<{ q: string; a: string }>;
   miniapp_url: string | null;
+  mobile_entries?: Array<{ url?: string; verified?: boolean }>;
   is_published: boolean;
+  review_status?: "draft" | "pending" | "published" | "rejected";
+  rejection_reason?: string | null;
   status_label: string;
 };
 
@@ -82,7 +85,17 @@ function FieldError({ id, message }: { id: string; message?: string }) {
   );
 }
 
-export function ShopOnboardForm({ token, onChanged }: { token: string; onChanged?: () => void }) {
+export function ShopOnboardForm({
+  token,
+  onChanged,
+  role = "ops",
+  initialShop = null,
+}: {
+  token: string;
+  onChanged?: () => void;
+  role?: "ops" | "shop";
+  initialShop?: OnboardShop | null;
+}) {
   const [rules, setRules] = useState<OnboardRules | null>(null);
   const [name, setName] = useState("");
   const [category, setCategory] = useState("");
@@ -91,11 +104,26 @@ export function ShopOnboardForm({ token, onChanged }: { token: string; onChanged
   const [hours, setHours] = useState("10:00-22:00");
   const [description, setDescription] = useState("");
   const [miniappUrl, setMiniappUrl] = useState("");
+  const [verifiedLink, setVerifiedLink] = useState(false);
   const [faq, setFaq] = useState<FaqRow[]>([{ q: "", a: "" }]);
   const [serverErrors, setServerErrors] = useState<Record<string, string>>({});
-  const [shop, setShop] = useState<OnboardShop | null>(null);
+  const [shop, setShop] = useState<OnboardShop | null>(initialShop);
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (!initialShop) return;
+    setShop(initialShop);
+    setName(initialShop.name);
+    setCategory(initialShop.category);
+    setFloor(initialShop.floor == null ? "" : String(initialShop.floor));
+    setUnitNumber(initialShop.unit_number ?? "");
+    setHours(initialShop.opening_hours ?? "10:00-22:00");
+    setDescription(initialShop.description);
+    setMiniappUrl(initialShop.miniapp_url ?? "");
+    setVerifiedLink(initialShop.mobile_entries?.some((entry) => entry.verified === true) === true);
+    setFaq(initialShop.faq.length > 0 ? initialShop.faq : [{ q: "", a: "" }]);
+  }, [initialShop]);
 
   useEffect(() => {
     let alive = true;
@@ -141,6 +169,17 @@ export function ShopOnboardForm({ token, onChanged }: { token: string; onChanged
           description,
           faq: filledFaq,
           miniapp_url: miniappUrl.trim() || null,
+          mobile_entries: miniappUrl.trim()
+            ? [
+                {
+                  platform: "wechat_mp",
+                  label: "店铺外链",
+                  search_hint: name.trim() || "店铺",
+                  url: miniappUrl.trim(),
+                  verified: role === "ops" && verifiedLink,
+                },
+              ]
+            : [],
         };
         const res = await fetch(
           shop ? `/api/admin/mall/shop-onboard/${shop.agent_id}` : "/api/admin/mall/shop-onboard",
@@ -165,22 +204,59 @@ export function ShopOnboardForm({ token, onChanged }: { token: string; onChanged
         }
         setServerErrors({});
         setShop(body.shop);
-        setMessage(body.shop.is_published ? "已保存，已上架（改动马上生效）" : "已保存，未上架");
+        setMessage(
+          role === "shop"
+            ? "已保存。点「提交审核」后等商场运营处理，顾客还看不见。"
+            : body.shop.is_published
+              ? "已保存，已上架（改动马上生效）"
+              : "已保存，未上架",
+        );
         onChanged?.();
       } finally {
         setBusy(false);
       }
     },
-    [hasLocalErrors, rules, name, category, floor, unitNumber, hours, description, filledFaq, miniappUrl, shop, token, onChanged],
+    [hasLocalErrors, rules, name, category, floor, unitNumber, hours, description, filledFaq, miniappUrl, verifiedLink, shop, token, onChanged, role],
   );
+
+  const submitReview = useCallback(async () => {
+    if (!shop) return;
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/admin/mall/shop-onboard/${shop.agent_id}/submit`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}` },
+      });
+      const body = (await res.json().catch(() => ({}))) as { shop?: OnboardShop };
+      if (!res.ok || !body.shop) {
+        setMessage("提交审核失败");
+        return;
+      }
+      setShop(body.shop);
+      setMessage("已提交审核，顾客暂时看不见这家店");
+      onChanged?.();
+    } finally {
+      setBusy(false);
+    }
+  }, [shop, token, onChanged]);
 
   const setPublished = useCallback(
     async (publish: boolean) => {
       if (!shop) return;
       setBusy(true);
       try {
+        if (publish) {
+          const submitted = await fetch(`/api/admin/mall/shop-onboard/${shop.agent_id}/submit`, {
+            method: "POST",
+            headers: { authorization: `Bearer ${token}` },
+          });
+          if (!submitted.ok) {
+            setMessage("上架失败");
+            return;
+          }
+        }
         const res = await fetch(
-          `/api/admin/mall/generic-merchants/${shop.agent_id}/${publish ? "publish" : "unpublish"}`,
+          `/api/admin/mall/generic-merchants/${shop.agent_id}/${publish ? "approve" : "unpublish"}`,
           { method: "POST", headers: { authorization: `Bearer ${token}` } },
         );
         const body = (await res.json().catch(() => ({}))) as { shop?: OnboardShop };
@@ -207,6 +283,7 @@ export function ShopOnboardForm({ token, onChanged }: { token: string; onChanged
     setHours("10:00-22:00");
     setDescription("");
     setMiniappUrl("");
+    setVerifiedLink(false);
     setFaq([{ q: "", a: "" }]);
     setServerErrors({});
     setMessage(null);
@@ -217,9 +294,13 @@ export function ShopOnboardForm({ token, onChanged }: { token: string; onChanged
       className="mt-8 space-y-3 rounded border border-emerald-900 bg-zinc-950/40 p-4"
       data-testid="shop-onboard"
     >
-      <h2 className="text-lg font-medium text-zinc-50">新店开通（店主填表）</h2>
+      <h2 className="text-lg font-medium text-zinc-50">
+        {role === "shop" ? "店主资料（只能改自家店）" : "新店开通（店主填表）"}
+      </h2>
       <p className="text-xs text-zinc-500">
-        填完点「保存」，再点「上架」，商场就能问到这家店。小程序链接只能填微信、抖音、美团、淘宝官方的 https 链接。
+        {role === "shop"
+          ? "保存资料不会上架。点「提交审核」后状态为待审；通过或驳回由商场运营处理。小程序链接只能填微信、抖音、美团、淘宝官方的 https 链接。"
+          : "保存只建草稿，不等于上架。店主入口提交后，请到待审列表通过或驳回。本页「上架」仅运营直通。小程序链接只能填微信、抖音、美团、淘宝官方的 https 链接。"}
       </p>
       <form onSubmit={handleSave} className="space-y-3" noValidate>
         <div className="grid gap-2 sm:grid-cols-2">
@@ -261,6 +342,19 @@ export function ShopOnboardForm({ token, onChanged }: { token: string; onChanged
             <FieldError id="miniapp_url" message={errors.miniapp_url} />
           </label>
         </div>
+        {role === "ops" ? (
+          <label className="flex items-center gap-2 text-sm text-zinc-300">
+            <input
+              type="checkbox"
+              aria-label="开通-外链已核验"
+              checked={verifiedLink}
+              onChange={(event) => setVerifiedLink(event.target.checked)}
+            />
+            外链已核验（未勾选时顾客端不可点）
+          </label>
+        ) : (
+          <p className="text-xs text-zinc-500">外链是否可点由商场运营核验，店主不能自己勾选。</p>
+        )}
         <label className="flex flex-col gap-1 text-sm text-zinc-300">
           一句话介绍{rules ? `（最多 ${rules.description_max_chars} 字）` : ""}
           <textarea aria-label="开通-介绍" value={description} onChange={(e) => setDescription(e.target.value)} rows={2} className={inputCls} />
@@ -324,7 +418,20 @@ export function ShopOnboardForm({ token, onChanged }: { token: string; onChanged
           >
             保存
           </button>
-          {shop ? (
+          {role === "shop" && shop ? (
+            <button
+              type="button"
+              aria-busy={busy}
+              onClick={() => {
+                if (busy) return;
+                void submitReview();
+              }}
+              className="rounded bg-sky-500 px-4 py-2 text-sm font-medium text-zinc-950"
+            >
+              提交审核
+            </button>
+          ) : null}
+          {role === "ops" && shop ? (
             shop.is_published ? (
               <button type="button" disabled={busy} onClick={() => void setPublished(false)} className="rounded border border-zinc-600 px-4 py-2 text-sm text-zinc-100">
                 下架
@@ -335,7 +442,7 @@ export function ShopOnboardForm({ token, onChanged }: { token: string; onChanged
               </button>
             )
           ) : null}
-          {shop ? (
+          {role === "ops" && shop ? (
             <button type="button" onClick={resetForm} className="text-xs text-zinc-400 underline">
               再开一家
             </button>

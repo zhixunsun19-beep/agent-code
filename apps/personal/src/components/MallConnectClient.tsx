@@ -7,6 +7,7 @@ import {
   MINIAPP_BUTTON_LABEL,
   NO_MINIAPP_HINT,
   OFFICIAL_CHANNEL_HINT,
+  clickableCompareBlockUrl,
   parseMallAskResponse,
   shopAskedHint,
   type CompareBlockView,
@@ -34,13 +35,12 @@ type Turn = {
   differenceSummary?: string | null;
 };
 
-const MALL_AGENT_ID = "c2000000-0000-4000-8000-000000000099";
 const HISTORY_KEY = "personal_mall_connect_v1";
 /** C28a：会话标识；「新开对话」换一个新的，商场就把之前聊的忘掉 */
 const SESSION_KEY = "personal_mall_connect_session_v1";
 
-/** 顶栏主标题用商场名本身，去掉 Card 里常见的尾部「 Agent」。 */
-function displayMallName(name: string | null | undefined, fallback = "华新商场"): string {
+/** 顶栏主标题用商场名本身，去掉 Card 里常见的尾部「 Agent」。缺省不写死某家商场名。 */
+function displayMallName(name: string | null | undefined, fallback = "商场"): string {
   if (!name) return fallback;
   const trimmed = name.replace(/\s*Agent$/u, "").trim();
   return trimmed || fallback;
@@ -121,6 +121,25 @@ export function MallConnectClient() {
     async function loadCard() {
       setCardLoading(true);
       setCardError(null);
+      try {
+        const activeRes = await fetch("/api/mall/active");
+        if (activeRes.ok) {
+          const activeBody = (await activeRes.json()) as {
+            mall?: { name?: string; description?: string };
+          };
+          if (activeBody.mall?.name) {
+            if (cancelled) return;
+            setMallCard({
+              name: activeBody.mall.name,
+              description: activeBody.mall.description ?? "",
+            });
+            setCardLoading(false);
+            return;
+          }
+        }
+      } catch {
+        // 档案读不到再退回 Card，不写死商场名
+      }
       const urls = ["/.well-known/agent-card.json", "/api/personal/mall-card"];
       for (const url of urls) {
         try {
@@ -342,18 +361,21 @@ export function MallConnectClient() {
                         ))}
                       </dl>
                       <div className="mt-2">
-                        {block.external_url ? (
-                          <a
-                            href={block.external_url}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="rounded bg-sky-600 px-2 py-1 text-xs text-white"
-                          >
-                            {MINIAPP_BUTTON_LABEL}
-                          </a>
-                        ) : (
-                          <p className="text-xs text-neutral-500">{OFFICIAL_CHANNEL_HINT}</p>
-                        )}
+                        {(() => {
+                          const href = clickableCompareBlockUrl(block);
+                          return href ? (
+                            <a
+                              href={href}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="rounded bg-sky-600 px-2 py-1 text-xs text-white"
+                            >
+                              {MINIAPP_BUTTON_LABEL}
+                            </a>
+                          ) : (
+                            <p className="text-xs text-neutral-500">{OFFICIAL_CHANNEL_HINT}</p>
+                          );
+                        })()}
                       </div>
                     </li>
                   ))}

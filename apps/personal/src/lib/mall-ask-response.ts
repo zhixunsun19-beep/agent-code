@@ -22,6 +22,7 @@ export type CompareBlockView = {
   name: string;
   answers: ShopQaView[];
   external_url: string | null;
+  verified: boolean;
 };
 
 export type ParsedMallAsk = {
@@ -60,11 +61,21 @@ export type MobileEntryView = {
   label: string;
   search_hint: string;
   url: string | null;
+  verified: boolean;
 };
 
 /** 只留白名单 https。javascript:、别的网站、http 都不做成链接。 */
 export function safeExternalUrl(value: unknown): string | null {
   return isAllowlistedShopUrl(value) ? value.trim() : null;
+}
+
+/** C37e：对比块可点链接必须运营已核验 + 白名单。 */
+export function clickableCompareBlockUrl(block: {
+  external_url: string | null;
+  verified?: boolean;
+}): string | null {
+  if (block.verified !== true) return null;
+  return safeExternalUrl(block.external_url);
 }
 
 export function readMobileEntryViews(value: unknown): MobileEntryView[] {
@@ -77,11 +88,13 @@ export function readMobileEntryViews(value: unknown): MobileEntryView[] {
     const hint = typeof row.search_hint === "string" ? row.search_hint.trim() : "";
     const platform = typeof row.platform === "string" ? row.platform : "";
     if (!label && !hint) continue;
+    const verified = row.verified === true;
     out.push({
       platform,
       label: label || hint,
       search_hint: hint,
-      url: safeExternalUrl(row.url),
+      url: verified ? safeExternalUrl(row.url) : null,
+      verified,
     });
   }
   return out;
@@ -230,6 +243,7 @@ function parseCompareBlocks(raw: unknown): CompareBlockView[] {
             )
             .map((row) => ({ question: row.question, answer: row.answer }))
         : [],
-      external_url: safeExternalUrl(item.external_url),
+      verified: item.verified === true,
+      external_url: item.verified === true ? safeExternalUrl(item.external_url) : null,
     }));
 }

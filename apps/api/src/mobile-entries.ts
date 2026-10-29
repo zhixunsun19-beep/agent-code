@@ -68,6 +68,7 @@ export function entryFromLegacyUrl(url: string | null | undefined, name: string)
     label: "店铺外链",
     search_hint: [...hint].slice(0, MOBILE_ENTRY_LIMITS.maxHintChars).join(""),
     url: norm.url,
+    verified: false,
   };
 }
 
@@ -77,6 +78,7 @@ export function entryFromLegacyUrl(url: string | null | undefined, name: string)
  */
 export function validateMobileEntries(
   raw: unknown,
+  options: { allowVerified?: boolean } = {},
 ): { ok: true; entries: MobileEntry[] } | { ok: false; error: string } {
   if (raw === undefined || raw === null) return { ok: true, entries: [] };
   if (!Array.isArray(raw)) return { ok: false, error: "手机入口必须是数组" };
@@ -112,6 +114,12 @@ export function validateMobileEntries(
       if (!norm.ok || !norm.url) return { ok: false, error: "url 不在白名单" };
       entry.url = norm.url;
     }
+    if (row.verified === true) {
+      if (!options.allowVerified) return { ok: false, error: "店主不能自行标记外链已核验" };
+      entry.verified = true;
+    } else {
+      entry.verified = false;
+    }
     entries.push(entry);
   }
   return { ok: true, entries };
@@ -137,9 +145,11 @@ export function readMobileEntries(
         platform: platform as MobileEntryPlatform,
         label,
         search_hint: hint,
+        verified: row.verified === true,
       };
-      if (typeof row.url === "string" && isAllowlistedMiniappUrl(row.url, MINIAPP_DOMAIN_ALLOWLIST)) {
-        entry.url = row.url.trim();
+      if (row.url !== undefined && row.url !== null && row.url !== "") {
+        const norm = normalizeMiniappUrl(row.url, MINIAPP_DOMAIN_ALLOWLIST);
+        if (norm.ok && norm.url) entry.url = norm.url;
       }
       out.push(entry);
     }
@@ -153,10 +163,41 @@ export function platformSpoken(platform: MobileEntryPlatform): string {
   return PLATFORM_LABEL[platform];
 }
 
-/** 给人看的一句。有白名单 url 才带链接；否则只说去哪个 App 搜什么。 */
+/** 仅运营已核验且过白名单的 https 可点。 */
+export function clickableEntryUrl(entry: MobileEntry): string | null {
+  if (entry.verified !== true) return null;
+  if (entry.url && isAllowlistedMiniappUrl(entry.url, MINIAPP_DOMAIN_ALLOWLIST)) return entry.url;
+  return null;
+}
+
+/** 对外展示：未核验的 url 剥掉，只留搜法文案。 */
+export function publicizeMobileEntries(entries: MobileEntry[]): MobileEntry[] {
+  return entries.map((entry) => {
+    const clickable = clickableEntryUrl(entry);
+    const out: MobileEntry = {
+      platform: entry.platform,
+      label: entry.label,
+      search_hint: entry.search_hint,
+      verified: entry.verified === true,
+    };
+    if (clickable) out.url = clickable;
+    return out;
+  });
+}
+
+export function clickableShopUrl(entries: MobileEntry[]): string | null {
+  for (const entry of entries) {
+    const url = clickableEntryUrl(entry);
+    if (url) return url;
+  }
+  return null;
+}
+
+/** 给人看的一句。有已核验白名单 url 才带链接；否则只说去哪个 App 搜什么。 */
 export function entryPlainText(entry: MobileEntry): string {
-  if (entry.url && isAllowlistedMiniappUrl(entry.url, MINIAPP_DOMAIN_ALLOWLIST)) {
-    return `${entry.label}：${entry.url}`;
+  const url = clickableEntryUrl(entry);
+  if (url) {
+    return `${entry.label}：${url}`;
   }
   if (entry.label) return entry.label;
   return `请打开${platformSpoken(entry.platform)}搜：${entry.search_hint}`;

@@ -4,6 +4,7 @@ import {
   MINIAPP_BUTTON_LABEL,
   NO_MINIAPP_HINT,
   OFFICIAL_CHANNEL_HINT,
+  clickableCompareBlockUrl,
   missingMiniappHint,
   parseMallAskResponse,
   safeExternalUrl,
@@ -93,12 +94,14 @@ describe("C29d：解析 parts 与外链", () => {
           name: "示例服装",
           answers: [{ question: "谁有小程序", answer: "有入口" }],
           external_url: "https://mp.weixin.qq.com/demo-clothing",
+          verified: true,
         },
         {
           id: "c2",
           name: "示例首饰",
           answers: [{ question: "谁有小程序", answer: "店家没提到" }],
           external_url: "javascript:alert(1)",
+          verified: true,
         },
       ],
     });
@@ -156,8 +159,8 @@ describe("C29d：解析 parts 与外链", () => {
           card_url: "/x",
           external_url: "https://evil.example/shop",
           mobile_entries: [
-            { platform: "wechat_mp", label: "掌上优衣库", search_hint: "掌上优衣库", url: "https://evil.example/u" },
-            { platform: "wechat_mp", label: "官方", search_hint: "官方", url: "https://mp.weixin.qq.com/s/ok" },
+            { platform: "wechat_mp", label: "掌上优衣库", search_hint: "掌上优衣库", url: "https://evil.example/u", verified: true },
+            { platform: "wechat_mp", label: "官方", search_hint: "官方", url: "https://mp.weixin.qq.com/s/ok", verified: true },
             { platform: "meituan", label: "美团搜：优衣库·重庆", search_hint: "优衣库·重庆" },
           ],
         },
@@ -170,5 +173,58 @@ describe("C29d：解析 parts 与外链", () => {
     expect(shop?.mobile_entries[1]?.url).toBe("https://mp.weixin.qq.com/s/ok");
     expect(shop?.mobile_entries[2]?.url).toBeNull();
     expect(shop?.mobile_entries[2]?.label).toBe("美团搜：优衣库·重庆");
+  });
+
+  it("C37e：未核验的白名单 url 也不做成可点链接；对比块同理", () => {
+    const parsed = parseMallAskResponse({
+      reply: "对比了两家。",
+      merchants: [
+        {
+          id: "c1",
+          name: "未核验店",
+          type: "generic",
+          mobile_entries: [
+            {
+              platform: "wechat_mp",
+              label: "微信",
+              search_hint: "未核验店",
+              url: "https://mp.weixin.qq.com/s/unverified",
+              verified: false,
+            },
+          ],
+        },
+      ],
+      compare_blocks: [
+        {
+          id: "c1",
+          name: "未核验店",
+          answers: [{ question: "谁有小程序", answer: "有入口" }],
+          external_url: "https://mp.weixin.qq.com/s/unverified",
+          verified: false,
+        },
+        {
+          id: "c2",
+          name: "已核验店",
+          answers: [{ question: "谁有小程序", answer: "有入口" }],
+          external_url: "https://mp.weixin.qq.com/s/ok",
+          verified: true,
+        },
+      ],
+    });
+    expect(parsed.merchants[0]?.mobile_entries[0]?.url).toBeNull();
+    expect(parsed.compare_blocks[0]?.external_url).toBeNull();
+    expect(parsed.compare_blocks[1]?.external_url).toBe("https://mp.weixin.qq.com/s/ok");
+    expect(
+      clickableCompareBlockUrl({
+        external_url: "https://mp.weixin.qq.com/s/ok",
+        verified: false,
+      }),
+    ).toBeNull();
+    expect(
+      clickableCompareBlockUrl({
+        external_url: "https://mp.weixin.qq.com/s/ok",
+        verified: true,
+      }),
+    ).toBe("https://mp.weixin.qq.com/s/ok");
   });
 });

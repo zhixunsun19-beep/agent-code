@@ -13,6 +13,7 @@ import { registerPersonalRoutes } from "./personal/routes";
 import { registerCodeRoutes } from "./codes";
 import type { RateLimiter } from "./external-rate-limit";
 import { registerExternalSkillsRoutes } from "./external-skills-router";
+import { registerActiveMallPublicRoutes } from "./active-mall";
 import { registerVisitorChatRoute } from "./visitor-chat";
 
 /** 二维码里那条链接的前缀。生成链接的地方一律用传进来的值，不在别处写死地址。 */
@@ -25,6 +26,8 @@ export type BuildAppOptions = {
   /** 传了才注册管理接口；不传就只有 /health */
   db?: Db;
   adminToken?: string;
+  /** 商场运营口令；空则与 adminToken 相同策略（只认 adminToken） */
+  mallOpsToken?: string;
   webBaseUrl?: string;
   /** Agent Card 里写的 API 根；默认 http://localhost:4000 */
   apiBaseUrl?: string;
@@ -123,10 +126,12 @@ export function buildApp(options: BuildAppOptions = {}) {
     registerAdminRoutes(app, {
       db: options.db,
       adminToken: options.adminToken ?? "",
+      mallOpsToken: options.mallOpsToken ?? "",
       webBaseUrl: options.webBaseUrl ?? DEFAULT_WEB_BASE_URL,
     });
 
     // 公开接口，不挂在 /api/admin 下面
+    registerActiveMallPublicRoutes(app, options.db);
     registerCodeRoutes(app, { db: options.db });
     registerAgentCardRoutes(app, {
       db: options.db,

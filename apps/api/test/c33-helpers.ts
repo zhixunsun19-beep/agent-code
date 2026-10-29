@@ -80,6 +80,22 @@ export function makeC33Env(tag: string): C33Env {
   }
 
   async function createShop(overrides: Record<string, unknown> = {}, publish = true) {
+    const { mobile_entries: entriesOverride, miniapp_url: urlOverride, ...rest } = overrides;
+    const miniapp_url =
+      urlOverride === undefined ? "https://mp.weixin.qq.com/s/test-tea" : urlOverride;
+    const mobile_entries =
+      entriesOverride ??
+      (typeof miniapp_url === "string" && miniapp_url.startsWith("https://")
+        ? [
+            {
+              platform: "wechat_mp",
+              label: "店铺外链",
+              search_hint: "测试茶饮店",
+              url: miniapp_url,
+              verified: true,
+            },
+          ]
+        : []);
     const res = await app.inject({
       method: "POST",
       url: "/api/admin/mall/shop-onboard",
@@ -92,8 +108,9 @@ export function makeC33Env(tag: string): C33Env {
         opening_hours: "10:00-22:00",
         description: "手作果茶（测试用）",
         faq: [{ q: "能外送吗", a: "不外送" }],
-        miniapp_url: "https://mp.weixin.qq.com/s/test-tea",
-        ...overrides,
+        miniapp_url,
+        mobile_entries,
+        ...rest,
       },
     });
     expect(res.statusCode).toBe(201);
@@ -104,9 +121,24 @@ export function makeC33Env(tag: string): C33Env {
   }
 
   async function setPublished(agentId: string, on: boolean) {
+    if (on) {
+      const submit = await app.inject({
+        method: "POST",
+        url: `/api/admin/mall/shop-onboard/${agentId}/submit`,
+        headers: admin,
+      });
+      expect(submit.statusCode).toBe(200);
+      const res = await app.inject({
+        method: "POST",
+        url: `/api/admin/mall/generic-merchants/${agentId}/approve`,
+        headers: admin,
+      });
+      expect(res.statusCode).toBe(200);
+      return res.json() as { shop: { is_published: boolean; status_label: string } };
+    }
     const res = await app.inject({
       method: "POST",
-      url: `/api/admin/mall/generic-merchants/${agentId}/${on ? "publish" : "unpublish"}`,
+      url: `/api/admin/mall/generic-merchants/${agentId}/unpublish`,
       headers: admin,
     });
     expect(res.statusCode).toBe(200);

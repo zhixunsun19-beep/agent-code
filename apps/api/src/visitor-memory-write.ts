@@ -13,7 +13,7 @@ import {
 import { vectorToSql, visitorMemory, type Db } from "@agent-code/db";
 import { and, eq, sql } from "drizzle-orm";
 
-import { DEFAULT_SEED_MALL_ID } from "./admin-mall";
+import { resolveActiveMallId } from "./active-mall";
 import { dropInjectionText } from "./shop-faq";
 import { listDiscoverableMerchants } from "./mall-skills";
 import { SEED_MALL_AGENT_ID } from "./seed-ids";
@@ -119,7 +119,7 @@ export async function writeVisitorMemory(input: WriteVisitorMemoryInput): Promis
 
   const merchants = await listDiscoverableMerchants(
     input.db,
-    input.mallId ?? DEFAULT_SEED_MALL_ID,
+    input.mallId ?? resolveActiveMallId(),
     input.apiBaseUrl,
     input.now ?? new Date(),
   );

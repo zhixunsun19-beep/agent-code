@@ -24,12 +24,31 @@ import {
   type ShopCategory,
 } from "./shop-onboard-rules";
 
-export const DEFAULT_ONBOARD_MALL_ID = "a2000000-0000-4000-8000-000000000001";
+import { DEFAULT_ACTIVE_MALL_ID, resolveActiveMallId } from "./active-mall";
+import { shopOwnsAgent } from "./mall-auth";
+import { generateShopToken, hashShopToken, rotateShopToken } from "./shop-token";
+
+export const DEFAULT_ONBOARD_MALL_ID = DEFAULT_ACTIVE_MALL_ID;
 
 const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
 const HOURS_RE = /^([01]\d|2[0-3]):[0-5]\d\s*-\s*([01]\d|2[0-4]):[0-5]\d$/;
 
 export type FaqItem = { q: string; a: string };
+
+/** Mercur Vendor DTO 不含 status：店主开通/改资料不能改审核或上架状态。 */
+export const SHOP_STATUS_FIELDS = [
+  "status",
+  "review_status",
+  "is_published",
+  "isPublished",
+  "status_reason",
+  "rejection_reason",
+  "published",
+  "listing_status",
+] as const;
+
+const SHOP_STATUS_FIELD_SET = new Set<string>(SHOP_STATUS_FIELDS);
+const SHOP_STATUS_FIELD_ERROR = "不能改审核或上架状态";
 
 export type OnboardInput = {
   name: string;
@@ -56,6 +75,7 @@ function chars(s: string): number {
 export function validateOnboardInput(
   raw: unknown,
   partial = false,
+  options: { allowVerified?: boolean } = {},
 ): { ok: true; data: Partial<OnboardInput> } | { ok: false; errors: FieldErrors } {
   const errors: FieldErrors = {};
   const data: Partial<OnboardInput> = {};
@@ -76,7 +96,8 @@ export function validateOnboardInput(
     "mall_id",
   ]);
   for (const key of Object.keys(body)) {
-    if (!allowed.has(key)) errors[key] = "不认识的字段";
+    if (SHOP_STATUS_FIELD_SET.has(key)) errors[key] = SHOP_STATUS_FIELD_ERROR;
+    else if (!allowed.has(key)) errors[key] = "不认识的字段";
   }
   const has = (k: string) => body[k] !== undefined;
 
@@ -178,7 +199,9 @@ export function validateOnboardInput(
   }
 
   if (has("mobile_entries") || !partial) {
-    const parsed = validateMobileEntries(has("mobile_entries") ? body.mobile_entries : []);
+    const parsed = validateMobileEntries(has("mobile_entries") ? body.mobile_entries : [], {
+      allowVerified: options.allowVerified === true,
+    });
     if (!parsed.ok) errors.mobile_entries = parsed.error;
     else data.mobile_entries = parsed.entries;
   }
@@ -201,8 +224,21 @@ export type OnboardShopView = {
   mobile_entries: MobileEntry[];
   is_published: boolean;
   published_at: string | null;
+  review_status: "draft" | "pending" | "published" | "rejected";
+  rejection_reason: string | null;
   status_label: string;
 };
+
+function statusLabel(
+  review: "draft" | "pending" | "published" | "rejected",
+  published: boolean,
+  reason: string | null,
+): string {
+  if (review === "published" || published) return "已上架";
+  if (review === "pending") return "待审核";
+  if (review === "rejected") return reason ? `已驳回：${reason}` : "已驳回";
+  return "已保存，未上架";
+}
 
 export async function loadOnboardShop(db: Db, agentId: string): Promise<OnboardShopView | null> {
   const [row] = await db
@@ -219,6 +255,8 @@ export async function loadOnboardShop(db: Db, agentId: string): Promise<OnboardS
       mobileEntries: genericMerchants.mobileEntries,
       isPublished: genericMerchants.isPublished,
       publishedAt: genericMerchants.publishedAt,
+      reviewStatus: genericMerchants.reviewStatus,
+      rejectionReason: genericMerchants.rejectionReason,
     })
     .from(agents)
     .innerJoin(genericMerchants, eq(genericMerchants.id, agents.genericMerchantId))
@@ -238,7 +276,13 @@ export async function loadOnboardShop(db: Db, agentId: string): Promise<OnboardS
     mobile_entries: row.mobileEntries ?? [],
     is_published: row.isPublished,
     published_at: row.publishedAt ? row.publishedAt.toISOString() : null,
-    status_label: row.isPublished ? "已上架" : "已保存，未上架",
+    review_status: (row.reviewStatus as OnboardShopView["review_status"]) ?? "draft",
+    rejection_reason: row.rejectionReason,
+    status_label: statusLabel(
+      (row.reviewStatus as OnboardShopView["review_status"]) ?? "draft",
+      row.isPublished,
+      row.rejectionReason,
+    ),
   };
 }
 
@@ -261,15 +305,33 @@ async function genericIdFor(db: Db, agentId: string): Promise<string | null> {
 export function registerShopOnboardRoutes(scope: FastifyInstance, db: Db): void {
   scope.get("/mall/shop-onboard/rules", async () => onboardRulesPayload());
 
+  scope.get("/mall/shop/me", async (request, reply) => {
+    const auth = request.mallAuth;
+    if (auth?.role !== "shop") {
+      reply.code(403).send({ error: "ops_use_shop_onboard" });
+      return;
+    }
+    const shop = await loadOnboardShop(db, auth.agentId);
+    if (!shop) {
+      reply.code(404).send({ error: "merchant_not_found" });
+      return;
+    }
+    reply.send({ shop });
+  });
+
   scope.post<{ Body: unknown }>("/mall/shop-onboard", async (request, reply) => {
-    const result = validateOnboardInput(request.body, false);
+    if (request.mallAuth?.role === "shop") {
+      reply.code(403).send({ error: "shop_cannot_create" });
+      return;
+    }
+    const result = validateOnboardInput(request.body, false, { allowVerified: true });
     if (!result.ok) {
       reply.code(400).send({ error: "validation_failed", fields: result.errors });
       return;
     }
     const input = result.data as OnboardInput;
     const rawMall = (request.body as Record<string, unknown>).mall_id;
-    const mallId = typeof rawMall === "string" && rawMall ? rawMall : DEFAULT_ONBOARD_MALL_ID;
+    const mallId = typeof rawMall === "string" && rawMall ? rawMall : resolveActiveMallId();
     if (!/^[0-9a-f-]{36}$/i.test(mallId)) {
       reply.code(400).send({ error: "validation_failed", fields: { mall_id: "商场不存在" } });
       return;
@@ -284,6 +346,7 @@ export function registerShopOnboardRoutes(scope: FastifyInstance, db: Db): void 
       reply.code(500).send({ error: "organization_missing" });
       return;
     }
+    const plainToken = generateShopToken();
     const agentId = await db.transaction(async (tx) => {
       const [shop] = await tx
         .insert(genericMerchants)
@@ -300,6 +363,9 @@ export function registerShopOnboardRoutes(scope: FastifyInstance, db: Db): void 
           category: input.category,
           isPublished: false,
           publishedAt: null,
+          reviewStatus: "draft",
+          rejectionReason: null,
+          shopTokenHash: hashShopToken(plainToken),
         })
         .returning({ id: genericMerchants.id });
       const [agent] = await tx
@@ -324,13 +390,21 @@ export function registerShopOnboardRoutes(scope: FastifyInstance, db: Db): void 
         .returning({ id: agents.id });
       return agent!.id;
     });
-    reply.code(201).send({ agent_id: agentId, shop: await loadOnboardShop(db, agentId) });
+    reply.code(201).send({
+      agent_id: agentId,
+      shop: await loadOnboardShop(db, agentId),
+      shop_token: plainToken,
+    });
   });
 
   scope.get<{ Params: { agentId: string } }>(
     "/mall/shop-onboard/:agentId",
     { schema: { params: AGENT_ID_PARAMS } },
     async (request, reply) => {
+      if (request.mallAuth?.role === "shop" && !shopOwnsAgent(request.mallAuth, request.params.agentId)) {
+        reply.code(403).send({ error: "shop_forbidden" });
+        return;
+      }
       const shop = await loadOnboardShop(db, request.params.agentId);
       if (!shop) {
         reply.code(404).send({ error: "merchant_not_found" });
@@ -340,17 +414,23 @@ export function registerShopOnboardRoutes(scope: FastifyInstance, db: Db): void 
     },
   );
 
-  /** 改资料：已上架的店马上生效（已拍板），不用重新点上架 */
+  /** 改资料：店主保存后若已上架则回到待审；运营改资料不自动下架 */
   scope.patch<{ Params: { agentId: string }; Body: unknown }>(
     "/mall/shop-onboard/:agentId",
     { schema: { params: AGENT_ID_PARAMS } },
     async (request, reply) => {
+      if (request.mallAuth?.role === "shop" && !shopOwnsAgent(request.mallAuth, request.params.agentId)) {
+        reply.code(403).send({ error: "shop_forbidden" });
+        return;
+      }
       const gid = await genericIdFor(db, request.params.agentId);
       if (!gid) {
         reply.code(404).send({ error: "merchant_not_found" });
         return;
       }
-      const result = validateOnboardInput(request.body, true);
+      const result = validateOnboardInput(request.body, true, {
+        allowVerified: request.mallAuth?.role === "ops",
+      });
       if (!result.ok) {
         reply.code(400).send({ error: "validation_failed", fields: result.errors });
         return;
@@ -361,14 +441,42 @@ export function registerShopOnboardRoutes(scope: FastifyInstance, db: Db): void 
       }
       const d = result.data;
       const now = new Date();
+      const [current] = await db
+        .select({
+          isPublished: genericMerchants.isPublished,
+          reviewStatus: genericMerchants.reviewStatus,
+          name: genericMerchants.name,
+        })
+        .from(genericMerchants)
+        .where(eq(genericMerchants.id, gid))
+        .limit(1);
+      const currentName = current?.name ?? "";
       await db.transaction(async (tx) => {
         const shopPatch: Partial<typeof genericMerchants.$inferInsert> = { updatedAt: now };
+        if (request.mallAuth?.role === "shop" && current?.isPublished) {
+          shopPatch.isPublished = false;
+          shopPatch.reviewStatus = "pending";
+          shopPatch.publishedAt = null;
+        }
         if (d.name !== undefined) shopPatch.name = d.name;
         if (d.category !== undefined) shopPatch.category = d.category;
         if (d.description !== undefined) shopPatch.description = d.description;
         if (d.faq !== undefined) shopPatch.faq = d.faq;
         if (d.miniapp_url !== undefined) shopPatch.externalUrl = d.miniapp_url;
         if (d.mobile_entries !== undefined) shopPatch.mobileEntries = d.mobile_entries;
+        else if (request.mallAuth?.role === "shop" && d.miniapp_url !== undefined) {
+          shopPatch.mobileEntries = d.miniapp_url
+            ? [
+                {
+                  platform: "wechat_mp",
+                  label: "店铺外链",
+                  search_hint: (d.name ?? currentName) || "店铺",
+                  url: d.miniapp_url,
+                  verified: false,
+                },
+              ]
+            : [];
+        }
         if (d.opening_hours !== undefined) shopPatch.openingHours = { "mon-sun": d.opening_hours };
         await tx.update(genericMerchants).set(shopPatch).where(eq(genericMerchants.id, gid));
         const agentPatch: Partial<typeof agents.$inferInsert> = { updatedAt: now };
@@ -388,22 +496,196 @@ export function registerShopOnboardRoutes(scope: FastifyInstance, db: Db): void 
       `/mall/generic-merchants/:agentId/${action}`,
       { schema: { params: AGENT_ID_PARAMS } },
       async (request, reply) => {
+        if (request.mallAuth?.role === "shop") {
+          reply.code(403).send({ error: "shop_cannot_publish" });
+          return;
+        }
         const gid = await genericIdFor(db, request.params.agentId);
         if (!gid) {
           reply.code(404).send({ error: "merchant_not_found" });
           return;
         }
         const now = new Date();
-        await db
-          .update(genericMerchants)
-          .set(
-            action === "publish"
-              ? { isPublished: true, publishedAt: now, updatedAt: now }
-              : { isPublished: false, updatedAt: now },
-          )
-          .where(eq(genericMerchants.id, gid));
+        if (action === "publish") {
+          const [current] = await db
+            .select({ reviewStatus: genericMerchants.reviewStatus })
+            .from(genericMerchants)
+            .where(eq(genericMerchants.id, gid))
+            .limit(1);
+          if (current?.reviewStatus !== "pending") {
+            reply.code(409).send({ error: "not_pending" });
+            return;
+          }
+          await db
+            .update(genericMerchants)
+            .set({
+              isPublished: true,
+              publishedAt: now,
+              updatedAt: now,
+              reviewStatus: "published",
+              rejectionReason: null,
+            })
+            .where(eq(genericMerchants.id, gid));
+        } else {
+          await db
+            .update(genericMerchants)
+            .set({ isPublished: false, updatedAt: now, reviewStatus: "draft" })
+            .where(eq(genericMerchants.id, gid));
+        }
         reply.send({ shop: await loadOnboardShop(db, request.params.agentId) });
       },
     );
   }
+
+  scope.post<{ Params: { agentId: string } }>(
+    "/mall/shop-onboard/:agentId/submit",
+    { schema: { params: AGENT_ID_PARAMS } },
+    async (request, reply) => {
+      if (request.mallAuth?.role === "shop" && !shopOwnsAgent(request.mallAuth, request.params.agentId)) {
+        reply.code(403).send({ error: "shop_forbidden" });
+        return;
+      }
+      const gid = await genericIdFor(db, request.params.agentId);
+      if (!gid) {
+        reply.code(404).send({ error: "merchant_not_found" });
+        return;
+      }
+      const now = new Date();
+      await db
+        .update(genericMerchants)
+        .set({
+          reviewStatus: "pending",
+          isPublished: false,
+          publishedAt: null,
+          rejectionReason: null,
+          updatedAt: now,
+        })
+        .where(eq(genericMerchants.id, gid));
+      reply.send({ shop: await loadOnboardShop(db, request.params.agentId) });
+    },
+  );
+
+  scope.get("/mall/reviews/pending", async (request, reply) => {
+    if (request.mallAuth?.role !== "ops") {
+      reply.code(403).send({ error: "ops_only" });
+      return;
+    }
+    const mallId = resolveActiveMallId();
+    const rows = await db
+      .select({ agentId: agents.id })
+      .from(agents)
+      .innerJoin(genericMerchants, eq(genericMerchants.id, agents.genericMerchantId))
+      .where(
+        and(
+          eq(agents.mallId, mallId),
+          eq(agents.kind, "venue"),
+          eq(agents.businessType, "generic"),
+          eq(genericMerchants.reviewStatus, "pending"),
+        ),
+      );
+    const shops = [];
+    for (const row of rows) {
+      const shop = await loadOnboardShop(db, row.agentId);
+      if (shop) shops.push(shop);
+    }
+    reply.send({ shops });
+  });
+
+  scope.post<{ Params: { agentId: string }; Body: { reason?: string } }>(
+    "/mall/generic-merchants/:agentId/approve",
+    { schema: { params: AGENT_ID_PARAMS } },
+    async (request, reply) => {
+      if (request.mallAuth?.role !== "ops") {
+        reply.code(403).send({ error: "ops_only" });
+        return;
+      }
+      const gid = await genericIdFor(db, request.params.agentId);
+      if (!gid) {
+        reply.code(404).send({ error: "merchant_not_found" });
+        return;
+      }
+      const [current] = await db
+        .select({ reviewStatus: genericMerchants.reviewStatus })
+        .from(genericMerchants)
+        .where(eq(genericMerchants.id, gid))
+        .limit(1);
+      if (current?.reviewStatus !== "pending") {
+        reply.code(409).send({ error: "not_pending" });
+        return;
+      }
+      const now = new Date();
+      await db
+        .update(genericMerchants)
+        .set({
+          reviewStatus: "published",
+          isPublished: true,
+          publishedAt: now,
+          rejectionReason: null,
+          updatedAt: now,
+        })
+        .where(eq(genericMerchants.id, gid));
+      reply.send({ shop: await loadOnboardShop(db, request.params.agentId) });
+    },
+  );
+
+  scope.post<{ Params: { agentId: string }; Body: { reason?: string } }>(
+    "/mall/generic-merchants/:agentId/reject",
+    {
+      schema: {
+        params: AGENT_ID_PARAMS,
+        body: {
+          type: "object",
+          additionalProperties: false,
+          properties: { reason: { type: "string", maxLength: 200 } },
+        },
+      },
+    },
+    async (request, reply) => {
+      if (request.mallAuth?.role !== "ops") {
+        reply.code(403).send({ error: "ops_only" });
+        return;
+      }
+      const gid = await genericIdFor(db, request.params.agentId);
+      if (!gid) {
+        reply.code(404).send({ error: "merchant_not_found" });
+        return;
+      }
+      const reason = typeof request.body?.reason === "string" ? request.body.reason.trim() : "";
+      if (!reason) {
+        reply.code(400).send({ error: "rejection_reason_required" });
+        return;
+      }
+      const now = new Date();
+      await db
+        .update(genericMerchants)
+        .set({
+          reviewStatus: "rejected",
+          isPublished: false,
+          publishedAt: null,
+          rejectionReason: reason,
+          updatedAt: now,
+        })
+        .where(eq(genericMerchants.id, gid));
+      reply.send({ shop: await loadOnboardShop(db, request.params.agentId) });
+    },
+  );
+
+  /** 重置店主口令：仅运营。明文只出现这一次。 */
+  scope.post<{ Params: { agentId: string } }>(
+    "/mall/generic-merchants/:agentId/shop-token",
+    { schema: { params: AGENT_ID_PARAMS } },
+    async (request, reply) => {
+      if (request.mallAuth?.role !== "ops") {
+        reply.code(403).send({ error: "ops_only" });
+        return;
+      }
+      const gid = await genericIdFor(db, request.params.agentId);
+      if (!gid) {
+        reply.code(404).send({ error: "merchant_not_found" });
+        return;
+      }
+      const shop_token = await rotateShopToken(db, gid);
+      reply.send({ agent_id: request.params.agentId, shop_token });
+    },
+  );
 }

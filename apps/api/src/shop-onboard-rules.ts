@@ -33,6 +33,8 @@ export const TOO_LONG_MESSAGE = "请写短一点";
 
 export function onboardRulesPayload() {
   return {
+    /** 卖家侧表单不含审核状态；上架只走运营 approve/reject */
+    status_fields: [] as string[],
     categories: [...SHOP_CATEGORIES],
     faq: { ...FAQ_LIMITS },
     description_max_chars: DESCRIPTION_MAX_CHARS,

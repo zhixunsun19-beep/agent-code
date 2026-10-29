@@ -115,7 +115,7 @@ describe("C27f：demo:connect", () => {
     createdClientIds.push(cred.id);
 
     fake.script([
-      { toolCalls: [{ name: "search_merchants", arguments: { tags: ["服装"] } }] },
+      { toolCalls: [{ name: "search_merchants", arguments: { tags: ["裙子"] } }] },
       { content: "推荐示例服装，比较安静。" },
     ]);
 
@@ -140,6 +140,7 @@ describe("C27f：demo:connect", () => {
       },
     });
 
+    expect(result.mallAgentId).toBe("c2000000-0000-4000-8000-000000000099");
     expect(result.skills).toContain("ask");
     expect(result.reply.length).toBeGreaterThan(0);
     expect(result.merchants.some((m) => m.id === CLOTHING_AGENT_ID && m.type === "generic")).toBe(

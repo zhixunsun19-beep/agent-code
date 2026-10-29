@@ -316,6 +316,8 @@ export type MobileEntry = {
   label: string;
   search_hint: string;
   url?: string;
+  /** C37e：仅运营可标已核验；未核验的 url 不能变成可点链接 */
+  verified?: boolean;
 };
 
 /** 通用薄模板店家（服装/首饰等）：名片 + 手机入口，无菜单无收银（C27b / C36a） */
@@ -340,11 +342,20 @@ export const genericMerchants = pgTable('generic_merchants', {
   /** C33a：店主看得懂的「上架/下架」开关；未上架的店对商场与外部一律按不存在处理 */
   isPublished: boolean('is_published').notNull().default(false),
   publishedAt: timestamp('published_at', { withTimezone: true }),
+  /** C37c：店主口令哈希（明文只在生成/重置时返回一次） */
+  shopTokenHash: text('shop_token_hash'),
+  /** C37d：draft → pending → published / rejected */
+  reviewStatus: text('review_status').notNull().default('draft'),
+  rejectionReason: text('rejection_reason'),
   ...timestamps,
 }, (table) => [
   check(
     'generic_merchants_category_check',
     sql`${table.category} IN ('服装', '首饰', '茶饮', '美妆', '数码', '其他')`,
+  ),
+  check(
+    'generic_merchants_review_status_check',
+    sql`${table.reviewStatus} IN ('draft', 'pending', 'published', 'rejected')`,
   ),
 ]);
 

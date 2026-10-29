@@ -118,7 +118,7 @@ describe("C20b：商场 Agent Card 层级", () => {
     };
 
     expect(card.business_type).toBe("mall");
-    expect(card.name).toContain("商场");
+    expect(card.name).toContain("龙湖·北城天街");
     expect(typeof card.address).toBe("string");
     expect(card.opening_hours).toBeTruthy();
     expect(card.skills.map((s) => s.name)).toEqual(listExternalSkillNamesForType("mall"));
@@ -205,7 +205,7 @@ describe("C20b：商场 Agent Card 层级", () => {
         mall: { name: string; card: string };
         capabilities: { extensions: HierarchyExt[] };
       };
-      expect(card.mall.name).toContain("商场");
+      expect(card.mall.name).toContain("龙湖·北城天街");
       expect(card.mall.card).toBe(`${API_BASE}/api/agents/${MALL_AGENT_ID}/card`);
 
       const hier = card.capabilities.extensions.find((e) => e.uri === AGENT_HIERARCHY_EXTENSION_URI);
@@ -229,11 +229,13 @@ describe("C20b：商场 Agent Card 层级", () => {
     const mallEntry = body.agents.find((a) => a.card.includes(MALL_AGENT_ID));
     expect(mallEntry?.business_type).toBe("mall");
     expect(mallEntry?.mall).toBeUndefined();
+    expect(body.agents.filter((a) => a.business_type === "mall")).toHaveLength(1);
+    expect(JSON.stringify(body.agents)).not.toContain("c2000000-0000-4000-8000-00000000ae01");
 
     const sushi = body.agents.find((a) => a.card.includes(SUSHI_VENUE));
     expect(sushi?.business_type).toBe("restaurant");
     expect(sushi?.mall?.card).toBe(`${API_BASE}/api/agents/${MALL_AGENT_ID}/card`);
-    expect(sushi?.mall?.name).toContain("商场");
+    expect(sushi?.mall?.name).toContain("龙湖·北城天街");
 
     const cinema = body.agents.find((a) => a.card.includes(CINEMA_AGENT));
     expect(cinema?.business_type).toBe("cinema");

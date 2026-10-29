@@ -258,6 +258,7 @@ export async function loadActiveVenueAgent(
       status: agents.status,
       businessType: agents.businessType,
       genericIsPublished: genericMerchants.isPublished,
+      genericReviewStatus: genericMerchants.reviewStatus,
     })
     .from(agents)
     .leftJoin(genericMerchants, eq(genericMerchants.id, agents.genericMerchantId))
@@ -267,7 +268,10 @@ export async function loadActiveVenueAgent(
   if (!row || row.kind !== "venue" || row.status !== "active" || !row.businessType) {
     return null;
   }
-  if (row.businessType === "generic" && row.genericIsPublished !== true) {
+  if (
+    row.businessType === "generic" &&
+    (row.genericIsPublished !== true || row.genericReviewStatus !== "published")
+  ) {
     return null;
   }
 

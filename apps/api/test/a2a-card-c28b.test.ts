@@ -104,7 +104,7 @@ describe("C28b：/.well-known/agent-card.json", () => {
 
     // A2A AgentCard 必填：name / description / supportedInterfaces / version / capabilities /
     // defaultInputModes / defaultOutputModes / skills
-    expect(card.name).toContain("商场");
+    expect(card.name).toContain("龙湖·北城天街");
     expect(card.description.length).toBeGreaterThan(0);
     expect(card.version).toBeTruthy();
     expect(card.supportedInterfaces).toEqual([
@@ -160,6 +160,8 @@ describe("C28b：/.well-known/agent-card.json", () => {
       agent_card?: string;
     };
     expect(body.agents.some((a) => a.business_type === "mall")).toBe(true);
+    expect(body.agents.filter((a) => a.business_type === "mall")).toHaveLength(1);
+    expect(body.agents.find((a) => a.business_type === "mall")?.card).toContain(MALL_AGENT_ID);
     expect(body.agents.every((a) => a.card.endsWith("/card"))).toBe(true);
     expect(body.agent_card).toBe(`${API_BASE}/.well-known/agent-card.json`);
   });

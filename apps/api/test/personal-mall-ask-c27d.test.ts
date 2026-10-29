@@ -76,7 +76,7 @@ describe("C27d：personal /mall-ask", () => {
 
     try {
       fake.script([
-        { toolCalls: [{ name: "search_merchants", arguments: { tags: ["服装"] } }] },
+        { toolCalls: [{ name: "search_merchants", arguments: { tags: ["裙子"] } }] },
         { content: "可以去示例服装看看。" },
       ]);
 
