@@ -26,6 +26,8 @@ export type BuildAppOptions = {
   /** 传了才注册管理接口；不传就只有 /health */
   db?: Db;
   adminToken?: string;
+  /** 商场运营口令；空则与 adminToken 相同策略（只认 adminToken） */
+  mallOpsToken?: string;
   webBaseUrl?: string;
   /** Agent Card 里写的 API 根；默认 http://localhost:4000 */
   apiBaseUrl?: string;
@@ -124,6 +126,7 @@ export function buildApp(options: BuildAppOptions = {}) {
     registerAdminRoutes(app, {
       db: options.db,
       adminToken: options.adminToken ?? "",
+      mallOpsToken: options.mallOpsToken ?? "",
       webBaseUrl: options.webBaseUrl ?? DEFAULT_WEB_BASE_URL,
     });
 

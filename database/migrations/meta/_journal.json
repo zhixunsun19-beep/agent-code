@@ -330,6 +330,13 @@
       "when": 1792900000000,
       "tag": "0046_pilot_mall_profile",
       "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "7",
+      "when": 1792910000000,
+      "tag": "0047_shop_token",
+      "breakpoints": true
     }
   ]
 }

@@ -340,6 +340,8 @@ export const genericMerchants = pgTable('generic_merchants', {
   /** C33a：店主看得懂的「上架/下架」开关；未上架的店对商场与外部一律按不存在处理 */
   isPublished: boolean('is_published').notNull().default(false),
   publishedAt: timestamp('published_at', { withTimezone: true }),
+  /** C37c：店主口令哈希（明文只在生成/重置时返回一次） */
+  shopTokenHash: text('shop_token_hash'),
   ...timestamps,
 }, (table) => [
   check(

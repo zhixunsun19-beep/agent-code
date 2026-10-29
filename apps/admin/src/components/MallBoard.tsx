@@ -658,7 +658,7 @@ export function MallBoard() {
       <main className="mx-auto flex min-h-[50vh] max-w-lg flex-col justify-center gap-6 px-6 py-10">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-zinc-50">商场</h1>
-          <p className="mt-2 text-sm text-zinc-400">输入管理员口令后编辑商场与入驻商家。</p>
+          <p className="mt-2 text-sm text-zinc-400">输入商场运营口令后编辑商场与入驻商家。店主请走店主入口。</p>
         </div>
         <form onSubmit={handleSaveToken} className="flex flex-col gap-3">
           <label className="text-sm text-zinc-300" htmlFor="admin-token-mall">

@@ -25,6 +25,8 @@ import {
 } from "./shop-onboard-rules";
 
 import { DEFAULT_ACTIVE_MALL_ID, resolveActiveMallId } from "./active-mall";
+import { shopOwnsAgent } from "./mall-auth";
+import { generateShopToken, hashShopToken, rotateShopToken } from "./shop-token";
 
 export const DEFAULT_ONBOARD_MALL_ID = DEFAULT_ACTIVE_MALL_ID;
 
@@ -263,7 +265,25 @@ async function genericIdFor(db: Db, agentId: string): Promise<string | null> {
 export function registerShopOnboardRoutes(scope: FastifyInstance, db: Db): void {
   scope.get("/mall/shop-onboard/rules", async () => onboardRulesPayload());
 
+  scope.get("/mall/shop/me", async (request, reply) => {
+    const auth = request.mallAuth;
+    if (auth?.role !== "shop") {
+      reply.code(403).send({ error: "ops_use_shop_onboard" });
+      return;
+    }
+    const shop = await loadOnboardShop(db, auth.agentId);
+    if (!shop) {
+      reply.code(404).send({ error: "merchant_not_found" });
+      return;
+    }
+    reply.send({ shop });
+  });
+
   scope.post<{ Body: unknown }>("/mall/shop-onboard", async (request, reply) => {
+    if (request.mallAuth?.role === "shop") {
+      reply.code(403).send({ error: "shop_cannot_create" });
+      return;
+    }
     const result = validateOnboardInput(request.body, false);
     if (!result.ok) {
       reply.code(400).send({ error: "validation_failed", fields: result.errors });
@@ -286,6 +306,7 @@ export function registerShopOnboardRoutes(scope: FastifyInstance, db: Db): void 
       reply.code(500).send({ error: "organization_missing" });
       return;
     }
+    const plainToken = generateShopToken();
     const agentId = await db.transaction(async (tx) => {
       const [shop] = await tx
         .insert(genericMerchants)
@@ -302,6 +323,7 @@ export function registerShopOnboardRoutes(scope: FastifyInstance, db: Db): void 
           category: input.category,
           isPublished: false,
           publishedAt: null,
+          shopTokenHash: hashShopToken(plainToken),
         })
         .returning({ id: genericMerchants.id });
       const [agent] = await tx
@@ -326,13 +348,21 @@ export function registerShopOnboardRoutes(scope: FastifyInstance, db: Db): void 
         .returning({ id: agents.id });
       return agent!.id;
     });
-    reply.code(201).send({ agent_id: agentId, shop: await loadOnboardShop(db, agentId) });
+    reply.code(201).send({
+      agent_id: agentId,
+      shop: await loadOnboardShop(db, agentId),
+      shop_token: plainToken,
+    });
   });
 
   scope.get<{ Params: { agentId: string } }>(
     "/mall/shop-onboard/:agentId",
     { schema: { params: AGENT_ID_PARAMS } },
     async (request, reply) => {
+      if (request.mallAuth?.role === "shop" && !shopOwnsAgent(request.mallAuth, request.params.agentId)) {
+        reply.code(403).send({ error: "shop_forbidden" });
+        return;
+      }
       const shop = await loadOnboardShop(db, request.params.agentId);
       if (!shop) {
         reply.code(404).send({ error: "merchant_not_found" });
@@ -347,6 +377,10 @@ export function registerShopOnboardRoutes(scope: FastifyInstance, db: Db): void 
     "/mall/shop-onboard/:agentId",
     { schema: { params: AGENT_ID_PARAMS } },
     async (request, reply) => {
+      if (request.mallAuth?.role === "shop" && !shopOwnsAgent(request.mallAuth, request.params.agentId)) {
+        reply.code(403).send({ error: "shop_forbidden" });
+        return;
+      }
       const gid = await genericIdFor(db, request.params.agentId);
       if (!gid) {
         reply.code(404).send({ error: "merchant_not_found" });
@@ -390,6 +424,10 @@ export function registerShopOnboardRoutes(scope: FastifyInstance, db: Db): void 
       `/mall/generic-merchants/:agentId/${action}`,
       { schema: { params: AGENT_ID_PARAMS } },
       async (request, reply) => {
+        if (request.mallAuth?.role === "shop") {
+          reply.code(403).send({ error: "shop_cannot_publish" });
+          return;
+        }
         const gid = await genericIdFor(db, request.params.agentId);
         if (!gid) {
           reply.code(404).send({ error: "merchant_not_found" });
@@ -408,4 +446,23 @@ export function registerShopOnboardRoutes(scope: FastifyInstance, db: Db): void 
       },
     );
   }
+
+  /** 重置店主口令：仅运营。明文只出现这一次。 */
+  scope.post<{ Params: { agentId: string } }>(
+    "/mall/generic-merchants/:agentId/shop-token",
+    { schema: { params: AGENT_ID_PARAMS } },
+    async (request, reply) => {
+      if (request.mallAuth?.role !== "ops") {
+        reply.code(403).send({ error: "ops_only" });
+        return;
+      }
+      const gid = await genericIdFor(db, request.params.agentId);
+      if (!gid) {
+        reply.code(404).send({ error: "merchant_not_found" });
+        return;
+      }
+      const shop_token = await rotateShopToken(db, gid);
+      reply.send({ agent_id: request.params.agentId, shop_token });
+    },
+  );
 }

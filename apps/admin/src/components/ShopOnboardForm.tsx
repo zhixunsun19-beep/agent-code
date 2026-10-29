@@ -82,7 +82,17 @@ function FieldError({ id, message }: { id: string; message?: string }) {
   );
 }
 
-export function ShopOnboardForm({ token, onChanged }: { token: string; onChanged?: () => void }) {
+export function ShopOnboardForm({
+  token,
+  onChanged,
+  role = "ops",
+  initialShop = null,
+}: {
+  token: string;
+  onChanged?: () => void;
+  role?: "ops" | "shop";
+  initialShop?: OnboardShop | null;
+}) {
   const [rules, setRules] = useState<OnboardRules | null>(null);
   const [name, setName] = useState("");
   const [category, setCategory] = useState("");
@@ -93,9 +103,22 @@ export function ShopOnboardForm({ token, onChanged }: { token: string; onChanged
   const [miniappUrl, setMiniappUrl] = useState("");
   const [faq, setFaq] = useState<FaqRow[]>([{ q: "", a: "" }]);
   const [serverErrors, setServerErrors] = useState<Record<string, string>>({});
-  const [shop, setShop] = useState<OnboardShop | null>(null);
+  const [shop, setShop] = useState<OnboardShop | null>(initialShop);
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (!initialShop) return;
+    setShop(initialShop);
+    setName(initialShop.name);
+    setCategory(initialShop.category);
+    setFloor(initialShop.floor == null ? "" : String(initialShop.floor));
+    setUnitNumber(initialShop.unit_number ?? "");
+    setHours(initialShop.opening_hours ?? "10:00-22:00");
+    setDescription(initialShop.description);
+    setMiniappUrl(initialShop.miniapp_url ?? "");
+    setFaq(initialShop.faq.length > 0 ? initialShop.faq : [{ q: "", a: "" }]);
+  }, [initialShop]);
 
   useEffect(() => {
     let alive = true;
@@ -217,9 +240,13 @@ export function ShopOnboardForm({ token, onChanged }: { token: string; onChanged
       className="mt-8 space-y-3 rounded border border-emerald-900 bg-zinc-950/40 p-4"
       data-testid="shop-onboard"
     >
-      <h2 className="text-lg font-medium text-zinc-50">新店开通（店主填表）</h2>
+      <h2 className="text-lg font-medium text-zinc-50">
+        {role === "shop" ? "店主资料（只能改自家店）" : "新店开通（店主填表）"}
+      </h2>
       <p className="text-xs text-zinc-500">
-        填完点「保存」，再点「上架」，商场就能问到这家店。小程序链接只能填微信、抖音、美团、淘宝官方的 https 链接。
+        {role === "shop"
+          ? "保存资料不会上架。上架由商场运营审核。小程序链接只能填微信、抖音、美团、淘宝官方的 https 链接。"
+          : "填完点「保存」，再点「上架」，商场就能问到这家店。小程序链接只能填微信、抖音、美团、淘宝官方的 https 链接。"}
       </p>
       <form onSubmit={handleSave} className="space-y-3" noValidate>
         <div className="grid gap-2 sm:grid-cols-2">
@@ -324,7 +351,7 @@ export function ShopOnboardForm({ token, onChanged }: { token: string; onChanged
           >
             保存
           </button>
-          {shop ? (
+          {role === "ops" && shop ? (
             shop.is_published ? (
               <button type="button" disabled={busy} onClick={() => void setPublished(false)} className="rounded border border-zinc-600 px-4 py-2 text-sm text-zinc-100">
                 下架
@@ -335,7 +362,7 @@ export function ShopOnboardForm({ token, onChanged }: { token: string; onChanged
               </button>
             )
           ) : null}
-          {shop ? (
+          {role === "ops" && shop ? (
             <button type="button" onClick={resetForm} className="text-xs text-zinc-400 underline">
               再开一家
             </button>

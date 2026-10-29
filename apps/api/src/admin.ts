@@ -4,7 +4,7 @@ import { agentCodes, agents, restaurants, tables, type Db } from "@agent-code/db
 import { and, asc, eq } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 
-import { extractBearerToken, isAdminTokenValid } from "./auth";
+import { resolveMallAuth } from "./mall-auth";
 import { registerAdminExternalOnScope } from "./admin-external";
 import { registerAdminMallOnScope } from "./admin-mall";
 import { registerAdminRestaurantRoutes } from "./admin-restaurant";
@@ -19,6 +19,8 @@ const MAX_CODE_ATTEMPTS = 5;
 export type AdminOptions = {
   db: Db;
   adminToken: string;
+  /** 商场运营口令；空则只认 adminToken */
+  mallOpsToken?: string;
   webBaseUrl: string;
 };
 
@@ -211,17 +213,18 @@ export async function insertCodeWithGeneratedId(
 
 export function registerAdminRoutes(app: FastifyInstance, options: AdminOptions): void {
   const { db, adminToken, webBaseUrl } = options;
+  const mallOpsToken = options.mallOpsToken ?? "";
 
   app.register(
     async (scope) => {
-      // 统一鉴权：整个 /api/admin 只有一个钩子，不逐个接口写
+      // 运营口令走原 ADMIN_TOKEN / MALL_OPS_TOKEN；店主口令只放行自家开通接口
       scope.addHook("onRequest", async (request, reply) => {
-        const header = request.headers.authorization;
-        const token = typeof header === "string" ? extractBearerToken(header) : undefined;
-
-        if (!isAdminTokenValid(token, adminToken)) {
+        const auth = await resolveMallAuth(request, db, adminToken, mallOpsToken);
+        if (!auth) {
           reply.code(401).send({ error: "unauthorized" });
+          return;
         }
+        request.mallAuth = auth;
       });
 
       scope.get("/agents", async (_request, reply) => {
