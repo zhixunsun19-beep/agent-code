@@ -18,5 +18,7 @@ describe("C37c：3001 店主 / 运营入口分开", () => {
     const form = readFileSync(path.join(root, "src/components/ShopOnboardForm.tsx"), "utf8");
     expect(form).toContain('role === "ops" && shop');
     expect(form).toContain("店主资料（只能改自家店）");
+    expect(form).toContain("店主不能自己勾选");
+    expect(form).toContain("开通-外链已核验");
   });
 });

@@ -94,7 +94,7 @@ describe("C36a：接口", () => {
     const body = res.json() as { agent_id: string; shop: { mobile_entries: Array<{ url?: string; search_hint: string }> } };
     createdAgentIds.push(body.agent_id);
     expect(body.shop.mobile_entries).toEqual([
-      { platform: "wechat_mp", label: "微信搜：掌上优衣库", search_hint: "掌上优衣库" },
+      { platform: "wechat_mp", label: "微信搜：掌上优衣库", search_hint: "掌上优衣库", verified: false },
     ]);
     const [agent] = await db.select({ gid: agents.genericMerchantId }).from(agents).where(eq(agents.id, body.agent_id));
     const [shop] = await db.select().from(genericMerchants).where(eq(genericMerchants.id, agent!.gid!));

@@ -7,6 +7,7 @@ import {
   MINIAPP_BUTTON_LABEL,
   NO_MINIAPP_HINT,
   OFFICIAL_CHANNEL_HINT,
+  clickableCompareBlockUrl,
   parseMallAskResponse,
   shopAskedHint,
   type CompareBlockView,
@@ -341,18 +342,21 @@ export function MallConnectClient() {
                         ))}
                       </dl>
                       <div className="mt-2">
-                        {block.external_url ? (
-                          <a
-                            href={block.external_url}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="rounded bg-sky-600 px-2 py-1 text-xs text-white"
-                          >
-                            {MINIAPP_BUTTON_LABEL}
-                          </a>
-                        ) : (
-                          <p className="text-xs text-neutral-500">{OFFICIAL_CHANNEL_HINT}</p>
-                        )}
+                        {(() => {
+                          const href = clickableCompareBlockUrl(block);
+                          return href ? (
+                            <a
+                              href={href}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="rounded bg-sky-600 px-2 py-1 text-xs text-white"
+                            >
+                              {MINIAPP_BUTTON_LABEL}
+                            </a>
+                          ) : (
+                            <p className="text-xs text-neutral-500">{OFFICIAL_CHANNEL_HINT}</p>
+                          );
+                        })()}
                       </div>
                     </li>
                   ))}

@@ -143,18 +143,25 @@ export function flattenMallMessageSend(body: unknown): FlattenedMallMessage {
     ...(data.truncated_questions === true ? { truncated_questions: true as const } : {}),
     ...(Array.isArray(data.compare_blocks)
       ? {
-          compare_blocks: data.compare_blocks.filter(
-            (item): item is {
-              id: string;
-              name: string;
-              answers: Array<{ question: string; answer: string }>;
-              external_url: string | null;
-            } =>
-              Boolean(item) &&
-              typeof item === "object" &&
-              typeof (item as { id?: unknown }).id === "string" &&
-              typeof (item as { name?: unknown }).name === "string",
-          ),
+          compare_blocks: data.compare_blocks
+            .filter(
+              (item): item is {
+                id: string;
+                name: string;
+                answers: Array<{ question: string; answer: string }>;
+                external_url: string | null;
+                verified?: boolean;
+              } =>
+                Boolean(item) &&
+                typeof item === "object" &&
+                typeof (item as { id?: unknown }).id === "string" &&
+                typeof (item as { name?: unknown }).name === "string",
+            )
+            .map((item) => ({
+              ...item,
+              verified: item.verified === true,
+              external_url: item.verified === true ? item.external_url : null,
+            })),
         }
       : {}),
     ...(typeof data.difference_summary === "string"

@@ -60,6 +60,7 @@ function chars(s: string): number {
 export function validateOnboardInput(
   raw: unknown,
   partial = false,
+  options: { allowVerified?: boolean } = {},
 ): { ok: true; data: Partial<OnboardInput> } | { ok: false; errors: FieldErrors } {
   const errors: FieldErrors = {};
   const data: Partial<OnboardInput> = {};
@@ -182,7 +183,9 @@ export function validateOnboardInput(
   }
 
   if (has("mobile_entries") || !partial) {
-    const parsed = validateMobileEntries(has("mobile_entries") ? body.mobile_entries : []);
+    const parsed = validateMobileEntries(has("mobile_entries") ? body.mobile_entries : [], {
+      allowVerified: options.allowVerified === true,
+    });
     if (!parsed.ok) errors.mobile_entries = parsed.error;
     else data.mobile_entries = parsed.entries;
   }
@@ -305,7 +308,7 @@ export function registerShopOnboardRoutes(scope: FastifyInstance, db: Db): void 
       reply.code(403).send({ error: "shop_cannot_create" });
       return;
     }
-    const result = validateOnboardInput(request.body, false);
+    const result = validateOnboardInput(request.body, false, { allowVerified: true });
     if (!result.ok) {
       reply.code(400).send({ error: "validation_failed", fields: result.errors });
       return;
@@ -409,7 +412,9 @@ export function registerShopOnboardRoutes(scope: FastifyInstance, db: Db): void 
         reply.code(404).send({ error: "merchant_not_found" });
         return;
       }
-      const result = validateOnboardInput(request.body, true);
+      const result = validateOnboardInput(request.body, true, {
+        allowVerified: request.mallAuth?.role === "ops",
+      });
       if (!result.ok) {
         reply.code(400).send({ error: "validation_failed", fields: result.errors });
         return;
@@ -424,10 +429,12 @@ export function registerShopOnboardRoutes(scope: FastifyInstance, db: Db): void 
         .select({
           isPublished: genericMerchants.isPublished,
           reviewStatus: genericMerchants.reviewStatus,
+          name: genericMerchants.name,
         })
         .from(genericMerchants)
         .where(eq(genericMerchants.id, gid))
         .limit(1);
+      const currentName = current?.name ?? "";
       await db.transaction(async (tx) => {
         const shopPatch: Partial<typeof genericMerchants.$inferInsert> = { updatedAt: now };
         if (request.mallAuth?.role === "shop" && current?.isPublished) {
@@ -441,6 +448,19 @@ export function registerShopOnboardRoutes(scope: FastifyInstance, db: Db): void 
         if (d.faq !== undefined) shopPatch.faq = d.faq;
         if (d.miniapp_url !== undefined) shopPatch.externalUrl = d.miniapp_url;
         if (d.mobile_entries !== undefined) shopPatch.mobileEntries = d.mobile_entries;
+        else if (request.mallAuth?.role === "shop" && d.miniapp_url !== undefined) {
+          shopPatch.mobileEntries = d.miniapp_url
+            ? [
+                {
+                  platform: "wechat_mp",
+                  label: "店铺外链",
+                  search_hint: (d.name ?? currentName) || "店铺",
+                  url: d.miniapp_url,
+                  verified: false,
+                },
+              ]
+            : [];
+        }
         if (d.opening_hours !== undefined) shopPatch.openingHours = { "mon-sun": d.opening_hours };
         await tx.update(genericMerchants).set(shopPatch).where(eq(genericMerchants.id, gid));
         const agentPatch: Partial<typeof agents.$inferInsert> = { updatedAt: now };

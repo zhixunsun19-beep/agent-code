@@ -28,6 +28,7 @@ describe("C27d personal 主路径", () => {
     expect(connect).toContain("shopQa");
     expect(connect).not.toMatch(/下单|加购|预约/);
     expect(connect).toContain("compareBlocks");
+    expect(connect).toContain("clickableCompareBlockUrl");
     expect(connect).toContain("sm:grid-cols-2");
     expect(connect).toContain("differenceSummary");
     expect(connect).not.toMatch(/https?:\/\/weixin|https?:\/\/taobao|https?:\/\/meituan/);

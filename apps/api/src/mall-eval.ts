@@ -75,7 +75,19 @@ export async function ensureOnboardEvalFixtures(db: Db, mallId: string): Promise
       organizationId: org.id,
       name: f.name,
       description: f.description,
-      externalUrl: f.url,
+      externalUrl: f.url && f.url.startsWith("https://") ? f.url : null,
+      mobileEntries:
+        f.url && f.url.startsWith("https://")
+          ? [
+              {
+                platform: "wechat_mp" as const,
+                label: "店铺外链",
+                search_hint: f.name,
+                url: f.url,
+                verified: true,
+              },
+            ]
+          : [],
       openingHours: { "mon-sun": "10:00-22:00" },
       isOpen: true,
       faq: [...f.faq],

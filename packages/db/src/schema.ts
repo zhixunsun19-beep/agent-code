@@ -316,6 +316,8 @@ export type MobileEntry = {
   label: string;
   search_hint: string;
   url?: string;
+  /** C37e：仅运营可标已核验；未核验的 url 不能变成可点链接 */
+  verified?: boolean;
 };
 
 /** 通用薄模板店家（服装/首饰等）：名片 + 手机入口，无菜单无收银（C27b / C36a） */

@@ -1,7 +1,7 @@
 import { agents, cinemas, genericMerchants, halls, malls, restaurants, tables, type Db } from "@agent-code/db";
 import { and, asc, count, eq, inArray, isNotNull } from "drizzle-orm";
 import { neutralizeShopText } from "./shop-faq";
-import { safeShopUrl } from "./generic-skills";
+import { clickableShopUrl, readMobileEntries } from "./mobile-entries";
 
 import { GENERIC_PUBLISHED } from "./generic-published";
 import { resolveActiveMallId } from "./active-mall";
@@ -144,6 +144,7 @@ async function loadVenueAgent(db: Db, agentId: string): Promise<VenueAgentRow | 
       genericIsOpen: genericMerchants.isOpen,
       genericDescription: genericMerchants.description,
       genericExternalUrl: genericMerchants.externalUrl,
+      genericMobileEntries: genericMerchants.mobileEntries,
     })
     .from(agents)
     .leftJoin(restaurants, eq(restaurants.id, agents.restaurantId))
@@ -250,7 +251,9 @@ async function loadVenueAgent(db: Db, agentId: string): Promise<VenueAgentRow | 
       cinemaId: null,
       mallId: row.mallId,
       genericMerchantId: row.genericMerchantId,
-      externalUrl: safeShopUrl(row.genericExternalUrl),
+      externalUrl: clickableShopUrl(
+        readMobileEntries(row.genericMobileEntries, row.genericExternalUrl, row.genericName ?? ""),
+      ),
       description: neutralizeShopText(row.genericDescription ?? ""),
       belongingMall,
     };

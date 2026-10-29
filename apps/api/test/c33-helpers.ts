@@ -93,6 +93,15 @@ export function makeC33Env(tag: string): C33Env {
         description: "手作果茶（测试用）",
         faq: [{ q: "能外送吗", a: "不外送" }],
         miniapp_url: "https://mp.weixin.qq.com/s/test-tea",
+        mobile_entries: [
+          {
+            platform: "wechat_mp",
+            label: "店铺外链",
+            search_hint: "测试茶饮店",
+            url: "https://mp.weixin.qq.com/s/test-tea",
+            verified: true,
+          },
+        ],
         ...overrides,
       },
     });

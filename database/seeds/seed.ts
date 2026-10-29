@@ -362,6 +362,15 @@ function buildRows() {
         address: '上海市徐汇区演示大道 1 号 L2-05（演示用）',
         description: '安静一点的服装店（演示用）：薄模板名片 + 外链，无菜单无收银。',
         externalUrl: 'https://mp.weixin.qq.com/demo-clothing',
+        mobileEntries: [
+          {
+            platform: 'wechat_mp' as const,
+            label: '店铺外链',
+            search_hint: '示例服装',
+            url: 'https://mp.weixin.qq.com/demo-clothing',
+            verified: true,
+          },
+        ],
         openingHours: { 'mon-sun': '10:00-22:00' },
         isOpen: true,
         category: '服装',
@@ -376,6 +385,15 @@ function buildRows() {
         address: '上海市徐汇区演示大道 1 号 L1-18（演示用）',
         description: '精致首饰小店（演示用）：薄模板名片 + 外链，真实交易走外链。',
         externalUrl: 'https://mp.weixin.qq.com/demo-jewelry',
+        mobileEntries: [
+          {
+            platform: 'wechat_mp' as const,
+            label: '店铺外链',
+            search_hint: '示例首饰',
+            url: 'https://mp.weixin.qq.com/demo-jewelry',
+            verified: true,
+          },
+        ],
         openingHours: { 'mon-sun': '10:00-21:00' },
         isOpen: true,
         category: '首饰',

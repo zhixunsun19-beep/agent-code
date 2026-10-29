@@ -291,6 +291,8 @@ export type CompareBlock = {
   name: string;
   answers: ShopQaItem[];
   external_url: string | null;
+  /** C37e：仅运营核验后为 true；前端据此决定是否渲染 <a> */
+  verified?: boolean;
   unavailable?: boolean;
 };
 

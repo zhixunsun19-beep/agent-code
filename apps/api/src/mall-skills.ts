@@ -13,7 +13,14 @@ import { agents, cinemas, genericMerchants, malls, restaurants, type Db } from "
 import { and, eq, inArray } from "drizzle-orm";
 
 import { neutralizeShopText, type FaqAnswer } from "./shop-faq";
-import { formatMobileGuidance, NO_MOBILE_ENTRY_HINT, readMobileEntries } from "./mobile-entries";
+import {
+  clickableEntryUrl,
+  clickableShopUrl,
+  formatMobileGuidance,
+  NO_MOBILE_ENTRY_HINT,
+  publicizeMobileEntries,
+  readMobileEntries,
+} from "./mobile-entries";
 import type { MobileEntry } from "@agent-code/db";
 
 import { GENERIC_PUBLISHED } from "./generic-published";
@@ -319,6 +326,7 @@ export async function listDiscoverableMerchants(
       continue;
     }
     if (row.businessType === "generic" && row.genericName) {
+      const entries = readMobileEntries(row.genericMobileEntries, row.genericExternalUrl, row.genericName);
       list.push({
         id: row.id,
         name: row.genericName,
@@ -335,11 +343,11 @@ export async function listDiscoverableMerchants(
           at,
         }),
         card_url: cardUrl(apiBaseUrl, row.id),
-        external_url: safeShopUrl(row.genericExternalUrl),
+        external_url: clickableShopUrl(entries),
         category: row.category,
         avatar_icon: row.avatarIcon,
         shop_category: row.genericShopCategory,
-        mobile_entries: readMobileEntries(row.genericMobileEntries, row.genericExternalUrl, row.genericName),
+        mobile_entries: publicizeMobileEntries(entries),
       });
     }
   }
@@ -1177,10 +1185,10 @@ export function buildWriteRefusal(
   const bits: string[] = [];
   for (const target of targets) {
     const entries = target.mobile_entries ?? [];
-    const linked = entries.filter((entry) => entry.url);
+    const linked = entries.map((entry) => clickableEntryUrl(entry)).filter((url): url is string => Boolean(url));
     const spoken = formatMobileGuidance(entries);
     if (linked.length > 0) {
-      bits.push(`给你商家的小程序入口：${linked.map((entry) => entry.url).join("；")}`);
+      bits.push(`给你商家的小程序入口：${linked.join("；")}`);
     }
     if (spoken && linked.length === 0) bits.push(spoken);
     else if (spoken && !spoken.includes("店铺外链")) bits.push(spoken);
@@ -1385,6 +1393,7 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
           name: one.name,
           answers: answerSubQuestions(split.questions, one.shop_reply, one.faq_answers),
           external_url: one.external_url,
+          verified: Boolean(one.external_url),
         });
       } else {
         compareBlocks.push({

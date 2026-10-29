@@ -28,6 +28,7 @@ export type OnboardShop = {
   description: string;
   faq: Array<{ q: string; a: string }>;
   miniapp_url: string | null;
+  mobile_entries?: Array<{ url?: string; verified?: boolean }>;
   is_published: boolean;
   review_status?: "draft" | "pending" | "published" | "rejected";
   rejection_reason?: string | null;
@@ -103,6 +104,7 @@ export function ShopOnboardForm({
   const [hours, setHours] = useState("10:00-22:00");
   const [description, setDescription] = useState("");
   const [miniappUrl, setMiniappUrl] = useState("");
+  const [verifiedLink, setVerifiedLink] = useState(false);
   const [faq, setFaq] = useState<FaqRow[]>([{ q: "", a: "" }]);
   const [serverErrors, setServerErrors] = useState<Record<string, string>>({});
   const [shop, setShop] = useState<OnboardShop | null>(initialShop);
@@ -119,6 +121,7 @@ export function ShopOnboardForm({
     setHours(initialShop.opening_hours ?? "10:00-22:00");
     setDescription(initialShop.description);
     setMiniappUrl(initialShop.miniapp_url ?? "");
+    setVerifiedLink(initialShop.mobile_entries?.some((entry) => entry.verified === true) === true);
     setFaq(initialShop.faq.length > 0 ? initialShop.faq : [{ q: "", a: "" }]);
   }, [initialShop]);
 
@@ -166,6 +169,17 @@ export function ShopOnboardForm({
           description,
           faq: filledFaq,
           miniapp_url: miniappUrl.trim() || null,
+          mobile_entries: miniappUrl.trim()
+            ? [
+                {
+                  platform: "wechat_mp",
+                  label: "店铺外链",
+                  search_hint: name.trim() || "店铺",
+                  url: miniappUrl.trim(),
+                  verified: role === "ops" && verifiedLink,
+                },
+              ]
+            : [],
         };
         const res = await fetch(
           shop ? `/api/admin/mall/shop-onboard/${shop.agent_id}` : "/api/admin/mall/shop-onboard",
@@ -202,7 +216,7 @@ export function ShopOnboardForm({
         setBusy(false);
       }
     },
-    [hasLocalErrors, rules, name, category, floor, unitNumber, hours, description, filledFaq, miniappUrl, shop, token, onChanged, role],
+    [hasLocalErrors, rules, name, category, floor, unitNumber, hours, description, filledFaq, miniappUrl, verifiedLink, shop, token, onChanged, role],
   );
 
   const submitReview = useCallback(async () => {
@@ -259,6 +273,7 @@ export function ShopOnboardForm({
     setHours("10:00-22:00");
     setDescription("");
     setMiniappUrl("");
+    setVerifiedLink(false);
     setFaq([{ q: "", a: "" }]);
     setServerErrors({});
     setMessage(null);
@@ -317,6 +332,19 @@ export function ShopOnboardForm({
             <FieldError id="miniapp_url" message={errors.miniapp_url} />
           </label>
         </div>
+        {role === "ops" ? (
+          <label className="flex items-center gap-2 text-sm text-zinc-300">
+            <input
+              type="checkbox"
+              aria-label="开通-外链已核验"
+              checked={verifiedLink}
+              onChange={(event) => setVerifiedLink(event.target.checked)}
+            />
+            外链已核验（未勾选时顾客端不可点）
+          </label>
+        ) : (
+          <p className="text-xs text-zinc-500">外链是否可点由商场运营核验，店主不能自己勾选。</p>
+        )}
         <label className="flex flex-col gap-1 text-sm text-zinc-300">
           一句话介绍{rules ? `（最多 ${rules.description_max_chars} 字）` : ""}
           <textarea aria-label="开通-介绍" value={description} onChange={(e) => setDescription(e.target.value)} rows={2} className={inputCls} />
@@ -381,7 +409,15 @@ export function ShopOnboardForm({
             保存
           </button>
           {role === "shop" && shop ? (
-            <button type="button" disabled={busy} onClick={() => void submitReview()} // pragma: allowlist secret className="rounded bg-sky-500 px-4 py-2 text-sm font-medium text-zinc-950">
+            <button
+              type="button"
+              aria-busy={busy}
+              onClick={() => {
+                if (busy) return;
+                void submitReview();
+              }}
+              className="rounded bg-sky-500 px-4 py-2 text-sm font-medium text-zinc-950"
+            >
               提交审核
             </button>
           ) : null}
