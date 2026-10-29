@@ -124,6 +124,34 @@ describe("C37c：店主轻身份", () => {
     expect(neu.statusCode).toBe(200);
   });
 
+  it("店主不能伪造 status / review_status 把自己上架", async () => {
+    const a = await createShop("C37c状态伪造店");
+    const shopA = { authorization: `Bearer ${a.shop_token}` };
+    for (const payload of [
+      { review_status: "published" },
+      { is_published: true },
+      { status: "published" },
+      { status_reason: "自批" },
+    ]) {
+      const res = await app.inject({
+        method: "PATCH",
+        url: `/api/admin/mall/shop-onboard/${a.agent_id}`,
+        headers: shopA,
+        payload,
+      });
+      expect(res.statusCode).toBe(400);
+      const fields = (res.json() as { fields: Record<string, string> }).fields;
+      expect(Object.values(fields).some((msg) => msg.includes("不能改审核或上架状态"))).toBe(true);
+    }
+    const [row] = await db
+      .select({ reviewStatus: genericMerchants.reviewStatus, published: genericMerchants.isPublished })
+      .from(genericMerchants)
+      .innerJoin(agents, eq(agents.genericMerchantId, genericMerchants.id))
+      .where(eq(agents.id, a.agent_id));
+    expect(row?.reviewStatus).toBe("draft");
+    expect(row?.published).toBe(false);
+  });
+
   it("店主口令进不了运营接口", async () => {
     const a = await createShop("C37c店C");
     const mall = await app.inject({

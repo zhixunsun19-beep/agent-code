@@ -35,6 +35,21 @@ const HOURS_RE = /^([01]\d|2[0-3]):[0-5]\d\s*-\s*([01]\d|2[0-4]):[0-5]\d$/;
 
 export type FaqItem = { q: string; a: string };
 
+/** Mercur Vendor DTO 不含 status：店主开通/改资料不能改审核或上架状态。 */
+export const SHOP_STATUS_FIELDS = [
+  "status",
+  "review_status",
+  "is_published",
+  "isPublished",
+  "status_reason",
+  "rejection_reason",
+  "published",
+  "listing_status",
+] as const;
+
+const SHOP_STATUS_FIELD_SET = new Set<string>(SHOP_STATUS_FIELDS);
+const SHOP_STATUS_FIELD_ERROR = "不能改审核或上架状态";
+
 export type OnboardInput = {
   name: string;
   category: ShopCategory;
@@ -81,7 +96,8 @@ export function validateOnboardInput(
     "mall_id",
   ]);
   for (const key of Object.keys(body)) {
-    if (!allowed.has(key)) errors[key] = "不认识的字段";
+    if (SHOP_STATUS_FIELD_SET.has(key)) errors[key] = SHOP_STATUS_FIELD_ERROR;
+    else if (!allowed.has(key)) errors[key] = "不认识的字段";
   }
   const has = (k: string) => body[k] !== undefined;
 
@@ -574,6 +590,15 @@ export function registerShopOnboardRoutes(scope: FastifyInstance, db: Db): void 
       const gid = await genericIdFor(db, request.params.agentId);
       if (!gid) {
         reply.code(404).send({ error: "merchant_not_found" });
+        return;
+      }
+      const [current] = await db
+        .select({ reviewStatus: genericMerchants.reviewStatus })
+        .from(genericMerchants)
+        .where(eq(genericMerchants.id, gid))
+        .limit(1);
+      if (current?.reviewStatus !== "pending") {
+        reply.code(409).send({ error: "not_pending" });
         return;
       }
       const now = new Date();

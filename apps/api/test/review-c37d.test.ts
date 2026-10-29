@@ -138,4 +138,44 @@ describe("C37d：审核上架", () => {
       true,
     );
   });
+
+  it("运营不能跳过待审直接 approve；驳回须带 reason", async () => {
+    const createdRes = await app.inject({
+      method: "POST",
+      url: "/api/admin/mall/shop-onboard",
+      headers: ops,
+      payload: {
+        name: "C37d草稿茶饮",
+        category: "茶饮",
+        floor: 2,
+        opening_hours: "10:00-22:00",
+        description: "草稿",
+        faq: [],
+        miniapp_url: null,
+      },
+    });
+    const { agent_id } = createdRes.json() as { agent_id: string };
+    created.push(agent_id);
+    const tooSoon = await app.inject({
+      method: "POST",
+      url: `/api/admin/mall/generic-merchants/${agent_id}/approve`,
+      headers: ops,
+    });
+    expect(tooSoon.statusCode).toBe(409);
+    expect((tooSoon.json() as { error: string }).error).toBe("not_pending");
+
+    await app.inject({
+      method: "POST",
+      url: `/api/admin/mall/shop-onboard/${agent_id}/submit`,
+      headers: ops,
+    });
+    const emptyReject = await app.inject({
+      method: "POST",
+      url: `/api/admin/mall/generic-merchants/${agent_id}/reject`,
+      headers: ops,
+      payload: {},
+    });
+    expect(emptyReject.statusCode).toBe(400);
+    expect((emptyReject.json() as { error: string }).error).toBe("rejection_reason_required");
+  });
 });

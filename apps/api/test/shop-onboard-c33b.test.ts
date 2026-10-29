@@ -10,7 +10,7 @@ import { afterAll, describe, expect, it } from "vitest";
 
 import { buildApp } from "../src/app";
 import { isAllowlistedMiniappUrl, isPrivateOrLocalHost } from "../src/external-url";
-import { validateOnboardInput } from "../src/admin-shop-onboard";
+import { SHOP_STATUS_FIELDS, validateOnboardInput } from "../src/admin-shop-onboard";
 import {
   FAQ_LIMITS,
   MINIAPP_DOMAIN_ALLOWLIST,
@@ -92,6 +92,14 @@ describe("C33b：校验边界", () => {
       expect(r.errors.category).toBe("请选择品类");
       expect(r.errors.floor).toBe("楼层必填");
       expect(r.errors.opening_hours).toContain("营业时间");
+    }
+  });
+  it("卖家校验器不含 status，带审核字段一律拒", () => {
+    expect(SHOP_STATUS_FIELDS.length).toBeGreaterThan(0);
+    for (const key of SHOP_STATUS_FIELDS) {
+      const r = validateOnboardInput(goodForm({ [key]: "published" }), true);
+      expect(r.ok).toBe(false);
+      if (!r.ok) expect(r.errors[key]).toBe("不能改审核或上架状态");
     }
   });
   it("品类不在六类、营业时间乱填 → 拒", () => {
@@ -227,6 +235,7 @@ describe("C33b：接口", () => {
     expect(body.faq).toEqual(FAQ_LIMITS);
     expect(body.categories).toHaveLength(6);
     expect(body.too_long_message).toBe("请写短一点");
+    expect((body as { status_fields?: string[] }).status_fields).toEqual([]);
   });
 
   it("老的管理员接口也按白名单拒绝外链", async () => {
