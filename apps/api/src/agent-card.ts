@@ -4,6 +4,7 @@ import { neutralizeShopText } from "./shop-faq";
 import { safeShopUrl } from "./generic-skills";
 
 import { GENERIC_PUBLISHED } from "./generic-published";
+import { resolveActiveMallId } from "./active-mall";
 import type { FastifyInstance } from "fastify";
 
 import {
@@ -612,6 +613,7 @@ export function registerAgentCardRoutes(app: FastifyInstance, options: AgentCard
    * （和 /api/agents/<商场>/card 完全一致）；旧的 /.well-known/agent.json 平台列表不动。
    */
   app.get("/.well-known/agent-card.json", async (_request, reply) => {
+    const activeMallId = resolveActiveMallId();
     const [mallAgent] = await db
       .select({ id: agents.id })
       .from(agents)
@@ -622,6 +624,7 @@ export function registerAgentCardRoutes(app: FastifyInstance, options: AgentCard
           eq(agents.businessType, "mall"),
           eq(agents.status, "active"),
           eq(malls.isEnabled, true),
+          eq(malls.id, activeMallId),
         ),
       )
       .orderBy(asc(agents.createdAt))

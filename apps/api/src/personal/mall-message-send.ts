@@ -7,9 +7,10 @@
 import { createHash, randomUUID } from "node:crypto";
 
 import { isValidSessionId } from "../mall-memory";
+import { SEED_MALL_AGENT_ID as FALLBACK_SEED_MALL_AGENT_ID } from "../active-mall";
 
-/** 种子商场（与 Card / 配置一致，不是第二套 id） */
-export const SEED_MALL_AGENT_ID = "c2000000-0000-4000-8000-000000000099";
+/** @deprecated 运行时从 Card / GET /api/mall/active 读；仅兼容旧测例 */
+export const SEED_MALL_AGENT_ID = FALLBACK_SEED_MALL_AGENT_ID;
 
 export const PERSONAL_MALL_ASK_VIA = "message:send";
 

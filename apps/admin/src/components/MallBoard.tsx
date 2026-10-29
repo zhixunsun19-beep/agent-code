@@ -15,6 +15,7 @@ type Mall = {
   opening_hours: Record<string, string> | null;
   description: string;
   is_enabled: boolean;
+  agent_id?: string | null;
   walking_config: {
     same_floor_minutes: number;
     per_floor_minutes: number;

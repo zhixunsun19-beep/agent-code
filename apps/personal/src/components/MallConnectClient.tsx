@@ -34,13 +34,12 @@ type Turn = {
   differenceSummary?: string | null;
 };
 
-const MALL_AGENT_ID = "c2000000-0000-4000-8000-000000000099";
 const HISTORY_KEY = "personal_mall_connect_v1";
 /** C28a：会话标识；「新开对话」换一个新的，商场就把之前聊的忘掉 */
 const SESSION_KEY = "personal_mall_connect_session_v1";
 
-/** 顶栏主标题用商场名本身，去掉 Card 里常见的尾部「 Agent」。 */
-function displayMallName(name: string | null | undefined, fallback = "华新商场"): string {
+/** 顶栏主标题用商场名本身，去掉 Card 里常见的尾部「 Agent」。缺省不写死某家商场名。 */
+function displayMallName(name: string | null | undefined, fallback = "商场"): string {
   if (!name) return fallback;
   const trimmed = name.replace(/\s*Agent$/u, "").trim();
   return trimmed || fallback;

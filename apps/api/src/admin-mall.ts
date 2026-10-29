@@ -20,6 +20,7 @@ import type { FastifyInstance } from "fastify";
 import { normalizeMiniappUrl } from "./external-url";
 import { MINIAPP_DOMAIN_ALLOWLIST } from "./shop-onboard-rules";
 import { isValidLogoDataUrl } from "./image-data-url";
+import { DEFAULT_ACTIVE_MALL_ID, loadActiveMall, resolveActiveMallId } from "./active-mall";
 import { registerMallImportRoutes } from "./admin-mall-import";
 import { registerShopOnboardRoutes } from "./admin-shop-onboard";
 import { normalizeWalkingConfig } from "./mall-walking";
@@ -27,8 +28,8 @@ import { normalizeWalkingConfig } from "./mall-walking";
 /** C26a：头像品类 / 图标的固定可选值 */
 export const AVATAR_CATEGORIES = ["餐厅", "影院", "商场", "其他"] as const;
 
-/** 种子演示商场 */
-export const DEFAULT_SEED_MALL_ID = "a2000000-0000-4000-8000-000000000001";
+/** @deprecated 用 DEFAULT_ACTIVE_MALL_ID / resolveActiveMallId */
+export const DEFAULT_SEED_MALL_ID = DEFAULT_ACTIVE_MALL_ID;
 
 export type MallView = {
   id: string;
@@ -38,6 +39,7 @@ export type MallView = {
   description: string;
   is_enabled: boolean;
   walking_config: MallWalkingConfig;
+  agent_id: string | null;
 };
 
 export type MallMerchantView = {
@@ -86,33 +88,7 @@ function isWalkingConfig(value: unknown): value is MallWalkingConfig {
 }
 
 async function loadMall(db: Db, mallId: string): Promise<MallView | null> {
-  const [row] = await db
-    .select({
-      id: malls.id,
-      name: malls.name,
-      address: malls.address,
-      openingHours: malls.openingHours,
-      description: malls.description,
-      isEnabled: malls.isEnabled,
-      walkingConfig: malls.walkingConfig,
-    })
-    .from(malls)
-    .where(eq(malls.id, mallId))
-    .limit(1);
-
-  if (!row) {
-    return null;
-  }
-
-  return {
-    id: row.id,
-    name: row.name,
-    address: row.address,
-    opening_hours: row.openingHours,
-    description: row.description,
-    is_enabled: row.isEnabled,
-    walking_config: normalizeWalkingConfig(row.walkingConfig ?? DEFAULT_MALL_WALKING_CONFIG),
-  };
+  return loadActiveMall(db, mallId);
 }
 
 const MERCHANT_COLUMNS = {
@@ -228,7 +204,7 @@ async function loadMerchant(
 
 export function registerAdminMallOnScope(scope: FastifyInstance, db: Db): void {
   scope.get("/mall", async (_request, reply) => {
-    const mall = await loadMall(db, DEFAULT_SEED_MALL_ID);
+    const mall = await loadMall(db, resolveActiveMallId());
     if (!mall) {
       reply.code(404).send({ error: "mall_not_found" });
       return;
@@ -305,7 +281,8 @@ export function registerAdminMallOnScope(scope: FastifyInstance, db: Db): void {
       },
     },
     async (request, reply) => {
-      const existing = await loadMall(db, DEFAULT_SEED_MALL_ID);
+      const mallId = resolveActiveMallId();
+      const existing = await loadMall(db, mallId);
       if (!existing) {
         reply.code(404).send({ error: "mall_not_found" });
         return;
@@ -368,9 +345,21 @@ export function registerAdminMallOnScope(scope: FastifyInstance, db: Db): void {
         patch.walkingConfig = normalizeWalkingConfig(walking_config);
       }
 
-      await db.update(malls).set(patch).where(eq(malls.id, DEFAULT_SEED_MALL_ID));
+      await db.update(malls).set(patch).where(eq(malls.id, mallId));
+      if (patch.name) {
+        await db
+          .update(agents)
+          .set({ name: patch.name, updatedAt: new Date() })
+          .where(
+            and(
+              eq(agents.mallId, mallId),
+              eq(agents.kind, "venue"),
+              eq(agents.businessType, "mall"),
+            ),
+          );
+      }
 
-      const updated = await loadMall(db, DEFAULT_SEED_MALL_ID);
+      const updated = await loadMall(db, mallId);
       reply.send({ mall: updated });
     },
   );
@@ -611,7 +600,7 @@ export function registerAdminMallOnScope(scope: FastifyInstance, db: Db): void {
         return;
       }
       const mallId =
-        request.body.mall_id === undefined ? DEFAULT_SEED_MALL_ID : request.body.mall_id;
+        request.body.mall_id === undefined ? resolveActiveMallId() : request.body.mall_id;
       if (mallId !== null) {
         const [mallRow] = await db
           .select({ id: malls.id })

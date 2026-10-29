@@ -7,7 +7,7 @@ import { createFakeEmbeddingProvider, type ChatModel, type EmbeddingProvider } f
 import type { Db } from "@agent-code/db";
 import type { FastifyInstance } from "fastify";
 
-import { DEFAULT_SEED_MALL_ID } from "./admin-mall";
+import { loadActiveMall, resolveActiveMallId } from "./active-mall";
 import { createRateLimiter, type RateLimiter } from "./external-rate-limit";
 import { charLength } from "./mall-ask-rules";
 import { isValidSessionId } from "./mall-memory";
@@ -109,17 +109,21 @@ export function registerVisitorChatRoute(app: FastifyInstance, options: VisitorC
 
       try {
         const embedding = options.embedding ?? createFakeEmbeddingProvider();
+        const activeMall = await loadActiveMall(options.db);
+        const mallId = activeMall?.id ?? resolveActiveMallId();
+        const mallAgentId = activeMall?.agent_id ?? undefined;
         const hits = await searchMemory({
           db: options.db,
           embedding,
           visitorId: visitorHash,
+          mallAgentId,
           query: question,
         });
         const extraSystem = buildMemoryPromptBlock(hits);
         const result = await runMallAsk({
           db: options.db,
           chatModel: options.chatModel,
-          mallId: DEFAULT_SEED_MALL_ID,
+          mallId,
           apiBaseUrl: options.apiBaseUrl,
           question: scanned ? `${question}${scanned}` : question,
           now: options.now?.(),
@@ -141,6 +145,8 @@ export function registerVisitorChatRoute(app: FastifyInstance, options: VisitorC
           chatModel: options.chatModel,
           embedding,
           visitorHash,
+          mallAgentId,
+          mallId,
           apiBaseUrl: options.apiBaseUrl,
           userText: question,
           assistantText: result.reply,

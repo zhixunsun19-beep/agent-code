@@ -23,7 +23,7 @@ import {
 import { and, asc, eq, sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 
-import { DEFAULT_SEED_MALL_ID } from "./admin-mall";
+import { resolveActiveMallId } from "./active-mall";
 import { normalizeMiniappUrl } from "./external-url";
 import { dropInjectionText } from "./shop-faq";
 import { MINIAPP_DOMAIN_ALLOWLIST } from "./shop-onboard-rules";
@@ -428,7 +428,7 @@ const importBodySchema = {
 
 export function registerMallImportRoutes(scope: FastifyInstance, db: Db): void {
   async function requireMall(mallId: string | undefined): Promise<string | null> {
-    const id = mallId ?? DEFAULT_SEED_MALL_ID;
+    const id = mallId ?? resolveActiveMallId();
     const [row] = await db.select({ id: malls.id }).from(malls).where(eq(malls.id, id)).limit(1);
     return row?.id ?? null;
   }

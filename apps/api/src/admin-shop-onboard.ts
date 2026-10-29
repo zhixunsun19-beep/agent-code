@@ -24,7 +24,9 @@ import {
   type ShopCategory,
 } from "./shop-onboard-rules";
 
-export const DEFAULT_ONBOARD_MALL_ID = "a2000000-0000-4000-8000-000000000001";
+import { DEFAULT_ACTIVE_MALL_ID, resolveActiveMallId } from "./active-mall";
+
+export const DEFAULT_ONBOARD_MALL_ID = DEFAULT_ACTIVE_MALL_ID;
 
 const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
 const HOURS_RE = /^([01]\d|2[0-3]):[0-5]\d\s*-\s*([01]\d|2[0-4]):[0-5]\d$/;
@@ -269,7 +271,7 @@ export function registerShopOnboardRoutes(scope: FastifyInstance, db: Db): void 
     }
     const input = result.data as OnboardInput;
     const rawMall = (request.body as Record<string, unknown>).mall_id;
-    const mallId = typeof rawMall === "string" && rawMall ? rawMall : DEFAULT_ONBOARD_MALL_ID;
+    const mallId = typeof rawMall === "string" && rawMall ? rawMall : resolveActiveMallId();
     if (!/^[0-9a-f-]{36}$/i.test(mallId)) {
       reply.code(400).send({ error: "validation_failed", fields: { mall_id: "商场不存在" } });
       return;

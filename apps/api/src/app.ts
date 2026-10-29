@@ -13,6 +13,7 @@ import { registerPersonalRoutes } from "./personal/routes";
 import { registerCodeRoutes } from "./codes";
 import type { RateLimiter } from "./external-rate-limit";
 import { registerExternalSkillsRoutes } from "./external-skills-router";
+import { registerActiveMallPublicRoutes } from "./active-mall";
 import { registerVisitorChatRoute } from "./visitor-chat";
 
 /** 二维码里那条链接的前缀。生成链接的地方一律用传进来的值，不在别处写死地址。 */
@@ -127,6 +128,7 @@ export function buildApp(options: BuildAppOptions = {}) {
     });
 
     // 公开接口，不挂在 /api/admin 下面
+    registerActiveMallPublicRoutes(app, options.db);
     registerCodeRoutes(app, { db: options.db });
     registerAgentCardRoutes(app, {
       db: options.db,
