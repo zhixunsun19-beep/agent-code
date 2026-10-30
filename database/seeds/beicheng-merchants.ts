@@ -6,7 +6,8 @@
  * 楼层：清单写得到的写入 unit_number；标「未核」的 floor 留空（整数列存不了「未核」），
  * unit_number 保留「未核 · 来源：Phase23 清单」及区位说明。
  * 入口：C38a 仍只有建议搜索词；核实 https 在 C38b 再写。
- * C41b（待侦察员补核 md）：只把本轮核到的 verifiedUrl 写入对应行；未核行不动；禁止猜楼层、禁止编链。
+ * C41b：Phase27 补核只写入 3 家楼层（adidas / KEEN / 点都德）。adidas 的 mapdoor 店址页**不是**品牌官网/小程序，
+ * 不写入 verifiedUrl / mobile_entries.verified；顾客「怎么买」只出搜索引导。
  */
 import type { MobileEntry } from '@agent-code/db';
 
@@ -168,11 +169,12 @@ export const BEICHENG_SHOPS: BeichengShopSeed[] = [
     n: 10,
     name: 'adidas Originals',
     category: '服装',
-    floor: null,
-    unitNumber: unverifiedFloorNote('B馆'),
-    floorUnverified: true,
-    tags: ['服装', 'B馆'],
-    description: 'adidas Originals。楼层未核（B馆）。想买请用手机搜官方入口。',
+    floor: -1,
+    unitNumber: '新馆 LG层11号',
+    floorUnverified: false,
+    tags: ['服装', '新馆'],
+    // mapdoor 店址页仅作楼层交叉参考，不入库、不作 verified 购买入口
+    description: 'adidas Originals，新馆 LG层11号。想买请用手机搜官方入口。第三方店址页不作购买跳转。',
     wechat: 'adidas',
     meituan: 'adidas Originals 北城天街',
     taobao: 'adidas 官方',
@@ -205,11 +207,11 @@ export const BEICHENG_SHOPS: BeichengShopSeed[] = [
     n: 13,
     name: 'KEEN',
     category: '服装',
-    floor: null,
-    unitNumber: unverifiedFloorNote('B馆'),
-    floorUnverified: true,
-    tags: ['服装', 'B馆'],
-    description: 'KEEN。楼层未核（B馆）。想买请用手机搜官方入口。',
+    floor: -1,
+    unitNumber: 'B2馆-LG016',
+    floorUnverified: false,
+    tags: ['服装', 'B2馆'],
+    description: 'KEEN，B2馆-LG016。想买请用手机搜官方入口。无店级公开 https。',
     wechat: 'KEEN',
     meituan: 'KEEN 北城天街',
   },
@@ -438,11 +440,11 @@ export const BEICHENG_SHOPS: BeichengShopSeed[] = [
     n: 32,
     name: '点都德（龙湖北城天街店）',
     category: '其他',
-    floor: null,
-    unitNumber: unverifiedFloorNote(''),
-    floorUnverified: true,
-    tags: ['餐饮', '粤点'],
-    description: '点都德（餐饮·粤点）。楼层未核。想买请用手机搜官方入口，这里不代买。',
+    floor: 4,
+    unitNumber: 'X馆 4F',
+    floorUnverified: false,
+    tags: ['餐饮', '粤点', 'X馆'],
+    description: '点都德（餐饮·粤点），X馆 4F。想买请用手机搜官方入口，这里不代买。无店级公开 https。',
     wechat: '点都德',
     meituan: '点都德 北城天街',
   },

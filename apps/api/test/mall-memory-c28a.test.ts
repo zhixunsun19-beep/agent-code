@@ -112,6 +112,8 @@ describe("C28a：解析函数", () => {
     expect(parseFloorRange("2-4层")).toEqual({ min: 2, max: 4 });
     expect(parseFloorRange("安静的店")).toBeNull();
     expect(parseHallHint("X馆 LG 有什么")).toEqual({ hall: "X馆", level: "LG", unverifiedOnly: false });
+    expect(parseHallHint("新馆 LG 有什么")).toEqual({ hall: "新馆", level: "LG", unverifiedOnly: false });
+    expect(parseHallHint("B2馆 LG 有什么")).toEqual({ hall: "B2馆", level: "LG", unverifiedOnly: false });
     expect(parseHallHint("楼层未核的店有哪些")).toEqual({ hall: null, level: null, unverifiedOnly: true });
     expect(parseHallHint("有哪些咖啡")).toBeNull();
   });
