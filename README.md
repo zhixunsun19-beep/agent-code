@@ -4,7 +4,7 @@
 
 AI Agent 与物理世界的接口：为现实世界中的对象、地点和服务建立可发现、可交互、可执行的 AI Agent 入口。项目背景详见 `docs/PROJECT.md`。
 
-当前状态：**Phase 25 试点演示收口**（龙湖·北城天街，只连接不支付）。完整点餐/票务演示已归档：tag `archive/pre-chatbot-942e7cd`、分支 `archive/full-demo`。挂起：Phase 11 买票 / C22f / C21h。
+当前状态：**Phase 26 连接小加固**（龙湖·北城天街，只连接不支付）。完整点餐/票务演示已归档：tag `archive/pre-chatbot-942e7cd`、分支 `archive/full-demo`。挂起：Phase 11 买票 / C22f / C21h。floors preview token 仍以后再说。
 
 产品只连接**个人 Agent ↔ 商场 Agent**。聊天只查店、介绍店、指路；不代下单、订位、买票、付款。商家外链只用库里登记且过白名单的，不编造。
 
