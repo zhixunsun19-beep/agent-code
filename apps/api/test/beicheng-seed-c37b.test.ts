@@ -1,5 +1,5 @@
 /**
- * C37b：龙湖·北城天街 34 家种子。楼层未核写入 unit_number；无核实 URL。
+ * C37b / C38b：龙湖·北城天街 34 家种子。楼层未核写入 unit_number；仅补核表 6 条 https 可核验。
  */
 import path from "node:path";
 
@@ -62,11 +62,18 @@ describe("C37b：北城天街 34 家", () => {
       expect(row?.name).toBe(shop.name);
       expect(row?.mallId).toBe(ACTIVE);
       expect(row?.published).toBe(true);
-      expect(row?.url).toBeNull();
       expect(row?.unit).toBe(shop.unitNumber);
       expect(row?.floor ?? null).toBe(shop.floor);
+      const urls = (row?.entries ?? []).map((entry) => entry.url).filter(Boolean);
+      if (shop.verifiedUrl) {
+        expect(urls).toContain(shop.verifiedUrl);
+        expect(row?.entries?.some((entry) => entry.url === shop.verifiedUrl && entry.verified === true)).toBe(true);
+        expect(row?.url).toBe(shop.verifiedUrl);
+      } else {
+        expect(urls).toEqual([]);
+        expect(row?.url).toBeNull();
+      }
       for (const entry of row?.entries ?? []) {
-        expect(entry.url).toBeFalsy();
         expect(entry.search_hint.length).toBeGreaterThan(0);
       }
     }

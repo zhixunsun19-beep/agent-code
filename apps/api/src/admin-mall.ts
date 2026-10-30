@@ -61,6 +61,14 @@ export type MallMerchantView = {
   external_url: string | null;
   /** C27b：generic 店铺简介；餐厅/影院可空 */
   description: string;
+  /** C38b：手机入口（运营可粘贴已核验 https） */
+  mobile_entries?: Array<{
+    platform?: string;
+    label?: string;
+    search_hint?: string;
+    url?: string;
+    verified?: boolean;
+  }>;
 };
 
 function isOpeningHours(value: unknown): value is Record<string, string> {
@@ -107,6 +115,7 @@ const MERCHANT_COLUMNS = {
   genericName: genericMerchants.name,
   genericExternalUrl: genericMerchants.externalUrl,
   genericDescription: genericMerchants.description,
+  genericMobileEntries: genericMerchants.mobileEntries,
 };
 
 type MerchantRow = {
@@ -125,6 +134,7 @@ type MerchantRow = {
   genericName: string | null;
   genericExternalUrl: string | null;
   genericDescription: string | null;
+  genericMobileEntries?: unknown;
 };
 
 function toMerchantView(row: MerchantRow): MallMerchantView | null {
@@ -158,6 +168,9 @@ function toMerchantView(row: MerchantRow): MallMerchantView | null {
     avatar_url: row.avatarUrl,
     external_url: row.businessType === "generic" ? row.genericExternalUrl : null,
     description: row.businessType === "generic" ? (row.genericDescription ?? "") : "",
+    mobile_entries: row.businessType === "generic" && Array.isArray(row.genericMobileEntries)
+      ? row.genericMobileEntries
+      : undefined,
   };
 }
 

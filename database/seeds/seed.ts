@@ -507,7 +507,7 @@ function buildBeichengRows() {
       name: shop.name,
       address: BEICHENG_ADDRESS,
       description: shop.description,
-      externalUrl: null as string | null,
+      externalUrl: shop.verifiedUrl ?? (null as string | null),
       mobileEntries: beichengMobileEntries(shop),
       openingHours: BEICHENG_OPENING_HOURS,
       isOpen: true,

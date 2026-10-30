@@ -1,6 +1,7 @@
 /**
  * 手机入口域名白名单。API、个人页、聊天页共用这一份。
- * 只允许微信、抖音、美团、淘宝、天猫的 https。host 等于名单，或是其子域名。
+ * 微信/抖音/美团/淘宝/天猫 + Phase24 补核打开过的品牌官网/地图 https + 演示 host。
+ * host 等于名单，或是其子域名。无核实 URL 不编链接。
  */
 export const MINIAPP_DOMAIN_ALLOWLIST = [
   "weixin.qq.com",
@@ -11,6 +12,13 @@ export const MINIAPP_DOMAIN_ALLOWLIST = [
   "taobao.com",
   "tb.cn",
   "tmall.com",
+  /** C38b：补核表 6 条已打开 https 的注册域（不要扩到未打开的镜像站） */
+  "apple.com.cn",
+  "muji.com.cn",
+  "amap.com",
+  "harmay.com",
+  "alexanderwang.com",
+  "americanvintage-store.com",
 ] as const;
 
 function isPrivateOrLocalHost(hostname: string): boolean {

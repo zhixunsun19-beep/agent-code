@@ -116,6 +116,7 @@ export function validateMobileEntries(
     }
     if (row.verified === true) {
       if (!options.allowVerified) return { ok: false, error: "店主不能自行标记外链已核验" };
+      if (!entry.url) return { ok: false, error: "已核验必须带白名单 https，无核实 URL 不编链接" };
       entry.verified = true;
     } else {
       entry.verified = false;

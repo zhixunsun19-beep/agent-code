@@ -36,6 +36,7 @@ type Merchant = {
   avatar_url: string | null;
   external_url?: string | null;
   description?: string;
+  mobile_entries?: Array<{ url?: string; verified?: boolean; search_hint?: string }>;
 };
 
 const AVATAR_OPTIONS = ["餐厅", "影院", "商场", "其他"] as const;
@@ -142,6 +143,8 @@ export function MallBoard() {
         unit_number: string;
         tags: string;
         discoverable_in_mall: boolean;
+        mobile_url: string;
+        verified_link: boolean;
       }
     >
   >({});
@@ -195,6 +198,8 @@ export function MallBoard() {
         unit_number: row.unit_number ?? "",
         tags: (row.tags ?? []).join(", "),
         discoverable_in_mall: row.discoverable_in_mall,
+        mobile_url: row.mobile_entries?.find((entry) => entry.url)?.url ?? row.external_url ?? "",
+        verified_link: row.mobile_entries?.some((entry) => entry.verified === true) === true,
       };
     }
     setDrafts(next);
@@ -462,7 +467,47 @@ export function MallBoard() {
       .map((t) => t.trim())
       .filter(Boolean);
 
+    const merchantRow = merchants.find((row) => row.agent_id === agentId);
     try {
+      if (merchantRow?.business_type === "generic") {
+        const url = draft.mobile_url.trim();
+        const onboard = await fetch(`/api/admin/mall/shop-onboard/${agentId}`, {
+          method: "PATCH",
+          headers: {
+            Authorization: `Bearer ${token}`,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({
+            miniapp_url: url || null,
+            mobile_entries: url
+              ? [
+                  {
+                    platform: "app",
+                    label: "店铺外链",
+                    search_hint: merchantRow.shop_name,
+                    url,
+                    verified: draft.verified_link,
+                  },
+                ]
+              : [],
+          }),
+        });
+        if (onboard.status === 401) {
+          clearStoredToken();
+          setToken(null);
+          setAuthNeeded(true);
+          setErrorMessage("口令错误或已失效，请重新输入");
+          return;
+        }
+        if (onboard.status === 400) {
+          setErrorMessage("手机入口未过白名单。无核实 URL 不编链接。");
+          return;
+        }
+        if (!onboard.ok) {
+          setErrorMessage("保存手机入口失败");
+          return;
+        }
+      }
       const response = await fetch(`/api/admin/mall/merchants/${agentId}`, {
         method: "PATCH",
         headers: {
@@ -511,6 +556,8 @@ export function MallBoard() {
           unit_number: body.merchant.unit_number ?? "",
           tags: (body.merchant.tags ?? []).join(", "),
           discoverable_in_mall: body.merchant.discoverable_in_mall,
+          mobile_url: body.merchant.mobile_entries?.find((entry) => entry.url)?.url ?? body.merchant.external_url ?? "",
+          verified_link: body.merchant.mobile_entries?.some((entry) => entry.verified === true) === true,
         },
       }));
       setErrorMessage(null);
@@ -650,6 +697,8 @@ export function MallBoard() {
           unit_number: body.merchant.unit_number ?? "",
           tags: (body.merchant.tags ?? []).join(", "),
           discoverable_in_mall: body.merchant.discoverable_in_mall,
+          mobile_url: body.merchant.mobile_entries?.find((entry) => entry.url)?.url ?? body.merchant.external_url ?? "",
+          verified_link: body.merchant.mobile_entries?.some((entry) => entry.verified === true) === true,
         },
       }));
       setNewGenericName("");
@@ -1191,6 +1240,40 @@ export function MallBoard() {
                   />
                   商场内可发现
                 </label>
+                {merchant.business_type === "generic" ? (
+                  <div className="space-y-2 rounded border border-zinc-800 p-3">
+                    <p className="text-xs text-amber-200">无核实 URL 不编链接。只贴不勾「已核验」则顾客不可点。</p>
+                    <label className="flex flex-col gap-1 text-sm text-zinc-300">
+                      已核验手机入口（https）
+                      <input
+                        aria-label={`手机入口 ${merchant.shop_name}`}
+                        value={draft.mobile_url ?? ""}
+                        onChange={(event) =>
+                          setDrafts((prev) => ({
+                            ...prev,
+                            [merchant.agent_id]: { ...draft, mobile_url: event.target.value },
+                          }))
+                        }
+                        placeholder="https://…"
+                        className="rounded border border-zinc-700 bg-zinc-900 px-3 py-2 text-zinc-50"
+                      />
+                    </label>
+                    <label className="flex items-center gap-2 text-sm text-zinc-300">
+                      <input
+                        type="checkbox"
+                        aria-label={`外链已核验 ${merchant.shop_name}`}
+                        checked={draft.verified_link}
+                        onChange={(event) =>
+                          setDrafts((prev) => ({
+                            ...prev,
+                            [merchant.agent_id]: { ...draft, verified_link: event.target.checked },
+                          }))
+                        }
+                      />
+                      已核验（白名单 https 才可点）
+                    </label>
+                  </div>
+                ) : null}
                 <button
                   type="button"
                   onClick={() => void handleSaveMerchant(merchant.agent_id)}

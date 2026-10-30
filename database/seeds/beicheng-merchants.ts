@@ -25,6 +25,8 @@ export type BeichengShopSeed = {
   wechat?: string;
   meituan?: string;
   taobao?: string;
+  /** C38b：仅补核表里本轮打开过的 https；没有就不写 */
+  verifiedUrl?: string;
 };
 
 const HOURS = '10:00-22:00';
@@ -55,6 +57,7 @@ export const BEICHENG_SHOPS: BeichengShopSeed[] = [
     description: 'Apple Store，北城天街一层。想买请用手机搜官方入口，这里不代买。',
     wechat: 'Apple Store',
     meituan: 'Apple 北城天街',
+    verifiedUrl: 'https://www.apple.com.cn/retail/paradisewalkchongqing',
   },
   {
     n: 2,
@@ -68,6 +71,7 @@ export const BEICHENG_SHOPS: BeichengShopSeed[] = [
     wechat: 'MUJI',
     meituan: 'MUJI 北城天街',
     taobao: 'MUJI 无印良品旗舰',
+    verifiedUrl: 'https://www.muji.com.cn/cn/store/shoplist/500241',
   },
   {
     n: 3,
@@ -81,6 +85,7 @@ export const BEICHENG_SHOPS: BeichengShopSeed[] = [
     wechat: '掌上优衣库',
     meituan: '优衣库 北城天街',
     taobao: '优衣库官方旗舰店',
+    verifiedUrl: 'https://www.amap.com/place/B0FFFQZHFU',
   },
   {
     n: 4,
@@ -105,6 +110,7 @@ export const BEICHENG_SHOPS: BeichengShopSeed[] = [
     description: 'HARMAY 话梅，X馆 L1/L2。想买请用手机搜官方入口，这里不代买。',
     wechat: 'HARMAY',
     meituan: '话梅 北城天街',
+    verifiedUrl: 'https://www.harmay.com/zh/stores',
   },
   {
     n: 6,
@@ -142,6 +148,7 @@ export const BEICHENG_SHOPS: BeichengShopSeed[] = [
     description: 'alexander wang，X馆 LG-016/017。想买请用手机搜官方入口。',
     wechat: 'alexander wang',
     meituan: 'alexander wang 北城天街',
+    verifiedUrl: 'https://www.alexanderwang.com/sg-zh/stores/chongqingparadisewalk',
   },
   {
     n: 9,
@@ -374,6 +381,7 @@ export const BEICHENG_SHOPS: BeichengShopSeed[] = [
     description: 'American Vintage，X馆 LG-015。想买请用手机搜官方入口。',
     wechat: 'American Vintage',
     meituan: 'American Vintage 北城天街',
+    verifiedUrl: 'https://www.americanvintage-store.com/us/en/store?id=377',
   },
   {
     n: 28,
@@ -474,6 +482,15 @@ export function beichengAgentId(n: number): string {
 
 export function beichengMobileEntries(shop: BeichengShopSeed): MobileEntry[] {
   const rows: MobileEntry[] = [];
+  if (shop.verifiedUrl) {
+    rows.push({
+      platform: 'app',
+      label: '已核验门店页',
+      search_hint: shop.wechat || shop.name,
+      url: shop.verifiedUrl,
+      verified: true,
+    });
+  }
   if (shop.wechat) rows.push(entry('wechat_mp', `微信搜：${shop.wechat}`, shop.wechat));
   if (shop.meituan) rows.push(entry('meituan', `美团搜：${shop.meituan}`, shop.meituan));
   if (shop.taobao) rows.push(entry('taobao', `淘宝搜：${shop.taobao}`, shop.taobao));
