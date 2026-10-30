@@ -1628,6 +1628,42 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
     return plain(CLARIFY_REPLY, { needs_clarification: true }, [], []);
   }
 
+  // C40b：点名一家 +「怎么买」同义走规则层本店已核验入口，不进假模型、不因「链接」误调 ask_shop_agent
+  if (askedHowToBuy && targets.length === 1) {
+    const primary = targets[0] as DiscoverableMerchant;
+    const merchants = [toAskMerchant(primary, question)];
+    if (memoryOn) {
+      store.record(
+        clientId as string,
+        sessionId as string,
+        {
+          merchantIds: [primary.id],
+          tags: extractPreferenceTags(question, tagVocabulary),
+          category: detectCategory(primary.name) ?? detectCategory(primary.tags.join("")) ?? memory.category,
+          floorRange: null,
+        },
+        primary.id,
+        null,
+        [primary.id],
+      );
+    }
+    const hint = formatMobileGuidance(primary.mobile_entries ?? []);
+    const text = paint(
+      hint
+        ? `「${primary.name}」${hint}。想看详情可以点店卡。`
+        : `「${primary.name}」${NO_MOBILE_ENTRY_HINT}。想看详情可以点店卡。`,
+    );
+    return {
+      reply: text,
+      answer: text,
+      merchants,
+      followups: buildFollowups(question, merchants, detectCategory(`${primary.name}${primary.tags.join("")}`)),
+      rejected_tools: [],
+      resolved_merchant: { id: primary.id, name: primary.name },
+      ...echoSession,
+    };
+  }
+
   // 问「营业到几点」又没指哪家店：答商场自己的营业时间（库里的真数据）
   if (targets.length === 0 && askedHours && reference.kind === "none" && !questionCategory) {
     const hours = formatOpeningHours(mall?.openingHours ?? null);
