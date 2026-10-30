@@ -115,8 +115,8 @@ describe("C32g：问店失败不卡", () => {
     expect(text).toContain(SHOP_UNAVAILABLE_HINT);
     const blocks = body.message.parts[1]?.data?.compare_blocks ?? [];
     expect(blocks).toHaveLength(2);
-    expect(blocks.some((b) => b.name === "示例服装" && !b.unavailable)).toBe(true);
-    expect(blocks.some((b) => b.name === "示例首饰" && b.unavailable)).toBe(true);
+    expect(blocks.some((b) => b.name === "演示·示例服装" && !b.unavailable)).toBe(true);
+    expect(blocks.some((b) => b.name === "演示·示例首饰" && b.unavailable)).toBe(true);
 
     const logs = await db.select().from(externalCalls).where(eq(externalCalls.clientId, client.id));
     const shopSends = logs.filter(

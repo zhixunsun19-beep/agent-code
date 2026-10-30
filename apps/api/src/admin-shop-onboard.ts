@@ -194,7 +194,7 @@ export function validateOnboardInput(
     const norm = normalizeMiniappUrl(body.miniapp_url, MINIAPP_DOMAIN_ALLOWLIST);
     if (!norm.ok)
       errors.miniapp_url =
-        "链接不在允许范围：只能填微信、抖音、美团、淘宝官方的 https 链接";
+        "链接不在允许范围：只能填白名单 https（微信/美团/淘宝/抖音或已核验品牌官网）。无核实 URL 不编链接";
     else data.miniapp_url = norm.url;
   }
 
@@ -446,6 +446,7 @@ export function registerShopOnboardRoutes(scope: FastifyInstance, db: Db): void 
           isPublished: genericMerchants.isPublished,
           reviewStatus: genericMerchants.reviewStatus,
           name: genericMerchants.name,
+          mobileEntries: genericMerchants.mobileEntries,
         })
         .from(genericMerchants)
         .where(eq(genericMerchants.id, gid))
@@ -463,7 +464,21 @@ export function registerShopOnboardRoutes(scope: FastifyInstance, db: Db): void 
         if (d.description !== undefined) shopPatch.description = d.description;
         if (d.faq !== undefined) shopPatch.faq = d.faq;
         if (d.miniapp_url !== undefined) shopPatch.externalUrl = d.miniapp_url;
-        if (d.mobile_entries !== undefined) shopPatch.mobileEntries = d.mobile_entries;
+        if (d.mobile_entries !== undefined) {
+          if (request.mallAuth?.role === "shop") {
+            const prevVerified = new Set(
+              (current?.mobileEntries ?? [])
+                .filter((entry) => entry.verified === true && entry.url)
+                .map((entry) => entry.url as string),
+            );
+            shopPatch.mobileEntries = d.mobile_entries.map((entry) => ({
+              ...entry,
+              verified: Boolean(entry.url && prevVerified.has(entry.url)),
+            }));
+          } else {
+            shopPatch.mobileEntries = d.mobile_entries;
+          }
+        }
         else if (request.mallAuth?.role === "shop" && d.miniapp_url !== undefined) {
           shopPatch.mobileEntries = d.miniapp_url
             ? [

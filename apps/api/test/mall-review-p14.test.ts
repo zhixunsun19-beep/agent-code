@@ -212,7 +212,7 @@ describe("购买意图硬拒（餐厅/影城无外链，想买/想订）", () =>
 
   it("「想买」：有外链带外链，无外链说没找到；查询问法照常走模型", async () => {
     const c = await credential();
-    const [shop] = await db.select().from(genericMerchants).where(eq(genericMerchants.name, "示例服装"));
+    const [shop] = await db.select().from(genericMerchants).where(eq(genericMerchants.name, "演示·示例服装"));
     const linked = await askText(c.token, "示例服装的衣服我想买");
     expect(linked.reply).toContain("给你商家的小程序入口");
     expect(linked.reply).toContain(shop!.externalUrl!);
@@ -396,7 +396,7 @@ describe("拒绝话术：带商家小程序入口，不编造", () => {
 
   it("被拒的是有外链的店：回复里带出库里登记的那条外链", async () => {
     const c = await credential();
-    const [shop] = await db.select().from(genericMerchants).where(eq(genericMerchants.name, "示例服装"));
+    const [shop] = await db.select().from(genericMerchants).where(eq(genericMerchants.name, "演示·示例服装"));
     expect(shop?.externalUrl).toMatch(/^https?:\/\//);
     for (const q of ["帮我买示例服装的票", "帮我预定示例服装", "我想购买示例服装的裙子"]) {
       const { reply, merchants } = await askText(c.token, q);
@@ -410,7 +410,7 @@ describe("拒绝话术：带商家小程序入口，不编造", () => {
 
   it("追问式：先问到某家店，再说「那家帮我预定」→ 带出那家的外链", async () => {
     const c = await credential();
-    const [shop] = await db.select().from(genericMerchants).where(eq(genericMerchants.name, "示例服装"));
+    const [shop] = await db.select().from(genericMerchants).where(eq(genericMerchants.name, "演示·示例服装"));
     const first = await askText(c.token, "有没有安静的服装店");
     const second = await askText(c.token, "那家帮我预定", first.contextId);
     expect(second.reply).toContain("这个我这边不办理");
@@ -440,7 +440,7 @@ describe("拒绝话术：带商家小程序入口，不编造", () => {
 
   it("模型回复里声称「已帮你预定」被替换时，同样按被问到的店带外链", async () => {
     const c = await credential();
-    const [shop] = await db.select().from(genericMerchants).where(eq(genericMerchants.name, "示例服装"));
+    const [shop] = await db.select().from(genericMerchants).where(eq(genericMerchants.name, "演示·示例服装"));
     fake.script([{ content: "好的，已帮你预定了示例服装。" }]);
     const { reply } = await askText(c.token, "示例服装怎么样");
     expect(reply).not.toContain("已帮你预定");

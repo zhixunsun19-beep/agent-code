@@ -99,8 +99,8 @@ describe("C27b：generic 种子与 Card", () => {
       merchants?: Array<{ name: string; type: string }>;
     };
     const merchants = card.merchants ?? [];
-    expect(merchants.some((m) => m.name === "示例服装" && m.type === "generic")).toBe(true);
-    expect(merchants.some((m) => m.name === "示例首饰" && m.type === "generic")).toBe(true);
+    expect(merchants.some((m) => m.name === "演示·示例服装" && m.type === "generic")).toBe(true);
+    expect(merchants.some((m) => m.name === "演示·示例首饰" && m.type === "generic")).toBe(true);
   });
 
   it("generic Card 能力为 get_profile / list_links / ask（全部只读）", async () => {
@@ -136,9 +136,9 @@ describe("C27b：只读能力与类型隔离", () => {
       tags: string[];
       external_url: string | null;
     };
-    expect(body.name).toBe("示例服装");
+    expect(body.name).toBe("演示·示例服装");
     expect(body.tags).toContain("服装");
-    expect(body.external_url).toBe("https://mp.weixin.qq.com/demo-clothing");
+    expect(body.external_url).toBe("https://example.com/demo/clothing");
   });
 
   it("对 generic 调餐厅写能力 → 404", async () => {

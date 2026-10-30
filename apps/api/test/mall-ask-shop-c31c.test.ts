@@ -99,7 +99,7 @@ describe("C31c：asked_shops 与安全回复", () => {
     const text = body.message.parts[0]?.text ?? "";
     const data = body.message.parts[1]?.data;
     expect(data?.asked_shops?.length).toBe(2);
-    expect(data?.asked_shops?.map((s) => s.name).sort()).toEqual(["示例服装", "示例首饰"]);
+    expect(data?.asked_shops?.map((s) => s.name).sort()).toEqual(["演示·示例服装", "演示·示例首饰"]);
     expect(data?.asked_shop).toBeUndefined();
     expect(text).toMatch(/示例服装/);
     expect(text).toMatch(/示例首饰/);
@@ -129,8 +129,8 @@ describe("C31c：asked_shops 与安全回复", () => {
       },
     });
     const data = (second.json() as SendBody).message.parts[1]?.data;
-    expect(data?.asked_shop?.name).toBe("示例服装");
-    expect(data?.asked_shops).toEqual([{ id: data!.asked_shop!.id, name: "示例服装" }]);
+    expect(data?.asked_shop?.name).toBe("演示·示例服装");
+    expect(data?.asked_shops).toEqual([{ id: data!.asked_shop!.id, name: "演示·示例服装" }]);
   });
 
   it("sanitizeMallReply 剥掉 javascript: / data:", () => {

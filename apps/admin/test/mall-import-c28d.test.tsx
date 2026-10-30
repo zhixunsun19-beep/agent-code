@@ -96,7 +96,19 @@ describe("C28d：后台批量导入界面", () => {
     render(<MallBoard />);
     const section = await screen.findByTestId("import-section");
     expect(section.textContent).toContain("一次最多 100 行");
-    expect(section.textContent).toContain("不会改已有的餐厅、影院或店");
+    expect(section.textContent).toContain("不会改已有的餐厅、影院");
+    expect(section.textContent).toContain("只改楼层");
     expect(section.textContent).not.toMatch(/Agent/);
+  });
+
+  it("C38a：勾选只改楼层后预览带 mode=floors", async () => {
+    const { MallBoard } = await import("../src/components/MallBoard");
+    render(<MallBoard />);
+    const textarea = (await screen.findByLabelText("批量导入内容")) as HTMLTextAreaElement;
+    fireEvent.change(textarea, { target: { value: "店名\t楼层\nCOACH（旗舰店）\t2" } });
+    fireEvent.click(await screen.findByTestId("import-floors-only"));
+    fireEvent.click(screen.getByRole("button", { name: "预览" }));
+    await waitFor(() => expect(calls[0]?.url).toContain("/import/preview"));
+    expect((calls[0]?.body as { mode: string }).mode).toBe("floors");
   });
 });

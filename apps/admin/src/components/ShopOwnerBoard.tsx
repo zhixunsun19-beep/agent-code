@@ -20,6 +20,10 @@ export function ShopOwnerBoard() {
     const res = await fetch("/api/admin/mall/shop/me", {
       headers: { authorization: `Bearer ${next}` },
     });
+    if (res.status === 429) {
+      setError("尝试太多次，请稍后再试。");
+      return;
+    }
     if (res.status === 401 || res.status === 403) {
       setError("店主口令不对，或这不是店主入口。");
       return;
@@ -83,7 +87,21 @@ export function ShopOwnerBoard() {
           退出店主
         </button>
       </div>
-      <ShopOnboardForm token={token} role="shop" initialShop={shop} />
+      <ShopOnboardForm
+        token={token}
+        role="shop"
+        initialShop={shop}
+        onChanged={() => {
+          void (async () => {
+            const res = await fetch("/api/admin/mall/shop/me", {
+              headers: { authorization: `Bearer ${token}` },
+            });
+            if (!res.ok) return;
+            const body = (await res.json()) as { shop: OnboardShop };
+            setShop(body.shop);
+          })();
+        }}
+      />
     </main>
   );
 }

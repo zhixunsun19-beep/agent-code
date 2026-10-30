@@ -139,6 +139,9 @@ describe("C33b 攻击：链接白名单", () => {
     "https://i.meituan.com/shop/1",
     "https://item.taobao.com/item.htm?id=1",
     "https://m.tb.cn/h.abc",
+    "https://www.apple.com.cn/retail/paradisewalkchongqing",
+    "https://www.amap.com/place/B0FFFQZHFU",
+    "https://example.com/demo/clothing",
   ];
   it.each(bad)("拒绝 %s", (url) => {
     expect(isAllowlistedMiniappUrl(url, MINIAPP_DOMAIN_ALLOWLIST)).toBe(false);

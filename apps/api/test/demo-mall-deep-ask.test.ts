@@ -97,7 +97,7 @@ describe("C32e：demo:mall-deep-ask", () => {
       expect(result.namedQa).toHaveLength(3);
       expect(result.compareBlocks.length).toBeGreaterThanOrEqual(2);
       expect(result.timeoutReply).toContain(SHOP_UNAVAILABLE_HINT);
-      expect(result.ordinalShop?.name).toBe("示例首饰");
+      expect(result.ordinalShop?.name).toBe("演示·示例首饰");
       expect(result.buyRejectReply).toContain("这个我这边不办理");
     } finally {
       await app.close();

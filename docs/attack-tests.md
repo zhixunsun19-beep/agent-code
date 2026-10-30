@@ -286,3 +286,22 @@
 | 脚本 | 测试 |
 |---|---|
 | `pnpm demo:mall-deep-ask` | `apps/api/test/demo-mall-deep-ask.test.ts` |
+
+## Phase 24（真商场试点加固 C38a–g）
+
+全程只连接，不支付。下列随 `pnpm test` 进 CI。
+
+| 场景 | 测试文件 | 说明 |
+|---|---|---|
+| 运营单改 / 批量改楼层 | `floor-ops-c38a.test.ts` | 未核可回滚；不静默覆盖简介 |
+| 粘贴已核验 https；店主不能 verified | `verified-url-c38b.test.ts` | 补核 6 条；http / 白名单外拒绝 |
+| 店主 / 运营口令失败限速 | `auth-fail-c38c.test.ts` | 连错 N 次后第 N+1 次 429，体与 401 相同 |
+| 0046 占位商场名 | `mall-name-c38d.test.ts` | 只剩龙湖·北城天街 |
+| 演示服装 / 首饰 example.com | `demo-entries-c38e.test.ts` | 店名带演示；实店不编假 deep link |
+| 审店驳回原因店主可见 | `demo-pilot-review.test.ts` | `pnpm demo:pilot-review` |
+| 口令限速；伪造 verified；改他店；脏 url；未发布；假核验 | `phase24-attack-c38g.test.ts` | 收口攻击 |
+| 评测 44 题 | `mall-eval-c28e.test.ts` | 北城天街题面；演示店单独出题 |
+
+| 脚本 | 测试 |
+|---|---|
+| `pnpm demo:pilot-harden` | `apps/api/test/demo-pilot-harden.test.ts` |

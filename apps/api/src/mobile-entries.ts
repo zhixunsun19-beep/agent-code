@@ -116,6 +116,7 @@ export function validateMobileEntries(
     }
     if (row.verified === true) {
       if (!options.allowVerified) return { ok: false, error: "店主不能自行标记外链已核验" };
+      if (!entry.url) return { ok: false, error: "已核验必须带白名单 https，无核实 URL 不编链接" };
       entry.verified = true;
     } else {
       entry.verified = false;
@@ -197,7 +198,18 @@ export function clickableShopUrl(entries: MobileEntry[]): string | null {
 export function entryPlainText(entry: MobileEntry): string {
   const url = clickableEntryUrl(entry);
   if (url) {
-    return `${entry.label}：${url}`;
+    let host = "";
+    try {
+      host = new URL(url).hostname.toLowerCase();
+    } catch {
+      host = "";
+    }
+    const demo =
+      host === "example.com" ||
+      host.endsWith(".example.com") ||
+      /演示|demo/i.test(entry.label) ||
+      /演示|demo/i.test(entry.search_hint);
+    return demo ? `${entry.label}：${url}（演示链接，非真实下单）` : `${entry.label}：${url}`;
   }
   if (entry.label) return entry.label;
   return `请打开${platformSpoken(entry.platform)}搜：${entry.search_hint}`;

@@ -8,6 +8,7 @@ import { createAgentActivityTracker, type AgentActivityTracker } from "./agent-a
 import { registerMessageSendRoute } from "./a2a-message";
 import { registerAgentStatusRoutes } from "./agent-status";
 import { registerAdminRoutes } from "./admin";
+import type { AuthFailLimiter } from "./auth-fail-limit";
 import { registerAgentCardRoutes } from "./agent-card";
 import { registerPersonalRoutes } from "./personal/routes";
 import { registerCodeRoutes } from "./codes";
@@ -28,6 +29,9 @@ export type BuildAppOptions = {
   adminToken?: string;
   /** 商场运营口令；空则与 adminToken 相同策略（只认 adminToken） */
   mallOpsToken?: string;
+  /** C38c：口令失败限速器（测试可注入短窗） */
+  authFailLimiter?: AuthFailLimiter;
+  authFailKeyPrefix?: string;
   webBaseUrl?: string;
   /** Agent Card 里写的 API 根；默认 http://localhost:4000 */
   apiBaseUrl?: string;
@@ -128,6 +132,8 @@ export function buildApp(options: BuildAppOptions = {}) {
       adminToken: options.adminToken ?? "",
       mallOpsToken: options.mallOpsToken ?? "",
       webBaseUrl: options.webBaseUrl ?? DEFAULT_WEB_BASE_URL,
+      authFailLimiter: options.authFailLimiter,
+      authFailKeyPrefix: options.authFailKeyPrefix,
     });
 
     // 公开接口，不挂在 /api/admin 下面

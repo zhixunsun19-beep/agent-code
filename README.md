@@ -47,7 +47,7 @@ pnpm dev
 
 门店 Agent Card / 对外能力接口说明见 [`docs/agent-card.md`](docs/agent-card.md)；攻击用例对照见 [`docs/attack-tests.md`](docs/attack-tests.md)。
 
-评测：`pnpm eval:mall`（40 题）；`pnpm eval:memory --fake`（CI 假向量，不下载模型）。真实向量：`EMBEDDING_PROVIDER=transformers pnpm eval:memory`（本地 bge-small-zh，512 维 fp32）。华新三层演示：`pnpm demo:huaxin-floors`。
+评测：`pnpm eval:mall`（44 题）；`pnpm eval:memory --fake`（CI 假向量，不下载模型）。真实向量：`EMBEDDING_PROVIDER=transformers pnpm eval:memory`（本地 bge-small-zh，512 维 fp32）。华新三层演示：`pnpm demo:huaxin-floors`。试点加固演示：`pnpm demo:pilot-harden`。
 
 ## 数据库迁移与种子
 

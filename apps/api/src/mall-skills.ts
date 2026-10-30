@@ -1220,6 +1220,7 @@ function formatOpeningHours(hours: Record<string, string> | null): string | null
 
 function floorLabel(merchant: DiscoverableMerchant): string {
   if (merchant.floor === null) {
+    if (merchant.unit_number) return `楼层未核（${merchant.unit_number}）`;
     return "楼层没登记";
   }
   const unit = merchant.unit_number ? `（铺位 ${merchant.unit_number}）` : "";
@@ -1418,11 +1419,14 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
         const qa = block.answers.map((item) => `${item.question}：${item.answer}`).join("；");
         return `「${block.name}」${qa}`;
       });
-    const text = sanitizeMallReply(
+    let text = sanitizeMallReply(
       okAsked.length === 0
         ? `${missLine || "这几家薄店这次没答上来。"}`
         : `对比了 ${okAsked.length} 家薄店（同进程只读问答，不是浏览器直连店家）。${lines.join("。")}。${missLine}${difference}`,
     );
+    if (claimsWriteAction(text)) {
+      text = buildWriteRefusal(asked.map((shop) => byIdEarly.get(shop.id)).filter((m): m is DiscoverableMerchant => Boolean(m)));
+    }
     const merchants = asked.map((shop) => {
       const raw = byIdEarly.get(shop.id);
       const card = raw

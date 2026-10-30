@@ -119,9 +119,9 @@ describe("C32a：点名识别", () => {
       };
     };
     const data = body.message.parts[1]?.data;
-    expect(data?.asked_shop?.name).toBe("示例首饰");
+    expect(data?.asked_shop?.name).toBe("演示·示例首饰");
     expect(data?.asked_shops).toHaveLength(1);
-    expect(data?.asked_shops?.[0]?.name).toBe("示例首饰");
+    expect(data?.asked_shops?.[0]?.name).toBe("演示·示例首饰");
 
     const logs = await db.select().from(externalCalls).where(eq(externalCalls.clientId, client.id));
     const shopSends = logs.filter(
@@ -148,7 +148,7 @@ describe("C32a：点名识别", () => {
         message: { parts: Array<{ data?: { asked_shops?: Array<{ name: string }> } }> };
       }
     ).message.parts[1]?.data;
-    expect(data?.asked_shops?.map((s) => s.name).sort()).toEqual(["示例服装", "示例首饰"]);
+    expect(data?.asked_shops?.map((s) => s.name).sort()).toEqual(["演示·示例服装", "演示·示例首饰"]);
     const logs = await db.select().from(externalCalls).where(eq(externalCalls.clientId, client.id));
     const shopSends = logs.filter(
       (r) =>

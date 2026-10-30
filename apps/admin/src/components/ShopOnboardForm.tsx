@@ -299,8 +299,8 @@ export function ShopOnboardForm({
       </h2>
       <p className="text-xs text-zinc-500">
         {role === "shop"
-          ? "保存资料不会上架。点「提交审核」后状态为待审；通过或驳回由商场运营处理。小程序链接只能填微信、抖音、美团、淘宝官方的 https 链接。"
-          : "保存只建草稿，不等于上架。店主入口提交后，请到待审列表通过或驳回。本页「上架」仅运营直通。小程序链接只能填微信、抖音、美团、淘宝官方的 https 链接。"}
+          ? "保存资料不会上架。点「提交审核」后状态为待审；通过或驳回由商场运营处理。无核实 URL 不编链接；只能填白名单 https。"
+          : "保存只建草稿，不等于上架。店主入口提交后，请到待审列表通过或驳回。本页「上架」仅运营直通。无核实 URL 不编链接；只能填白名单 https。"}
       </p>
       <form onSubmit={handleSave} className="space-y-3" noValidate>
         <div className="grid gap-2 sm:grid-cols-2">
@@ -350,7 +350,7 @@ export function ShopOnboardForm({
               checked={verifiedLink}
               onChange={(event) => setVerifiedLink(event.target.checked)}
             />
-            外链已核验（未勾选时顾客端不可点）
+            外链已核验（须白名单 https；未勾选时顾客端不可点）
           </label>
         ) : (
           <p className="text-xs text-zinc-500">外链是否可点由商场运营核验，店主不能自己勾选。</p>
@@ -451,6 +451,11 @@ export function ShopOnboardForm({
             <span className="text-sm text-zinc-300" data-testid="onboard-status">
               状态：{shop.status_label}
             </span>
+          ) : null}
+          {shop?.review_status === "rejected" && shop.rejection_reason ? (
+            <p className="text-sm text-rose-300" data-testid="rejection-reason">
+              驳回原因：{shop.rejection_reason}。改完可再提交审核。
+            </p>
           ) : null}
         </div>
         {hasLocalErrors ? (

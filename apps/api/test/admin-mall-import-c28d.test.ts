@@ -212,12 +212,12 @@ describe("C28d：预览 → 确认", () => {
   });
 
   it("不能借导入改已有店：同名餐厅 / 影院被拒；已有 generic 不被覆盖", async () => {
-    const [clothing] = await db.select().from(genericMerchants).where(eq(genericMerchants.name, "示例服装"));
+    const [clothing] = await db.select().from(genericMerchants).where(eq(genericMerchants.name, "演示·示例服装"));
     const text = [
       "店名\t楼层\t标签\t简介\t外链",
       "川味小馆\t9\t改了\t被篡改的简介\thttps://mp.weixin.qq.com/evil",
       "示例影城（演示用）\t9\t改了\t被篡改的简介\thttps://mp.weixin.qq.com/evil",
-      "示例服装\t9\t改了\t被篡改的简介\thttps://mp.weixin.qq.com/evil",
+      "演示·示例服装\t9\t改了\t被篡改的简介\thttps://mp.weixin.qq.com/evil",
     ].join("\n");
     const response = await post("confirm", { text });
     const body = response.json() as { summary: { created: number; exists: number; error: number } };
