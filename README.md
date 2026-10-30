@@ -4,7 +4,7 @@
 
 AI Agent 与物理世界的接口：为现实世界中的对象、地点和服务建立可发现、可交互、可执行的 AI Agent 入口。项目背景详见 `docs/PROJECT.md`。
 
-当前状态：**Phase 20 chatbot 底子与逛店记忆**（路线 B）。完整点餐/票务演示已归档：tag `archive/pre-chatbot-942e7cd`、分支 `archive/full-demo`。
+当前状态：**Phase 25 试点演示收口**（龙湖·北城天街，只连接不支付）。完整点餐/票务演示已归档：tag `archive/pre-chatbot-942e7cd`、分支 `archive/full-demo`。挂起：Phase 11 买票 / C22f / C21h。
 
 产品只连接**个人 Agent ↔ 商场 Agent**。聊天只查店、介绍店、指路；不代下单、订位、买票、付款。商家外链只用库里登记且过白名单的，不编造。
 
@@ -63,7 +63,7 @@ pnpm demo:beicheng
 2. 问店：`Apple 重庆北城天街在几楼` → 应看到 L1
 3. 入口：`帮我下单Apple 重庆北城天街` → 应拒绝代买，并给出补核表 https://www.apple.com.cn/retail/paradisewalkchongqing
 
-本地跟抄：`pnpm dev` 后开 3002；API 4000；运营审店 3001；匿名聊天 3003。CI 也跑 `pnpm demo:beicheng`。
+本地跟抄：`pnpm dev` 后开 3002；API 4000；运营审店 3001；匿名聊天 3003。CI 也跑 `pnpm demo:beicheng`。评测 `pnpm eval:mall` 现为 53 题。无支付/预约/下单新接口。
 
 ### 审店烟雾（与 `pnpm demo:pilot-review` 同一步）
 

@@ -1910,19 +1910,12 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
     !modelClaimsWrite &&
     catalogAsk &&
     merchants.length > 0 &&
-    (!merchants.some((m) => clean.includes(m.name)) || Boolean(hallHint)) &&
+    !merchants.some((m) => clean.includes(m.name)) &&
+    !hallHint &&
     (options.fabricationGuard !== false || quotedFabrication.length === 0)
   ) {
     const names = merchants.map((m) => `「${m.name}」`).join("、");
-    if (hallHint?.unverifiedOnly) {
-      clean = paint(`楼层未核的店包括：${names}。层号还没核到，我不猜。`);
-    } else if (hallHint) {
-      clean = paint(
-        `我在「${mallName}」查到这些店：${merchants.map((m) => `「${m.name}」${floorLabel(m)}`).join("、")}。`,
-      );
-    } else {
-      clean = paint(`我在「${mallName}」查到这些店：${names}。`);
-    }
+    clean = paint(`我在「${mallName}」查到这些店：${names}。`);
   }
   // 回复校验：不能声称已下单付款；不能提到不存在的店。目录改写不能盖掉模型的下单声称。
   if (modelClaimsWrite || claimsWriteAction(clean)) {
