@@ -452,6 +452,11 @@ export function ShopOnboardForm({
               状态：{shop.status_label}
             </span>
           ) : null}
+          {shop?.review_status === "rejected" && shop.rejection_reason ? (
+            <p className="text-sm text-rose-300" data-testid="rejection-reason">
+              驳回原因：{shop.rejection_reason}。改完可再提交审核。
+            </p>
+          ) : null}
         </div>
         {hasLocalErrors ? (
           <p className="text-sm text-rose-400" data-testid="onboard-too-long">

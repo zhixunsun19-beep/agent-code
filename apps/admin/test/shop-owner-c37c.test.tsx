@@ -22,6 +22,8 @@ describe("C37c：3001 店主 / 运营入口分开", () => {
     expect(form).toContain("开通-外链已核验");
     expect(form).toContain("无核实 URL 不编链接");
     expect(form).toContain("提交审核");
+    expect(form).toContain("rejection-reason");
+    expect(form).toContain("驳回原因");
     expect(form).not.toContain('role === "shop" && shop.is_published');
   });
 

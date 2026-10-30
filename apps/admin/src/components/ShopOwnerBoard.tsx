@@ -87,7 +87,21 @@ export function ShopOwnerBoard() {
           退出店主
         </button>
       </div>
-      <ShopOnboardForm token={token} role="shop" initialShop={shop} />
+      <ShopOnboardForm
+        token={token}
+        role="shop"
+        initialShop={shop}
+        onChanged={() => {
+          void (async () => {
+            const res = await fetch("/api/admin/mall/shop/me", {
+              headers: { authorization: `Bearer ${token}` },
+            });
+            if (!res.ok) return;
+            const body = (await res.json()) as { shop: OnboardShop };
+            setShop(body.shop);
+          })();
+        }}
+      />
     </main>
   );
 }
