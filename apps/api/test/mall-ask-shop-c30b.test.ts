@@ -86,9 +86,9 @@ describe("C30b：ask_shop_agent", () => {
       external_url: string | null;
     };
     expect(body.ok).toBe(true);
-    expect(body.shop_name).toBe("示例服装");
+    expect(body.shop_name).toBe("演示·示例服装");
     expect(body.shop_reply).toContain("示例服装");
-    expect(body.external_url).toBe("https://mp.weixin.qq.com/demo-clothing");
+    expect(body.external_url).toBe("https://example.com/demo/clothing");
     expect(JSON.stringify(body)).not.toContain(client.token);
     expect(JSON.stringify(body)).not.toMatch(/ac_ext_/);
 

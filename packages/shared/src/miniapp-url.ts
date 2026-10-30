@@ -19,6 +19,8 @@ export const MINIAPP_DOMAIN_ALLOWLIST = [
   "harmay.com",
   "alexanderwang.com",
   "americanvintage-store.com",
+  /** C38e：演示假链专用，禁止拿来冒充实店 deep link */
+  "example.com",
 ] as const;
 
 function isPrivateOrLocalHost(hostname: string): boolean {

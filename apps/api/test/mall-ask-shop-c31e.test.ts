@@ -94,14 +94,14 @@ describe("C31e：同会话再问同一家薄店", () => {
     const ctx = "c31e-ctx-reask-01";
     const first = await send(client.token, "示例服装简介是什么", ctx);
     expect(first.statusCode).toBe(200);
-    expect((first.json() as SendBody).message.parts[1]?.data?.asked_shop?.name).toBe("示例服装");
+    expect((first.json() as SendBody).message.parts[1]?.data?.asked_shop?.name).toBe("演示·示例服装");
 
     fake.script([]);
     const second = await send(client.token, "那家几点关门", ctx);
     expect(second.statusCode).toBe(200);
     const data = (second.json() as SendBody).message.parts[1]?.data;
-    expect(data?.asked_shop?.name).toBe("示例服装");
-    expect(data?.asked_shops).toEqual([{ id: CLOTHING_AGENT_ID, name: "示例服装" }]);
+    expect(data?.asked_shop?.name).toBe("演示·示例服装");
+    expect(data?.asked_shops).toEqual([{ id: CLOTHING_AGENT_ID, name: "演示·示例服装" }]);
 
     const logs = await db.select().from(externalCalls).where(eq(externalCalls.clientId, client.id));
     const clothingAsks = logs.filter(
@@ -122,7 +122,7 @@ describe("C31e：同会话再问同一家薄店", () => {
     const follow = await send(client.token, "示例首饰小程序呢", ctx);
     expect(follow.statusCode).toBe(200);
     const data = (follow.json() as SendBody).message.parts[1]?.data;
-    expect(data?.asked_shop?.name).toBe("示例首饰");
+    expect(data?.asked_shop?.name).toBe("演示·示例首饰");
     const logs = await db.select().from(externalCalls).where(eq(externalCalls.clientId, client.id));
     expect(
       logs.filter(
@@ -143,7 +143,7 @@ describe("C31e：同会话再问同一家薄店", () => {
     const compare = await send(client.token, "对比一下这两家谁有小程序", ctx);
     const shops = (compare.json() as SendBody).message.parts[1]?.data?.asked_shops ?? [];
     expect(shops.length).toBe(2);
-    expect(shops.map((s) => s.name)).toContain("示例服装");
+    expect(shops.map((s) => s.name)).toContain("演示·示例服装");
   });
 
   it("买订硬拒不变；餐厅不走店家 message:send", async () => {

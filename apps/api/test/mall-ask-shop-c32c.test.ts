@@ -110,7 +110,7 @@ describe("C32c：指代更稳", () => {
     const follow = await send(client.token, "第二家能刻字吗", ctx);
     expect(follow.statusCode).toBe(200);
     const data = (follow.json() as SendBody).message.parts[1]?.data;
-    expect(data?.asked_shop?.name).toBe("示例首饰");
+    expect(data?.asked_shop?.name).toBe("演示·示例首饰");
     expect(data?.resolved_merchant?.id).toBe(JEWELRY_AGENT_ID);
     const logs = await db.select().from(externalCalls).where(eq(externalCalls.clientId, client.id));
     const jewelryAsks = logs.filter(

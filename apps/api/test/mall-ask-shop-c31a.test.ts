@@ -135,7 +135,7 @@ describe("C31a：单轮问店上限 3", () => {
         message: { parts: Array<{ text?: string; data?: { asked_shop?: { name: string } } }> };
       }
     ).message.parts[1]?.data;
-    expect(data?.asked_shop?.name).toBe("示例服装");
+    expect(data?.asked_shop?.name).toBe("演示·示例服装");
 
     const logs = await db.select().from(externalCalls).where(eq(externalCalls.clientId, client.id));
     const shopSends = logs.filter(

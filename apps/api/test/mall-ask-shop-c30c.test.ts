@@ -110,10 +110,10 @@ describe("C30c：追问薄店走 ask_shop_agent", () => {
     const body = second.json() as SendBody;
     const text = body.message.parts[0]?.text ?? "";
     const data = body.message.parts[1]?.data;
-    expect(data?.asked_shop?.name).toBe("示例服装");
+    expect(data?.asked_shop?.name).toBe("演示·示例服装");
     expect(text).toContain("示例服装");
-    expect(text).toContain("https://mp.weixin.qq.com/demo-clothing");
-    expect(data?.merchants?.[0]?.external_url).toBe("https://mp.weixin.qq.com/demo-clothing");
+    expect(text).toContain("https://example.com/demo/clothing");
+    expect(data?.merchants?.[0]?.external_url).toBe("https://example.com/demo/clothing");
 
     const logs = await db.select().from(externalCalls).where(eq(externalCalls.clientId, client.id));
     const mallRow = logs

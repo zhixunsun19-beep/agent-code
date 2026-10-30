@@ -60,7 +60,7 @@ describe("C33f：demo:shop-onboard", () => {
       expect(result.hoursReply).toContain("22:00");
       expect(result.deliveryAnswer).toBe("不外送");
       expect(result.memberAnswer).toBe("店家没提到");
-      expect(result.compareShopNames).toEqual(expect.arrayContaining(["演示茶饮店", "示例服装"]));
+      expect(result.compareShopNames).toEqual(expect.arrayContaining(["演示茶饮店", "演示·示例服装"]));
       expect(result.buyReply).toMatch(/不办理/);
       expect(result.buyReply).toContain("https://mp.weixin.qq.com/s/demo-tea");
       expect(result.afterUnpublishReply).toContain("没找到这家店");

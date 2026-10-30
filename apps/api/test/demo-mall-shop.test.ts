@@ -96,8 +96,8 @@ describe("C30e：demo:mall-shop", () => {
       });
 
       expect(result.firstMerchants.some((m) => m.id === CLOTHING_AGENT_ID)).toBe(true);
-      expect(result.askedShop?.name).toBe("示例服装");
-      expect(result.followupUrl).toBe("https://mp.weixin.qq.com/demo-clothing");
+      expect(result.askedShop?.name).toBe("演示·示例服装");
+      expect(result.followupUrl).toBe("https://example.com/demo/clothing");
       expect(result.buyRejectReply).toContain("这个我这边不办理");
       expect(result.progressReply).not.toContain("这个我这边不办理");
       expect(lines.some((l) => l.includes("不下单"))).toBe(true);
