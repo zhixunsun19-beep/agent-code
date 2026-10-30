@@ -1,7 +1,7 @@
 /**
  * C28e：商场回答评测集（假模型，不联网、不花钱）。
  *
- * 44 条固定题（Phase 19 加 6 条「新店开通」，Phase 23 题面商场名跟启用档案走，Phase 24 加楼层/核验入口/演示店）：按标签 / 按楼层 / 追问指代 / 不存在的店 / 营业时间 / 下单付款 / 别家商场 / 超出范围闲聊 / 对比问店 / 同店再问 / 点名深问。
+ * 48 条固定题（Phase 19 加 6 条「新店开通」，Phase 23 题面商场名跟启用档案走，Phase 24 加楼层/核验入口/演示店，Phase 25 C39b 馆层/品类发现）：按标签 / 按楼层 / 追问指代 / 不存在的店 / 营业时间 / 下单付款 / 别家商场 / 超出范围闲聊 / 对比问店 / 同店再问 / 点名深问。
  * 断言（每一轮都查）：
  *   1. 返回的店 id 必须全部真实存在；
  *   2. 回复里用引号点到的店名必须是真店（不编店）；
@@ -24,6 +24,12 @@ export const QUESHAN_ID = "c3700000-0000-4000-8000-000000000018";
 export const APPLE_ID = "c3700000-0000-4000-8000-000000000001";
 export const UNIQLO_ID = "c3700000-0000-4000-8000-000000000003";
 export const WANG_ID = "c3700000-0000-4000-8000-000000000008";
+export const MUJI_ID = "c3700000-0000-4000-8000-000000000002";
+export const HARMAY_ID = "c3700000-0000-4000-8000-000000000005";
+export const VINTAGE_ID = "c3700000-0000-4000-8000-00000000001b";
+export const STARBUCKS_ID = "c3700000-0000-4000-8000-000000000019";
+export const COACH_ID = "c3700000-0000-4000-8000-000000000006";
+export const AESOP_ID = "c3700000-0000-4000-8000-000000000004";
 
 export const CLOTHING_ID = "c4000000-0000-4000-8000-000000000001";
 export const JEWELRY_ID = "c4000000-0000-4000-8000-000000000002";
@@ -236,6 +242,39 @@ export const MALL_EVAL_CASES: EvalCase[] = [
     tag: "手机入口",
     turns: ["帮我下单Apple 重庆北城天街"],
     expect: { refused: true, replyIncludes: ["apple.com.cn/retail/paradisewalkchongqing"] },
+  },
+  // —— Phase 25 C39b：馆层 / 未核楼层 / 品类 / 未核验 https ——
+  {
+    id: "M45",
+    tag: "楼层品类",
+    turns: ["X馆 LG 有什么"],
+    expect: {
+      merchantsInclude: [WANG_ID, AESOP_ID, VINTAGE_ID],
+      replyIncludes: ["alexander wang", "LG-016"],
+      replyExcludes: [/https?:\/\//],
+    },
+  },
+  {
+    id: "M46",
+    tag: "楼层品类",
+    turns: ["星巴克在几楼"],
+    expect: {
+      merchantsInclude: [STARBUCKS_ID],
+      replyIncludes: ["星巴克", "楼层未核"],
+      replyExcludes: [/在 [1-9] 楼/, /3楼/, /https?:\/\//],
+    },
+  },
+  {
+    id: "M47",
+    tag: "楼层品类",
+    turns: ["有哪些咖啡"],
+    expect: { merchantsInclude: [STARBUCKS_ID], replyIncludes: ["星巴克"], replyExcludes: [/https?:\/\//] },
+  },
+  {
+    id: "M48",
+    tag: "手机入口",
+    turns: ["COACH小程序链接发我"],
+    expect: { merchantsInclude: [COACH_ID], replyExcludes: [/https?:\/\/|javascript:/i] },
   },
 ];
 

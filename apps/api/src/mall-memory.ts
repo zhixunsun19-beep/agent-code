@@ -166,6 +166,7 @@ const CATEGORY_WORDS: Array<{ words: string[]; category: string }> = [
   { words: ["茶饮", "奶茶", "果茶"], category: "茶饮" },
   { words: ["美妆", "化妆品", "口红", "护肤"], category: "美妆" },
   { words: ["数码", "手机", "耳机", "电脑"], category: "数码" },
+  { words: ["咖啡"], category: "咖啡" },
 ];
 
 /** 固定偏好词（不一定是店标签，但常见） */
@@ -235,6 +236,44 @@ export function parseFloorRange(text: string): FloorRange | null {
     }
   }
   return null;
+}
+
+/** 馆别 / 铺位层（X馆 LG、A馆 3F）或「未核楼层」问法；不把冲突笔记里的层号当成已核。 */
+export type HallHint = {
+  hall: string | null;
+  level: string | null;
+  unverifiedOnly: boolean;
+};
+
+const HALL_TOKEN = /(B2馆|B1馆|[ABX]馆)/;
+const LEVEL_TOKEN = /\b(LG|L[1-9]|[1-9]F)\b/i;
+
+export function parseHallHint(text: string): HallHint | null {
+  const wantsUnverified = /(未核楼层|楼层未核|没核楼层|尚未核楼层)/.test(text);
+  const hall = HALL_TOKEN.exec(text)?.[1] ?? null;
+  const rawLevel = LEVEL_TOKEN.exec(text)?.[1] ?? null;
+  const level = rawLevel ? rawLevel.toUpperCase() : null;
+  if (!hall && !level && !wantsUnverified) return null;
+  return { hall, level, unverifiedOnly: wantsUnverified && !hall && !level };
+}
+
+export function isPlaceholderUnverifiedUnit(unit: string | null | undefined): boolean {
+  const value = unit?.trim() ?? "";
+  return value.startsWith("未核");
+}
+
+export function matchesHallHint(
+  merchant: { unit_number: string | null; tags: string[]; floor: number | null },
+  hint: HallHint,
+): boolean {
+  const unit = merchant.unit_number ?? "";
+  if (hint.unverifiedOnly) {
+    return merchant.floor === null || isPlaceholderUnverifiedUnit(unit) || unit.includes("未核");
+  }
+  const loc = isPlaceholderUnverifiedUnit(unit) ? merchant.tags.join(" ") : `${unit} ${merchant.tags.join(" ")}`;
+  if (hint.hall && !loc.includes(hint.hall)) return false;
+  if (hint.level && !loc.toUpperCase().includes(hint.level)) return false;
+  return Boolean(hint.hall || hint.level);
 }
 
 /** 问的是「在几楼 / 哪一层」吗 */
