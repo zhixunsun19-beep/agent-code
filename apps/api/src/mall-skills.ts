@@ -20,6 +20,7 @@ import {
   NO_MOBILE_ENTRY_HINT,
   publicizeMobileEntries,
   readMobileEntries,
+  stripUnverifiedHttpUrls,
 } from "./mobile-entries";
 import type { MobileEntry } from "@agent-code/db";
 
@@ -1279,6 +1280,8 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
   const sessionId = isValidSessionId(options.sessionId) ? options.sessionId : null;
   const memoryOn = Boolean(clientId && sessionId);
   const echoSession = sessionId ? { session_id: sessionId } : {};
+  let allowedReplyUrls: string[] = [];
+  const paint = (text: string) => stripUnverifiedHttpUrls(sanitizeMallReply(text), allowedReplyUrls);
 
   const plain = (
     reply: string,
@@ -1286,7 +1289,7 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
     merchants: MallAskMerchant[] = [],
     followups: string[] = ["帮我找安静的服装店", "示例首饰在几楼？", "商场今天营业到几点？"],
   ): MallAskResult => {
-    const clean = sanitizeMallReply(reply);
+    const clean = paint(reply);
     return {
       reply: clean,
       answer: clean,
@@ -1307,6 +1310,14 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
   const mall = await loadEnabledMall(db, mallId);
   const mallName = ownMallLabel(mall?.name ?? "");
   const allMerchants = await listDiscoverableMerchants(db, mallId, apiBaseUrl, at);
+  allowedReplyUrls = allMerchants.flatMap((merchant) => {
+    const urls: string[] = [];
+    if (merchant.external_url) urls.push(merchant.external_url);
+    for (const entry of merchant.mobile_entries ?? []) {
+      if (entry.url) urls.push(entry.url);
+    }
+    return urls;
+  });
   const tagVocabulary = [...new Set(allMerchants.flatMap((m) => m.tags))];
   const knownWords = [...tagVocabulary, mallName, "服装", "首饰", "日料", "川菜", "影城", "电影", "餐厅", "安静", "咖啡"];
 
@@ -1444,7 +1455,7 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
         const qa = block.answers.map((item) => `${item.question}：${item.answer}`).join("；");
         return `「${block.name}」${qa}`;
       });
-    let text = sanitizeMallReply(
+    let text = paint(
       okAsked.length === 0
         ? `${missLine || "这几家薄店这次没答上来。"}`
         : `对比了 ${okAsked.length} 家薄店（同进程只读问答，不是浏览器直连店家）。${lines.join("。")}。${missLine}${difference}`,
@@ -1521,7 +1532,7 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
       one.status === "ok"
         ? answerSubQuestions(split.questions, one.shop_reply, one.faq_answers)
         : split.questions.map((q) => ({ question: q, answer: SHOP_UNAVAILABLE_HINT }));
-    const replyText = sanitizeMallReply(
+    const replyText = paint(
       one.status === "ok"
         ? formatShopQaReply(primary.name, shopQa, split.truncated)
         : `「${primary.name}」${SHOP_UNAVAILABLE_HINT}`,
@@ -1708,8 +1719,8 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
         ? formatMobileGuidance(primary.mobile_entries ?? [])
         : "";
     const text = shopReply
-      ? sanitizeMallReply(shopReply)
-      : sanitizeMallReply(`${lines.join("。")}。${entryHint ? `${entryHint}。` : ""}想看详情可以点店卡。`);
+      ? paint(shopReply)
+      : paint(`${lines.join("。")}。${entryHint ? `${entryHint}。` : ""}想看详情可以点店卡。`);
     return {
       reply: text,
       answer: text,
@@ -1889,7 +1900,7 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
   found.sort((a, b) => (a.floor ?? 0) - (b.floor ?? 0) || a.name.localeCompare(b.name, "zh"));
   const merchants: MallAskMerchant[] = found.slice(0, broadFloor ? 24 : 8).map((m) => toAskMerchant(m, question));
 
-  let clean = sanitizeMallReply(reply);
+  let clean = paint(reply);
   const modelClaimsWrite = claimsWriteAction(reply) || claimsWriteAction(clean);
   const catalogAsk = Boolean(
     effectiveFloors || hallHint || effectiveCategory || effectiveTags.length || catalogTopic(question),
@@ -1904,13 +1915,13 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
   ) {
     const names = merchants.map((m) => `「${m.name}」`).join("、");
     if (hallHint?.unverifiedOnly) {
-      clean = sanitizeMallReply(`楼层未核的店包括：${names}。层号还没核到，我不猜。`);
+      clean = paint(`楼层未核的店包括：${names}。层号还没核到，我不猜。`);
     } else if (hallHint) {
-      clean = sanitizeMallReply(
+      clean = paint(
         `我在「${mallName}」查到这些店：${merchants.map((m) => `「${m.name}」${floorLabel(m)}`).join("、")}。`,
       );
     } else {
-      clean = sanitizeMallReply(`我在「${mallName}」查到这些店：${names}。`);
+      clean = paint(`我在「${mallName}」查到这些店：${names}。`);
     }
   }
   // 回复校验：不能声称已下单付款；不能提到不存在的店。目录改写不能盖掉模型的下单声称。
@@ -1919,7 +1930,7 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
   } else if (options.fabricationGuard !== false) {
     const fabricated = findFabricatedNames(clean, allMerchants, knownWords);
     if (fabricated.length > 0) {
-      clean = sanitizeMallReply(
+      clean = paint(
         merchants.length > 0
           ? `我在商场里查到这些店：${merchants.map((m) => `「${m.name}」`).join("、")}。`
           : "我在商场里没有查到合适的店，换个说法再问问？",
@@ -1930,9 +1941,9 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
     const named = found.filter((row) => merchants.some((m) => m.id === row.id));
     const names = named.map((m) => `「${m.name}」`).join("、");
     if (hallHint.unverifiedOnly) {
-      clean = sanitizeMallReply(`楼层未核的店包括：${names}。层号还没核到，我不猜。`);
+      clean = paint(`楼层未核的店包括：${names}。层号还没核到，我不猜。`);
     } else {
-      clean = sanitizeMallReply(
+      clean = paint(
         `我在「${mallName}」查到这些店：${named.map((m) => `「${m.name}」${floorLabel(m)}`).join("、")}。`,
       );
     }

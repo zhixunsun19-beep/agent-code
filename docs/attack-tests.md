@@ -305,3 +305,15 @@
 | 脚本 | 测试 |
 |---|---|
 | `pnpm demo:pilot-harden` | `apps/api/test/demo-pilot-harden.test.ts` |
+
+## Phase 25（试点演示收口 C39a–g）
+
+全程只连接，不支付。下列随 `pnpm test` 进 CI；另跑 `pnpm demo:beicheng`。
+
+| 场景 | 测试文件 | 说明 |
+|---|---|---|
+| 3002 冷启动启用商场名 | `apps/personal/test/mall-default-c39a.test.tsx` | 不写死华新 |
+| 馆层/未核/品类发现 | `floor-discover-c39b.test.ts` | 不猜层号 |
+| 补核 6 家 verified https | `verified-entries-c39c.test.ts` | 无链店只搜索引导 |
+| 发现→问店→入口 | `demo-beicheng.test.ts` | `pnpm demo:beicheng` |
+| 未核验链不进顾客答复；伪造 URL 剥离；口令限速 | `phase25-attack-c39f.test.ts` | 连接安全 |
