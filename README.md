@@ -65,6 +65,18 @@ pnpm demo:beicheng
 
 本地跟抄：`pnpm dev` 后开 3002；API 4000；运营审店 3001；匿名聊天 3003。CI 也跑 `pnpm demo:beicheng`。
 
+### 审店烟雾（与 `pnpm demo:pilot-review` 同一步）
+
+脚本失败会抛可读错误。步骤：
+
+1. 运营 3001 建店，店主改资料并提交待审
+2. 顾客问这家店 → 应「没找到这家店」；待审列表里有它
+3. 运营驳回并写原因（简介太短…）
+4. 店主 `shop/me` 仍能看见驳回原因；顾客还是问不到
+5. 店主改完再提，运营通过
+6. 顾客再问营业时间 → 能答到 22:00
+7. 想买 → 硬拒代下单，只出 `https://example.com/demo/pilot-review` 演示链
+
 ## 数据库迁移与种子
 
 数据库表由 Drizzle ORM 管理，schema 在 `packages/db/src/schema.ts`，迁移 SQL 输出到 `database/migrations`。

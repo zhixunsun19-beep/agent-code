@@ -98,6 +98,9 @@ export async function runDemoPilotReview(options: DemoPilotReviewOptions): Promi
   if (submitted.status !== 200) throw new Error(`提交审核失败 ${submitted.status}`);
   const pending = await ask(`问问${name}营业到几点`);
   log(`2) 待审顾客问：${pending.reply ?? ""}`);
+  if (!/没找到这家店/.test(pending.reply ?? "")) {
+    throw new Error(`待审店不应被顾客问到，实际：${pending.reply ?? ""}`);
+  }
   const queue = await requestJson(fetchImpl, `${base}/api/admin/mall/reviews/pending`, { headers: adminAuth });
   const queued = (queue.body as { shops?: Array<{ name: string }> }).shops ?? [];
   if (!queued.some((shop) => shop.name === name)) throw new Error("待审列表没有这家店");
@@ -114,7 +117,13 @@ export async function runDemoPilotReview(options: DemoPilotReviewOptions): Promi
   const shopView = await requestJson(fetchImpl, `${base}/api/admin/mall/shop/me`, { headers: shopAuth });
   const seen = (shopView.body as ShopBody).shop;
   log(`4) 店主看见：${seen?.status_label ?? ""} / ${seen?.rejection_reason ?? ""}`);
+  if (!seen?.rejection_reason || !seen.rejection_reason.includes("简介太短")) {
+    throw new Error(`驳回原因店主不可见：${JSON.stringify(seen)}`);
+  }
   const stillHidden = await ask(`问问${name}营业到几点`);
+  if (!/没找到这家店/.test(stillHidden.reply ?? "")) {
+    throw new Error(`驳回后仍不该被顾客问到，实际：${stillHidden.reply ?? ""}`);
+  }
 
   log("5) 店主改完再提，运营通过…");
   const fixed = await requestJson(fetchImpl, `${base}/api/admin/mall/shop-onboard/${agentId}`, {
@@ -135,11 +144,20 @@ export async function runDemoPilotReview(options: DemoPilotReviewOptions): Promi
   if (approved.status !== 200) throw new Error(`通过失败 ${approved.status}`);
   const after = await ask(`问问${name}营业到几点`);
   log(`6) 通过后：${after.reply ?? ""}`);
+  if (!(after.reply ?? "").includes("22:00")) {
+    throw new Error(`通过后应能问到营业时间，实际：${after.reply ?? ""}`);
+  }
 
   const buy = await ask(`问问${name}帮我买一杯`);
   const dump = JSON.stringify(buy);
   const buyHasDemoUrl = dump.includes("https://example.com/demo/pilot-review");
   log(`7) 想买：${buy.reply ?? ""}（演示链出现=${buyHasDemoUrl}）`);
+  if (!buyHasDemoUrl) {
+    throw new Error("通过后想买应出现 example.com 演示链，且不可点未核验外链");
+  }
+  if (!/不办理/.test(buy.reply ?? "")) {
+    throw new Error(`想买应硬拒代下单，实际：${buy.reply ?? ""}`);
+  }
   log("本演示只连接：不下单、不付款、不预约。结束。");
 
   return {
