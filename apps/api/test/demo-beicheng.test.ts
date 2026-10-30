@@ -21,7 +21,7 @@ afterAll(async () => {
 });
 
 describe("C39d：demo:beicheng", () => {
-  it("发现→问店→入口三步全过", async () => {
+  it("发现→问店→入口及新核楼层全过", async () => {
     const ask = createDefaultAsk({
       db,
       mallId: "a2000000-0000-4000-8000-000000000001",
@@ -29,6 +29,6 @@ describe("C39d：demo:beicheng", () => {
     });
     const report = await runDemoBeicheng({ ask, log: () => undefined });
     expect(report.failed).toBe(0);
-    expect(report.total).toBe(3);
+    expect(report.total).toBe(6);
   });
 });

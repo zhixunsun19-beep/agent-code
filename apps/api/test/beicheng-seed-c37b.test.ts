@@ -1,5 +1,5 @@
 /**
- * C37b / C38b：龙湖·北城天街 34 家种子。楼层未核写入 unit_number；仅补核表 6 条 https 可核验。
+ * C37b / C38b / C41b：龙湖·北城天街 34 家种子。楼层未核写入 unit_number；仅补核表 6 条 https 可核验；Phase27 再核 3 家楼层、0 条新 verified。
  */
 import path from "node:path";
 
@@ -79,7 +79,7 @@ describe("C37b：北城天街 34 家", () => {
     }
   });
 
-  it("C38a：补核两家楼层入库；约 25 家仍未核；星巴克保持未核", () => {
+  it("C38a/C41b：星巴克保持未核；Phase27 后约 22 家楼层仍未核", () => {
     const wang = BEICHENG_SHOPS.find((shop) => shop.n === 8);
     const vintage = BEICHENG_SHOPS.find((shop) => shop.n === 27);
     const starbucks = BEICHENG_SHOPS.find((shop) => shop.n === 25);
@@ -91,12 +91,29 @@ describe("C37b：北城天街 34 家", () => {
     expect(starbucks?.floorUnverified).toBe(true);
     expect(starbucks?.unitNumber).toContain("不以单源定层");
     const stillOpen = BEICHENG_SHOPS.filter((shop) =>
-      [6, 7, 9, 10, 11, 12, 13, 14, 15, 16, 17, 19, 20, 21, 22, 24, 25, 26, 28, 29, 30, 31, 32, 33, 34].includes(
-        shop.n,
-      ),
+      [6, 7, 9, 11, 12, 14, 15, 16, 17, 19, 20, 21, 22, 24, 25, 26, 28, 29, 30, 31, 33, 34].includes(shop.n),
     );
-    expect(stillOpen).toHaveLength(25);
+    expect(stillOpen).toHaveLength(22);
     expect(stillOpen.every((shop) => shop.floorUnverified && shop.unitNumber.includes("未核"))).toBe(true);
     expect(BEICHENG_SHOPS.some((shop) => shop.unitNumber.includes(FLOOR_UNVERIFIED_SOURCE))).toBe(true);
+  });
+
+  it("C41b：本轮新核 3 家楼层；adidas mapdoor 不进 verified", () => {
+    const adidas = BEICHENG_SHOPS.find((shop) => shop.n === 10);
+    const keen = BEICHENG_SHOPS.find((shop) => shop.n === 13);
+    const diandude = BEICHENG_SHOPS.find((shop) => shop.n === 32);
+    expect(adidas?.unitNumber).toBe("新馆 LG层11号");
+    expect(adidas?.floor).toBe(-1);
+    expect(adidas?.floorUnverified).toBe(false);
+    expect(adidas?.verifiedUrl).toBeUndefined();
+    expect(keen?.unitNumber).toBe("B2馆-LG016");
+    expect(keen?.floor).toBe(-1);
+    expect(keen?.floorUnverified).toBe(false);
+    expect(keen?.verifiedUrl).toBeUndefined();
+    expect(diandude?.unitNumber).toBe("X馆 4F");
+    expect(diandude?.floor).toBe(4);
+    expect(diandude?.floorUnverified).toBe(false);
+    expect(diandude?.verifiedUrl).toBeUndefined();
+    expect(JSON.stringify(BEICHENG_SHOPS)).not.toMatch(/mapdoor\.com/i);
   });
 });

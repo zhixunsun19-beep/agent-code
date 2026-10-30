@@ -1,5 +1,5 @@
 /**
- * C39d：北城天街试点演示（发现 → 问店 → 入口）。假模型 + 测试库，不联网、不支付。
+ * C39d / C41d：北城天街试点演示（发现 → 问店 → 入口 → 新核楼层）。假模型 + 测试库，不联网、不支付。
  *
  *   pnpm demo:beicheng
  *
@@ -37,6 +37,24 @@ export const BEICHENG_DEMO_STEPS: Array<{
     includes: ["不办理", "apple.com.cn/retail/paradisewalkchongqing"],
     excludes: /uniqlo\.com|javascript:/i,
   },
+  {
+    title: "新核楼层",
+    question: "新馆 LG 有什么",
+    includes: ["adidas", "LG层11号"],
+    excludes: /mapdoor|https?:\/\//i,
+  },
+  {
+    title: "新核楼层",
+    question: "KEEN在几楼",
+    includes: ["KEEN", "B2馆-LG016"],
+    excludes: /https?:\/\//i,
+  },
+  {
+    title: "未核入口",
+    question: "adidas 怎么买",
+    includes: ["微信搜"],
+    excludes: /mapdoor|https?:\/\//i,
+  },
 ];
 
 export type DemoBeichengResult = {
@@ -57,7 +75,7 @@ export async function runDemoBeicheng(options: {
   };
   let failed = 0;
   say("启用商场：龙湖·北城天街（只连接，不支付）。");
-  say("跟抄：3002 打开应看到北城天街；下面三步与聊天框同一套问法。");
+  say("跟抄：3002 打开应看到北城天街；下面几步与聊天框同一套问法。");
   for (const [index, step] of BEICHENG_DEMO_STEPS.entries()) {
     const result = await options.ask({
       question: step.question,

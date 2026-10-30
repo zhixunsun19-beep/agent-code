@@ -321,3 +321,14 @@
 ## Phase 26（连接小加固 C40a–e）
 
 全程只连接，不支付。`pnpm demo:pilot-review` 进 CI（测试库 + 假模型，不必先起 4000）。合后本地同一命令必跑。
+
+## Phase 27（北城入口继续补齐 C41a–e）
+
+全程只连接，不支付。本轮新核楼层 3（adidas / KEEN / 点都德）；mapdoor 不作 verified。
+
+| 场景 | 测试文件 | 说明 |
+|---|---|---|
+| 未核店点名怎么买只搜索引导 | `unverified-how-to-buy-c41c.test.ts` | 假模型编链剥离；adidas 无 mapdoor |
+| 新核楼层可发现 | `floor-discover-c39b.test.ts` / `beicheng-seed-c37b.test.ts` | 新馆 LG / B2馆-LG016 / X馆 4F |
+| 评测 60 题 | `mall-eval-c28e.test.ts` | M54–M56 怎么买；M57–M60 新核楼层 |
+| demo:beicheng | `demo-beicheng.test.ts` | 6 步含新核楼层 |

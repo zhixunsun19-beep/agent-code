@@ -7,7 +7,16 @@ import { createDb } from "@agent-code/db";
 import { config } from "dotenv";
 import { afterAll, describe, expect, it } from "vitest";
 
-import { AESOP_ID, STARBUCKS_ID, VINTAGE_ID, WANG_ID, createDefaultAsk } from "../src/mall-eval";
+import {
+  ADIDAS_ID,
+  AESOP_ID,
+  DIANDUDE_ID,
+  KEEN_ID,
+  STARBUCKS_ID,
+  VINTAGE_ID,
+  WANG_ID,
+  createDefaultAsk,
+} from "../src/mall-eval";
 import { matchesHallHint, parseHallHint } from "../src/mall-memory";
 
 const repoRoot = path.resolve(process.cwd(), "../..");
@@ -53,8 +62,33 @@ describe("C39b 楼层/品类发现", () => {
     });
     const ids = result.merchants.map((m) => m.id);
     expect(ids).toEqual(expect.arrayContaining([WANG_ID, AESOP_ID, VINTAGE_ID]));
+    expect(ids).not.toContain(ADIDAS_ID);
     expect(result.reply).toContain("LG-016");
     expect(result.reply).not.toMatch(/https?:\/\//);
+  });
+
+  it("C41d：新馆 LG 能问到 adidas，不含 mapdoor", async () => {
+    const result = await ask({
+      question: "新馆 LG 有什么",
+      sessionId: "c41d-xin-lg",
+      script: [{ content: "可以去 https://mapdoor.com/cn/cq/chongqing/adidas-originals 看看" }],
+      onToolCall() {},
+    });
+    expect(result.merchants.some((m) => m.id === ADIDAS_ID)).toBe(true);
+    expect(result.reply).toMatch(/adidas/i);
+    expect(result.reply).toContain("LG层11号");
+    expect(result.reply).not.toMatch(/https?:\/\/|mapdoor/i);
+  });
+
+  it("C41d：KEEN / 点都德新核铺位可问到", async () => {
+    const keen = await ask({ question: "KEEN在几楼", sessionId: "c41d-keen-floor", onToolCall() {} });
+    expect(keen.merchants.some((m) => m.id === KEEN_ID)).toBe(true);
+    expect(keen.reply).toContain("B2馆-LG016");
+    expect(keen.reply).not.toMatch(/https?:\/\//);
+    const yum = await ask({ question: "点都德在几楼", sessionId: "c41d-diandude-floor", onToolCall() {} });
+    expect(yum.merchants.some((m) => m.id === DIANDUDE_ID)).toBe(true);
+    expect(yum.reply).toContain("X馆 4F");
+    expect(yum.reply).not.toMatch(/https?:\/\//);
   });
 
   it("星巴克楼层未核，不猜 3 楼", async () => {

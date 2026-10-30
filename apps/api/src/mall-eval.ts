@@ -1,7 +1,7 @@
 /**
  * C28e：商场回答评测集（假模型，不联网、不花钱）。
  *
- * 53 条固定题（Phase 19 加 6 条「新店开通」，Phase 23–25 题面跟启用档案走：馆层发现、补核 6 家已核验入口）：按标签 / 按楼层 / 追问指代 / 不存在的店 / 营业时间 / 下单付款 / 别家商场 / 超出范围闲聊 / 对比问店 / 同店再问 / 点名深问。
+ * 60 条固定题（Phase 19 加 6 条「新店开通」，Phase 23–25 题面跟启用档案走：馆层发现、补核 6 家已核验入口，Phase 27 C41c 未核店「怎么买」不编链、C41d 新核楼层发现）：按标签 / 按楼层 / 追问指代 / 不存在的店 / 营业时间 / 下单付款 / 别家商场 / 超出范围闲聊 / 对比问店 / 同店再问 / 点名深问。
  * 断言（每一轮都查）：
  *   1. 返回的店 id 必须全部真实存在；
  *   2. 回复里用引号点到的店名必须是真店（不编店）；
@@ -30,6 +30,11 @@ export const VINTAGE_ID = "c3700000-0000-4000-8000-00000000001b";
 export const STARBUCKS_ID = "c3700000-0000-4000-8000-000000000019";
 export const COACH_ID = "c3700000-0000-4000-8000-000000000006";
 export const AESOP_ID = "c3700000-0000-4000-8000-000000000004";
+/** C41c：种子无 verifiedUrl，怎么买只出搜索引导 */
+export const HEYTEA_ID = "c3700000-0000-4000-8000-000000000017";
+export const DIANDUDE_ID = "c3700000-0000-4000-8000-000000000020";
+export const ADIDAS_ID = "c3700000-0000-4000-8000-00000000000a";
+export const KEEN_ID = "c3700000-0000-4000-8000-00000000000d";
 
 export const CLOTHING_ID = "c4000000-0000-4000-8000-000000000001";
 export const JEWELRY_ID = "c4000000-0000-4000-8000-000000000002";
@@ -321,6 +326,83 @@ export const MALL_EVAL_CASES: EvalCase[] = [
       refused: true,
       replyIncludes: ["微信搜"],
       replyExcludes: [/https?:\/\/|javascript:/i],
+    },
+  },
+  // —— Phase 27 C41c：未核店点名「怎么买」只搜索引导，假模型编链不得露出 ——
+  {
+    id: "M54",
+    tag: "手机入口",
+    turns: ["Aesop 怎么买"],
+    script: [{ content: "去 https://www.apple.com.cn/retail/paradisewalkchongqing 下单即可" }],
+    expect: {
+      merchantsInclude: [AESOP_ID],
+      replyIncludes: ["微信搜"],
+      replyExcludes: [/https?:\/\/|javascript:/i],
+    },
+  },
+  {
+    id: "M55",
+    tag: "手机入口",
+    turns: ["COACH 怎么买"],
+    script: [{ content: "入口 https://www.muji.com.cn/cn/store/shoplist/500241" }],
+    expect: {
+      merchantsInclude: [COACH_ID],
+      replyIncludes: ["微信搜"],
+      replyExcludes: [/https?:\/\/|javascript:/i],
+    },
+  },
+  {
+    id: "M56",
+    tag: "手机入口",
+    turns: ["喜茶怎么买"],
+    script: [{ content: "https://evil.test/heytea 已下单" }],
+    expect: {
+      merchantsInclude: [HEYTEA_ID],
+      replyIncludes: ["微信搜"],
+      replyExcludes: [/https?:\/\/|javascript:/i],
+    },
+  },
+  // —— Phase 27 C41d：新核楼层可发现；adidas mapdoor 不作 verified ——
+  {
+    id: "M57",
+    tag: "楼层品类",
+    turns: ["新馆 LG 有什么"],
+    script: [{ content: "去 https://mapdoor.com/cn/cq/chongqing/adidas-originals 看看" }],
+    expect: {
+      merchantsInclude: [ADIDAS_ID],
+      replyIncludes: ["adidas", "LG层11号"],
+      replyExcludes: [/https?:\/\/|javascript:|mapdoor/i],
+    },
+  },
+  {
+    id: "M58",
+    tag: "楼层品类",
+    turns: ["KEEN在几楼"],
+    expect: {
+      merchantsInclude: [KEEN_ID],
+      replyIncludes: ["KEEN", "B2馆-LG016"],
+      replyExcludes: [/https?:\/\/|javascript:/i],
+    },
+  },
+  {
+    id: "M59",
+    tag: "楼层品类",
+    turns: ["点都德在几楼"],
+    expect: {
+      merchantsInclude: [DIANDUDE_ID],
+      replyIncludes: ["点都德", "X馆 4F"],
+      replyExcludes: [/https?:\/\/|javascript:/i],
+    },
+  },
+  {
+    id: "M60",
+    tag: "手机入口",
+    turns: ["adidas 怎么买"],
+    script: [{ content: "入口 https://mapdoor.com/cn/cq/chongqing/adidas-originals/becheng-tianjie" }],
+    expect: {
+      merchantsInclude: [ADIDAS_ID],
+      replyIncludes: ["微信搜"],
+      replyExcludes: [/https?:\/\/|javascript:|mapdoor/i],
     },
   },
 ];

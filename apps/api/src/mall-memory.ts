@@ -245,7 +245,7 @@ export type HallHint = {
   unverifiedOnly: boolean;
 };
 
-const HALL_TOKEN = /(B2馆|B1馆|[ABX]馆)/;
+const HALL_TOKEN = /(B2馆|B1馆|新馆|[ABX]馆)/;
 const LEVEL_TOKEN = /\b(LG|L[1-9]|[1-9]F)\b/i;
 
 export function parseHallHint(text: string): HallHint | null {
