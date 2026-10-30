@@ -202,7 +202,9 @@ describe("购买意图硬拒（餐厅/影城无外链，想买/想订）", () =>
     for (const q of ["我想订示例日料今晚七点的位", "买两张电影票"]) {
       const before = fake.calls.length;
       const { reply, merchants } = await askText(c.token, q);
-      expect(reply, q).toContain("这个我这边不办理，我没有找到这家店的小程序入口");
+      expect(reply, q).toContain("这个我这边不办理");
+      expect(reply, q).not.toContain("没找到小程序入口");
+      expect(reply, q).not.toContain("我没有找到这家店的小程序入口");
       expect(reply, q).not.toContain("给你");
       expect(reply, q).not.toMatch(/https?:\/\/|按钮|店卡/);
       expect(merchants).toEqual([]);
@@ -217,7 +219,8 @@ describe("购买意图硬拒（餐厅/影城无外链，想买/想订）", () =>
     expect(linked.reply).toContain("给你商家的小程序入口");
     expect(linked.reply).toContain(shop!.externalUrl!);
     const none = await askText(c.token, "川味小馆我想订");
-    expect(none.reply).toContain("我没有找到这家店的小程序入口");
+    expect(none.reply).toContain("暂无已核验的官方购买入口");
+    expect(none.reply).not.toContain("我没有找到这家店的小程序入口");
     expect(none.reply).not.toMatch(/https?:\/\/|给你/);
     const before = fake.calls.length;
     fake.script([{ content: "二楼有几家服装店。" }]);
@@ -417,22 +420,24 @@ describe("拒绝话术：带商家小程序入口，不编造", () => {
     expect(second.reply).toContain(shop!.externalUrl!);
   });
 
-  it("被拒的是没有外链的店（餐厅）：明确说没找到小程序入口，回复里没有任何链接", async () => {
+  it("被拒的是没有外链的店（餐厅）：统一未核句，回复里没有任何链接", async () => {
     const c = await credential();
     const { reply } = await askText(c.token, "帮我订位川味小馆");
     expect(reply).toContain("这个我这边不办理");
-    expect(reply).toContain("我没有找到这家店的小程序入口");
-    expect(reply).not.toContain("给你");
+    expect(reply).toContain("暂无已核验的官方购买入口");
+    expect(reply).not.toContain("我没有找到这家店的小程序入口");
     expect(reply).not.toContain("给你商家的小程序入口");
     expect(reply).not.toContain("店家自己的渠道");
     expect(reply).not.toMatch(/https?:\/\//);
   });
 
-  it("没说是哪家店：说没找到小程序入口，不编任何链接", async () => {
+  it("没说是哪家店：清楚拒代办，不说没找到小程序入口，不编任何链接", async () => {
     const c = await credential();
     const { reply } = await askText(c.token, "帮我订票");
     expect(reply).toContain("这个我这边不办理");
-    expect(reply).toContain("我没有找到这家店的小程序入口");
+    expect(reply).toContain("请先问某家店在哪或怎么买");
+    expect(reply).not.toContain("没找到小程序入口");
+    expect(reply).not.toContain("我没有找到这家店的小程序入口");
     expect(reply).not.toContain("给你");
     expect(reply).not.toContain("店家自己的渠道");
     expect(reply).not.toMatch(/https?:\/\//);

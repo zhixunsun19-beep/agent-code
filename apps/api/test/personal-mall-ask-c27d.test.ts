@@ -148,7 +148,8 @@ describe("C27d：personal /mall-ask", () => {
         payload: { question: "我想订个位" },
       });
       expect((book.json() as { reply: string }).reply).toContain("这个我这边不办理");
-      expect((book.json() as { reply: string }).reply).toContain("我没有找到这家店的小程序入口");
+      expect((book.json() as { reply: string }).reply).toContain("请先问某家店在哪或怎么买");
+      expect((book.json() as { reply: string }).reply).not.toContain("没找到小程序入口");
       expect((book.json() as { reply: string }).reply).not.toMatch(/https?:\/\//);
 
       const progress = await app.inject({

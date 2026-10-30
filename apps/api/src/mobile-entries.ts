@@ -221,6 +221,39 @@ export function formatMobileGuidance(entries: MobileEntry[], limit = 3): string 
 
 export const NO_MOBILE_ENTRY_HINT = "这家还没挂手机入口，我不能编链接";
 
+/** C43b：未核入口统一句；有 verified 只出链，无则搜索引导，不编 https。 */
+export const UNVERIFIED_PURCHASE_LINE = "暂无已核验的官方购买入口";
+export const UNOFFICIAL_SEARCH_GUIDE =
+  "请到品牌官方渠道或美团等平台搜索该店，没有核验过的链接我不会编";
+export const UNNAMED_WRITE_GUIDE =
+  "请先问某家店在哪或怎么买；我不会代下单、预约或代付，也不会编购买链接";
+
+export function verifiedEntryUrls(entries: MobileEntry[]): string[] {
+  const out: string[] = [];
+  for (const entry of entries) {
+    const url = clickableEntryUrl(entry);
+    if (url) out.push(url);
+  }
+  return out;
+}
+
+/** 无 verified：统一未核句 + 品牌官方/美团等搜索引导（不写假 https）。 */
+export function formatUnverifiedPurchaseGuidance(entries: MobileEntry[], limit = 3): string {
+  const search = formatMobileGuidance(
+    entries.filter((entry) => !clickableEntryUrl(entry)),
+    limit,
+  );
+  if (search) return `${UNVERIFIED_PURCHASE_LINE}。${search}`;
+  return `${UNVERIFIED_PURCHASE_LINE}。${UNOFFICIAL_SEARCH_GUIDE}`;
+}
+
+/** 有 verified 只出已核验入口文案（含演示标注）；否则走未核搜索引导。 */
+export function formatNamedPurchaseGuidance(entries: MobileEntry[]): string {
+  const verified = entries.filter((entry) => Boolean(clickableEntryUrl(entry)));
+  if (verified.length > 0) return verified.map((entry) => entryPlainText(entry)).join("；");
+  return formatUnverifiedPurchaseGuidance(entries);
+}
+
 /**
  * C40a：组装可回复 URL。只收运营已核验且可点的 https。
  * 未核验的 entry.url / 裸 external_url 一律不进名单，避免误 paint。

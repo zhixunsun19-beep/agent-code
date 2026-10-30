@@ -14,14 +14,15 @@ import { and, eq, inArray } from "drizzle-orm";
 
 import { neutralizeShopText, type FaqAnswer } from "./shop-faq";
 import {
-  clickableEntryUrl,
   clickableShopUrl,
   collectAllowedReplyUrls,
-  formatMobileGuidance,
-  NO_MOBILE_ENTRY_HINT,
+  formatNamedPurchaseGuidance,
+  formatUnverifiedPurchaseGuidance,
   publicizeMobileEntries,
   readMobileEntries,
   stripUnverifiedHttpUrls,
+  UNNAMED_WRITE_GUIDE,
+  verifiedEntryUrls,
 } from "./mobile-entries";
 import type { MobileEntry } from "@agent-code/db";
 
@@ -1202,30 +1203,37 @@ const WRITE_REFUSAL_TAIL = "我只能帮你搜店、介绍店和指路。";
 
 /**
  * 拒绝话术（我们只做连接，购买/预约/支付不管）：
- * 有外链的店 → 「这个我这边不办理，给你商家的小程序入口：<外链>」；
- * 没外链 / 没指明店 → 「这个我这边不办理，我没有找到这家店的小程序入口」（不含任何链接）。
- * 外链只用库里登记的，绝不编造。
+ * 点名且有 verified → 硬拒 + 只给已核验入口；
+ * 点名但无 verified → 硬拒 + 「暂无已核验的官方购买入口」+ 搜索引导；
+ * 未点名店 → 硬拒代下单/预约/代付，引导先问某家店在哪 / 怎么买；禁止「没找到小程序入口」。
+ * 外链只用已核验登记，绝不编造。
  */
 export function buildWriteRefusal(
   targets: Array<{ name: string; external_url: string | null; mobile_entries?: MobileEntry[] }>,
 ): string {
+  if (targets.length === 0) {
+    return `${WRITE_REFUSAL_HEAD}。${UNNAMED_WRITE_GUIDE}。${WRITE_REFUSAL_TAIL}`;
+  }
   const bits: string[] = [];
   for (const target of targets) {
     const entries = target.mobile_entries ?? [];
-    const linked = entries.map((entry) => clickableEntryUrl(entry)).filter((url): url is string => Boolean(url));
-    const spoken = formatMobileGuidance(entries);
+    const linked = verifiedEntryUrls(entries);
     if (linked.length > 0) {
-      bits.push(`给你商家的小程序入口：${linked.join("；")}`);
+      const spoken = formatNamedPurchaseGuidance(entries);
+      bits.push(`给你商家的小程序入口：${spoken || linked.join("；")}`);
+      continue;
     }
-    if (spoken && linked.length === 0) bits.push(spoken);
-    else if (spoken && !spoken.includes("店铺外链")) bits.push(spoken);
-    else if (!spoken && target.external_url) bits.push(`给你商家的小程序入口：${target.external_url}`);
+    bits.push(formatUnverifiedPurchaseGuidance(entries));
   }
   const body = bits.slice(0, 3).join("；");
-  if (!body) {
-    return `${WRITE_REFUSAL_HEAD}，我没有找到这家店的小程序入口。${NO_MOBILE_ENTRY_HINT}。${WRITE_REFUSAL_TAIL}`;
-  }
   return `${WRITE_REFUSAL_HEAD}，${body}。${WRITE_REFUSAL_TAIL}`;
+}
+
+function formatHowToBuyNamedReply(merchant: DiscoverableMerchant): string {
+  const floor = formatMerchantFloor(merchant);
+  const purchase = formatNamedPurchaseGuidance(merchant.mobile_entries ?? []);
+  const floorBit = floor === "楼层未核" ? "" : `${floor}。`;
+  return `「${merchant.name}」${floorBit}${purchase}。想看详情可以点店卡。`;
 }
 
 function ownMallLabel(mallName: string): string {
@@ -1417,12 +1425,7 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
           [primary.id],
         );
       }
-      const hint = formatMobileGuidance(primary.mobile_entries ?? []);
-      const text = paint(
-        hint
-          ? `「${primary.name}」${hint}。想看详情可以点店卡。`
-          : `「${primary.name}」${NO_MOBILE_ENTRY_HINT}。想看详情可以点店卡。`,
-      );
+      const text = paint(formatHowToBuyNamedReply(primary));
       return {
         reply: text,
         answer: text,
@@ -1770,13 +1773,13 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
     const category = detectCategory(`${primary.name}${primary.tags.join("")}`) ?? memory.category;
     const entryHint =
       (askedHowToBuy || /有没有|有[^，。]{0,16}吗/.test(question)) && shown.length === 1
-        ? formatMobileGuidance(primary.mobile_entries ?? [])
+        ? formatNamedPurchaseGuidance(primary.mobile_entries ?? [])
         : "";
-    // C39c：「怎么买」优先露出本店已核验入口 / 搜索引导，不铺无关店
+    // C39c / C43b：「怎么买」优先露出本店已核验入口 / 未核搜索引导，不铺无关店
     const text = shopReply
       ? paint(shopReply)
-      : askedHowToBuy && entryHint
-        ? paint(`「${primary.name}」${entryHint}。想看详情可以点店卡。`)
+      : askedHowToBuy
+        ? paint(formatHowToBuyNamedReply(primary))
         : paint(`${lines.join("。")}。${entryHint ? `${entryHint}。` : ""}想看详情可以点店卡。`);
     return {
       reply: text,
