@@ -11,16 +11,21 @@ export function baseName(name: string): string {
   return name.replace(/[（(][^）)]*[）)]/g, "").trim();
 }
 
-/** 一家店可以被叫的名字：全名、去括号名、去「示例」前缀名（≥2 字） */
+/** 一家店可以被叫的名字：全名、去括号名、去「演示/示例」前缀名（≥2 字）。 */
 export function merchantAliases(name: string): string[] {
   const aliases = new Set<string>();
   const full = name.trim();
   const base = baseName(name);
-  for (const candidate of [full, base, base.replace(/^示例/, "")]) {
-    if (candidate.length >= 2) {
-      aliases.add(candidate);
-    }
+  const withoutDemo = base.replace(/^(?:演示[·•・\s]*|demo[-:\s]*)/i, "");
+  for (const candidate of [full, base, withoutDemo]) {
+    if (candidate.length >= 2) aliases.add(candidate);
   }
+  if (withoutDemo.startsWith("示例") && withoutDemo.length > 2) {
+    const rest = withoutDemo.slice(2);
+    if (rest.length >= 2) aliases.add(`演示${rest}`);
+  }
+  const stripped = withoutDemo.replace(/^示例/, "");
+  if (stripped.length >= 2) aliases.add(stripped);
   return [...aliases];
 }
 

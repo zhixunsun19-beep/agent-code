@@ -118,7 +118,7 @@ describe("C32f：对比说清楚", () => {
     };
     const data = body.message.parts[1]?.data;
     expect(data?.compare_blocks).toHaveLength(2);
-    expect(data?.compare_blocks?.map((b) => b.name).sort()).toEqual(["示例服装", "示例首饰"]);
+    expect(data?.compare_blocks?.map((b) => b.name).sort()).toEqual(["演示·示例服装", "演示·示例首饰"]);
     const questions = new Set(data?.compare_blocks?.[0]?.answers.map((a) => a.question) ?? []);
     for (const block of data?.compare_blocks ?? []) {
       expect(block.answers.map((a) => a.question)).toEqual([...questions]);

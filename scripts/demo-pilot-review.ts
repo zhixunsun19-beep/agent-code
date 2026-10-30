@@ -98,6 +98,10 @@ export async function runDemoPilotReview(options: DemoPilotReviewOptions): Promi
   if (submitted.status !== 200) throw new Error(`提交审核失败 ${submitted.status}`);
   const pending = await ask(`问问${name}营业到几点`);
   log(`2) 待审顾客问：${pending.reply ?? ""}`);
+  const queue = await requestJson(fetchImpl, `${base}/api/admin/mall/reviews/pending`, { headers: adminAuth });
+  const queued = (queue.body as { shops?: Array<{ name: string }> }).shops ?? [];
+  if (!queued.some((shop) => shop.name === name)) throw new Error("待审列表没有这家店");
+  log(`   待审列表含 ${name}`);
 
   log("3) 运营驳回并写原因…");
   const reason = "简介太短，请补一句营业说明";

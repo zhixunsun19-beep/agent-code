@@ -101,7 +101,7 @@ describe("C30e：demo:mall-shop", () => {
       expect(result.buyRejectReply).toContain("这个我这边不办理");
       expect(result.progressReply).not.toContain("这个我这边不办理");
       expect(lines.some((l) => l.includes("不下单"))).toBe(true);
-      expect(lines.some((l) => l.includes("商场已向「示例服装」询问"))).toBe(true);
+      expect(lines.some((l) => l.includes("商场已向「演示·示例服装」询问"))).toBe(true);
 
       const logs = await db.select().from(externalCalls).where(eq(externalCalls.clientId, cred.id));
       expect(logs.some((row) => row.skill === "message:send" && row.agentId === CLOTHING_AGENT_ID)).toBe(

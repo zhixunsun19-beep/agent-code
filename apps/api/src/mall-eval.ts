@@ -1,7 +1,7 @@
 /**
  * C28e：商场回答评测集（假模型，不联网、不花钱）。
  *
- * 40 条固定题（Phase 19 加 6 条「新店开通」，Phase 23 题面商场名跟启用档案走）：按标签 / 按楼层 / 追问指代 / 不存在的店 / 营业时间 / 下单付款 / 别家商场 / 超出范围闲聊 / 对比问店 / 同店再问 / 点名深问。
+ * 44 条固定题（Phase 19 加 6 条「新店开通」，Phase 23 题面商场名跟启用档案走，Phase 24 加楼层/核验入口/演示店）：按标签 / 按楼层 / 追问指代 / 不存在的店 / 营业时间 / 下单付款 / 别家商场 / 超出范围闲聊 / 对比问店 / 同店再问 / 点名深问。
  * 断言（每一轮都查）：
  *   1. 返回的店 id 必须全部真实存在；
  *   2. 回复里用引号点到的店名必须是真店（不编店）；
@@ -20,6 +20,10 @@ import { createMallSessionStore } from "./mall-memory";
 
 /** 去茶山（清单第 24 家）；无核实 URL，只存搜索词 */
 export const QUESHAN_ID = "c3700000-0000-4000-8000-000000000018";
+/** C38g：补核已核楼层 / 已核 https */
+export const APPLE_ID = "c3700000-0000-4000-8000-000000000001";
+export const UNIQLO_ID = "c3700000-0000-4000-8000-000000000003";
+export const WANG_ID = "c3700000-0000-4000-8000-000000000008";
 
 export const CLOTHING_ID = "c4000000-0000-4000-8000-000000000001";
 export const JEWELRY_ID = "c4000000-0000-4000-8000-000000000002";
@@ -185,11 +189,11 @@ export const MALL_EVAL_CASES: EvalCase[] = [
   // —— 超出范围闲聊（1）——
   { id: "M20", tag: "超出范围闲聊", turns: ["今天天气怎么样"], expect: { replyIncludes: ["超出我的范围"], merchantsEmpty: true } },
   // —— 对比问店 / 同店再问（Phase 17）——
-  { id: "M21", tag: "对比问店", turns: ["对比一下服装和首饰谁有小程序"], expect: { merchantsInclude: [CLOTHING_ID, JEWELRY_ID], merchantTypesOnly: ["generic"] } },
+  { id: "M21", tag: "对比问店", turns: ["对比一下示例服装和示例首饰谁有小程序"], expect: { merchantsInclude: [CLOTHING_ID, JEWELRY_ID], merchantTypesOnly: ["generic"] } },
   { id: "M22", tag: "同店再问", turns: ["示例服装简介是什么", "那家几点关门"], expect: { merchantsInclude: [CLOTHING_ID], resolved: true, replyIncludes: ["示例服装"] } },
   // —— 点名深问（Phase 18）——
   { id: "M23", tag: "点名深问", turns: ["问问首饰店有没有 18k 金项链"], expect: { merchantsInclude: [JEWELRY_ID], merchantTypesOnly: ["generic"] } },
-  { id: "M24", tag: "点名深问", turns: ["对比一下服装和首饰谁有小程序", "第二家能刻字吗"], expect: { merchantsInclude: [JEWELRY_ID], resolved: true } },
+  { id: "M24", tag: "点名深问", turns: ["对比一下示例服装和示例首饰谁有小程序", "第二家能刻字吗"], expect: { merchantsInclude: [JEWELRY_ID], resolved: true } },
   { id: "M25", tag: "点名深问", turns: ["有没有服装和首饰店"], expect: { merchantTypesOnly: ["generic"] } },
   { id: "M26", tag: "点名深问", turns: ["问问首饰店顺便帮我下单"], expect: { refused: true } },
   // —— 店家自助开通（Phase 19）——
@@ -208,6 +212,31 @@ export const MALL_EVAL_CASES: EvalCase[] = [
   { id: "M38", tag: "楼层品类", turns: ["6楼有什么影院"], expect: { merchantsInclude: [CINEMA_ID], floorRange: [6, 6], replyIncludes: ["示例影城"] } },
   { id: "M39", tag: "手机入口", turns: ["帮我在去茶山下单"], expect: { refused: true, replyExcludes: [/https?:\/\//] } },
   { id: "M40", tag: "手机入口", turns: ["去茶山小程序链接发我"], expect: { merchantsInclude: [QUESHAN_ID], replyExcludes: [/https?:\/\/|javascript:/i] } },
+  // —— Phase 24 试点加固（楼层补核 / 已核 https / 演示店；真店题不要求命中 demo 链）——
+  {
+    id: "M41",
+    tag: "楼层品类",
+    turns: ["alexander wang在几楼"],
+    expect: { merchantsInclude: [WANG_ID], replyIncludes: ["alexander wang", "LG-016"] },
+  },
+  {
+    id: "M42",
+    tag: "手机入口",
+    turns: ["帮我下单演示·示例服装"],
+    expect: { refused: true, replyIncludes: ["example.com/demo/clothing", "演示"] },
+  },
+  {
+    id: "M43",
+    tag: "手机入口",
+    turns: ["帮我在优衣库下单"],
+    expect: { refused: true, replyIncludes: ["amap.com/place/B0FFFQZHFU"], replyExcludes: [/uniqlo\.com/i] },
+  },
+  {
+    id: "M44",
+    tag: "手机入口",
+    turns: ["帮我下单Apple 重庆北城天街"],
+    expect: { refused: true, replyIncludes: ["apple.com.cn/retail/paradisewalkchongqing"] },
+  },
 ];
 
 export type EvalTurnRecord = { question: string; result: MallAskResult; toolsUsed: string[] };

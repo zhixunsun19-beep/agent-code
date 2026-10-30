@@ -19,7 +19,8 @@ if (!databaseUrl) throw new Error("缺少 DATABASE_URL");
 
 const ADMIN = "test-admin-c38c-ok";
 const db = createDb(databaseUrl);
-const limiter = createAuthFailLimiter({ limit: 3, windowMs: 60_000 });
+let nowMs = 1_000_000;
+const limiter = createAuthFailLimiter({ limit: 3, windowMs: 1_000, now: () => nowMs });
 const app = buildApp({
   logger: false,
   db,
@@ -50,6 +51,7 @@ describe("C38c：口令失败限速", () => {
     expect(fourth.statusCode).toBe(429);
     expect(fourth.json()).toEqual(AUTH_FAIL_BODY);
 
+    nowMs += 1_000;
     const ok = await app.inject({
       method: "GET",
       url: "/api/admin/mall",
