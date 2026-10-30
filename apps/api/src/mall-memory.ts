@@ -291,6 +291,11 @@ export function asksShopProfile(text: string): boolean {
   return /(简介|小程序|外链|详情|名片|链接|官网|入口)/.test(text);
 }
 
+/** C39c：问「怎么买 / 怎么去买」——查已核验入口，不是委托代买 */
+export function asksHowToBuy(text: string): boolean {
+  return /怎么(?:去)?买|如何(?:去)?买|去哪(?:里|儿)?买|怎样买|哪买|购买入口|下单入口/.test(text);
+}
+
 /** 「有没有…店」只问有没有，不进对比（C32a / #18） */
 export function asksExistenceOnly(text: string): boolean {
   const q = text.trim();
