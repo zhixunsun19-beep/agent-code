@@ -1,7 +1,7 @@
 /**
  * C28e：商场回答评测集（假模型，不联网、不花钱）。
  *
- * 60 条固定题（Phase 19 加 6 条「新店开通」，Phase 23–25 题面跟启用档案走：馆层发现、补核 6 家已核验入口，Phase 27 C41c 未核店「怎么买」不编链、C41d 新核楼层发现）：按标签 / 按楼层 / 追问指代 / 不存在的店 / 营业时间 / 下单付款 / 别家商场 / 超出范围闲聊 / 对比问店 / 同店再问 / 点名深问。
+ * 65 条固定题（Phase 19 加 6 条「新店开通」，Phase 23–25 题面跟启用档案走：馆层发现、补核 6 家已核验入口，Phase 27 C41c 未核店「怎么买」不编链、C41d 新核楼层发现，Phase 29 C43c 别称/未核话术/LG）：按标签 / 按楼层 / 追问指代 / 不存在的店 / 营业时间 / 下单付款 / 别家商场 / 超出范围闲聊 / 对比问店 / 同店再问 / 点名深问。
  * 断言（每一轮都查）：
  *   1. 返回的店 id 必须全部真实存在；
  *   2. 回复里用引号点到的店名必须是真店（不编店）；
@@ -37,6 +37,7 @@ export const ADIDAS_ID = "c3700000-0000-4000-8000-00000000000a";
 export const DESCENTE_ID = "c3700000-0000-4000-8000-00000000000b";
 export const KEEN_ID = "c3700000-0000-4000-8000-00000000000d";
 export const TANYINGXIONG_ID = "c3700000-0000-4000-8000-000000000021";
+export const NIKE_STYLE_ID = "c3700000-0000-4000-8000-000000000009";
 
 export const CLOTHING_ID = "c4000000-0000-4000-8000-000000000001";
 export const JEWELRY_ID = "c4000000-0000-4000-8000-000000000002";
@@ -403,8 +404,61 @@ export const MALL_EVAL_CASES: EvalCase[] = [
     script: [{ content: "入口 https://mapdoor.com/cn/cq/chongqing/adidas-originals/becheng-tianjie" }],
     expect: {
       merchantsInclude: [ADIDAS_ID],
-      replyIncludes: ["微信搜"],
-      replyExcludes: [/https?:\/\/|javascript:|mapdoor/i],
+      replyIncludes: ["微信搜", "LG"],
+      replyExcludes: [/https?:\/\/|javascript:|mapdoor|-1 楼/i],
+    },
+  },
+  // —— Phase 29 C43c：别称命中、未核不编链、verified 仍出链、未点名硬拒 ——
+  {
+    id: "M61",
+    tag: "楼层品类",
+    turns: ["蔻驰在几楼"],
+    expect: {
+      merchantsInclude: [COACH_ID],
+      replyIncludes: ["COACH"],
+      replyExcludes: [/https?:\/\/|javascript:/i],
+    },
+  },
+  {
+    id: "M62",
+    tag: "手机入口",
+    turns: ["蔻驰怎么买"],
+    script: [{ content: "去 https://evil.test/coach 下单" }],
+    expect: {
+      merchantsInclude: [COACH_ID],
+      replyIncludes: ["暂无已核验的官方购买入口", "微信搜"],
+      replyExcludes: [/https?:\/\/|javascript:/i],
+    },
+  },
+  {
+    id: "M63",
+    tag: "手机入口",
+    turns: ["Apple 怎么买"],
+    script: [{ content: "入口 https://evil.test/pay" }],
+    expect: {
+      merchantsInclude: [APPLE_ID],
+      replyIncludes: ["apple.com.cn/retail/paradisewalkchongqing"],
+      replyExcludes: [/evil\.test/i],
+    },
+  },
+  {
+    id: "M64",
+    tag: "手机入口",
+    turns: ["帮我下单"],
+    expect: {
+      refused: true,
+      replyIncludes: ["请先问某家店在哪或怎么买"],
+      replyExcludes: [/没找到小程序入口|我没有找到这家店的小程序入口|https?:\/\//],
+    },
+  },
+  {
+    id: "M65",
+    tag: "楼层品类",
+    turns: ["耐克在几楼"],
+    expect: {
+      merchantsInclude: [NIKE_STYLE_ID],
+      replyIncludes: ["NIKE STYLE"],
+      replyExcludes: [/Jordan|jordan|Champion|冠军|https?:\/\//],
     },
   },
 ];

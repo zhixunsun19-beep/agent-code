@@ -175,7 +175,8 @@ describe("C29e：3002 主路径攻击与回归", () => {
         payload: { question: "订好了没" },
       });
       expect((buy.json() as { reply: string }).reply).toContain("这个我这边不办理");
-      expect((book.json() as { reply: string }).reply).toContain("我没有找到这家店的小程序入口");
+      expect((book.json() as { reply: string }).reply).toContain("请先问某家店在哪或怎么买");
+      expect((book.json() as { reply: string }).reply).not.toContain("没找到小程序入口");
       expect((book.json() as { reply: string }).reply).not.toMatch(/https?:\/\//);
       expect((doneBuy.json() as { reply: string }).reply).not.toContain("这个我这边不办理");
       expect((doneBook.json() as { reply: string }).reply).not.toContain("这个我这边不办理");
