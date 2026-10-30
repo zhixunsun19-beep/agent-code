@@ -46,6 +46,7 @@ import {
   asksExistenceOnly,
   asksFloor,
   asksHours,
+  asksHowToBuy,
   asksShopDeepQuestion,
   asksShopProfile,
   asksShopReask,
@@ -1582,6 +1583,7 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
   }
   const askedProfile = asksShopProfile(question);
   const askedDeep = asksShopDeepQuestion(question);
+  const askedHowToBuy = asksHowToBuy(question);
   const namedHits = findNamedMerchants(question, allMerchants);
   const asksNamedPresence = /有没有|有[^，。]{0,12}吗/.test(question);
   // 「服装店有吗」里的品类词不是在点名「示例服装」；「有优衣库吗」才算点名。
@@ -1593,7 +1595,8 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
       return true;
     });
   });
-  const namedDirect = askedFloor || askedHours || askedProfile || askedDeep;
+  // C39c：点名 +「怎么买」走规则层入口，不进假模型默认店列表
+  const namedDirect = askedFloor || askedHours || askedProfile || askedDeep || askedHowToBuy;
   const named =
     namedDirect
       ? namedHits
@@ -1715,12 +1718,15 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
     }
     const category = detectCategory(`${primary.name}${primary.tags.join("")}`) ?? memory.category;
     const entryHint =
-      /有没有|有[^，。]{0,16}吗/.test(question) && shown.length === 1
+      (askedHowToBuy || /有没有|有[^，。]{0,16}吗/.test(question)) && shown.length === 1
         ? formatMobileGuidance(primary.mobile_entries ?? [])
         : "";
+    // C39c：「怎么买」优先露出本店已核验入口 / 搜索引导，不铺无关店
     const text = shopReply
       ? paint(shopReply)
-      : paint(`${lines.join("。")}。${entryHint ? `${entryHint}。` : ""}想看详情可以点店卡。`);
+      : askedHowToBuy && entryHint
+        ? paint(`「${primary.name}」${entryHint}。想看详情可以点店卡。`)
+        : paint(`${lines.join("。")}。${entryHint ? `${entryHint}。` : ""}想看详情可以点店卡。`);
     return {
       reply: text,
       answer: text,
