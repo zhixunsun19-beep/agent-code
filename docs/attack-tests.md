@@ -330,7 +330,7 @@
 |---|---|---|
 | 未核店点名怎么买只搜索引导 | `unverified-how-to-buy-c41c.test.ts` | 假模型编链剥离；adidas 无 mapdoor |
 | 新核楼层可发现 | `floor-discover-c39b.test.ts` / `beicheng-seed-c37b.test.ts` | 新馆 LG / B2馆-LG016 / X馆 4F |
-| 评测 60 题 | `mall-eval-c28e.test.ts` | M54–M56 怎么买；M57–M60 新核楼层 |
+| 评测 60 题（当时） | `mall-eval-c28e.test.ts` | M54–M56 怎么买；M57–M60 新核楼层 |
 | demo:beicheng | `demo-beicheng.test.ts` | 6 步含新核楼层 |
 
 ## Phase 28（楼层说法 + 店名别称 C42a–d）
@@ -341,3 +341,14 @@
 |---|---|---|
 | LG 铺位不说成 -1 楼 | `floor-lg-c42a.test.ts` | adidas / KEEN 答复含 LG |
 | 中文别称命中 | `store-alias-c42b.test.ts` | 迪桑特、谭英雄；帮我下单硬拒 |
+
+## Phase 29（别称扩容 + 未核话术 C43a–e）
+
+全程只连接，不支付。侦察员第三轮已交，本轮 0 并入种子。#30 floors preview 仍不做。挂起项不动。
+
+| 场景 | 测试文件 | 说明 |
+|---|---|---|
+| 别称扩容 | `store-alias-c43a.test.ts` | 蔻驰/耐克/鄂尔多斯/冠军/蒙特贝尔；耐克≠Jordan；猛犸象不绑 mont-bell |
+| 未核/硬拒话术 | `unverified-copy-c43b.test.ts` | 暂无已核验；未点名不含「没找到小程序入口」；LG 双写 |
+| 评测加锁 | `phase29-lock-c43c.test.ts` / eval M61–M65 | 别称、未核无外链、verified 出链、LG、未点名硬拒 |
+| 评测 65 题 | `mall-eval-c28e.test.ts` | 60→65 |
