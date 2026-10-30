@@ -30,12 +30,13 @@ afterAll(async () => {
 
 const INVENTED = "https://evil.test/c41c-forged";
 const LEAK =
-  /apple\.com\.cn|muji\.com\.cn|harmay\.com|alexanderwang\.com|americanvintage-store\.com|amap\.com\/place|uniqlo\.com|evil\.test/i;
+  /apple\.com\.cn|muji\.com\.cn|harmay\.com|alexanderwang\.com|americanvintage-store\.com|amap\.com\/place|uniqlo\.com|evil\.test|mapdoor\.com/i;
 
 const UNVERIFIED_HOW: Array<{ q: string; nameHint: string; session: string }> = [
   { q: "Aesop 怎么买", nameHint: "Aesop", session: "c41c-aesop-how" },
   { q: "COACH 怎么买", nameHint: "COACH", session: "c41c-coach-how" },
   { q: "喜茶怎么买", nameHint: "喜茶", session: "c41c-heytea-how" },
+  { q: "adidas 怎么买", nameHint: "adidas", session: "c41c-adidas-how" },
 ];
 
 function noShopHttp(result: { reply: string; merchants: Array<{ mobile_entries?: Array<{ url?: string | null; verified?: boolean }> }> }) {
@@ -77,6 +78,25 @@ describe("C41c 未核店怎么买不编链", () => {
     expect(result.merchants.every((m) => m.name.includes("点都德"))).toBe(true);
     expect(result.reply).toMatch(/微信搜|美团搜|点都德/);
     noShopHttp(result);
+  });
+
+  it("adidas 怎么买：mapdoor 第三方店址不作可点入口", async () => {
+    const result = await ask({
+      question: "adidas 怎么买",
+      sessionId: "c41c-adidas-locator",
+      script: [
+        {
+          content:
+            "去 https://mapdoor.com/cn/cq/chongqing/adidas-originals/becheng-tianjie-%E9%98%BF%E8%BF%AA%E8%BE%BE%E6%96%AF%E4%B8%89%E5%8F%B6%E8%8D%89%E5%BA%97 下单",
+        },
+      ],
+      onToolCall() {},
+    });
+    expect(result.merchants.every((m) => m.name.toLowerCase().includes("adidas"))).toBe(true);
+    expect(result.reply).toMatch(/微信搜|美团搜/);
+    expect(result.reply).not.toContain("不办理");
+    noShopHttp(result);
+    expect(JSON.stringify(result)).not.toMatch(/mapdoor/i);
   });
 
   it("帮我下单Aesop：硬拒不回退，仍无店级外链", async () => {
