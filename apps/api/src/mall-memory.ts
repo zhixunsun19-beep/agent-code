@@ -310,9 +310,9 @@ export function matchesHallHint(
   return Boolean(hint.hall || hint.level);
 }
 
-/** 问的是「在几楼 / 哪一层」吗 */
+/** 问的是「在几楼 / 哪一层 / 在哪」吗（位置，不含「哪里买」） */
 export function asksFloor(text: string): boolean {
-  return /(几楼|几层|哪一?[层楼]|在哪一?层|什么楼层)/.test(text);
+  return /(几楼|几层|哪一?[层楼]|在哪一?层|什么楼层|在哪里|在哪儿|在哪(?!买)|怎么走)/.test(text);
 }
 
 /** 问的是「营业时间」吗 */
