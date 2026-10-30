@@ -58,5 +58,8 @@ jobs:
       # C39d：北城天街发现→问店→入口
       - run: pnpm demo:beicheng
 
+      # C40d：审店烟雾（测试库 + 假模型，不需先起 4000）
+      - run: pnpm demo:pilot-review
+
       # C34l：记忆召回评测（假向量，不下载真实模型）
       - run: pnpm eval:memory --fake

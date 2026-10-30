@@ -63,9 +63,21 @@ pnpm demo:beicheng
 2. 问店：`Apple 重庆北城天街在几楼` → 应看到 L1
 3. 入口：`帮我下单Apple 重庆北城天街` → 应拒绝代买，并给出补核表 https://www.apple.com.cn/retail/paradisewalkchongqing
 
-本地跟抄：`pnpm dev` 后开 3002；API 4000；运营审店 3001；匿名聊天 3003。CI 也跑 `pnpm demo:beicheng`。评测 `pnpm eval:mall` 现为 53 题。无支付/预约/下单新接口。
+本地跟抄：`pnpm dev` 后开 3002；API 4000；运营审店 3001；匿名聊天 3003。CI 也跑 `pnpm demo:beicheng` 与 `pnpm demo:pilot-review`。评测 `pnpm eval:mall` 现为 53 题。无支付/预约/下单新接口。
 
 ### 审店烟雾（与 `pnpm demo:pilot-review` 同一步）
+
+合后必跑（CI 已加同一命令；本地复制即可，exit 0 为过）：
+
+```bash
+pnpm demo:pilot-review
+```
+
+默认走测试库 + 假模型，不必先起 4000。对着正在跑的 `pnpm dev` 验收时加：
+
+```bash
+AGENTCODE_API_BASE=http://localhost:4000 pnpm demo:pilot-review
+```
 
 脚本失败会抛可读错误。步骤：
 
