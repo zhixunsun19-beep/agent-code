@@ -221,6 +221,29 @@ export function formatMobileGuidance(entries: MobileEntry[], limit = 3): string 
 
 export const NO_MOBILE_ENTRY_HINT = "这家还没挂手机入口，我不能编链接";
 
+/**
+ * C40a：组装可回复 URL。只收运营已核验且可点的 https。
+ * 未核验的 entry.url / 裸 external_url 一律不进名单，避免误 paint。
+ */
+export function collectAllowedReplyUrls(
+  merchants: Array<{
+    external_url?: string | null;
+    mobile_entries?: MobileEntry[];
+  }>,
+): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const merchant of merchants) {
+    for (const entry of merchant.mobile_entries ?? []) {
+      const url = clickableEntryUrl(entry);
+      if (!url || seen.has(url)) continue;
+      seen.add(url);
+      out.push(url);
+    }
+  }
+  return out;
+}
+
 /** 顾客可见正文：只保留本轮已核验白名单 https，其余 http(s) 剥掉。 */
 export function stripUnverifiedHttpUrls(text: string, allowed: Iterable<string>): string {
   const allow = [...allowed].filter((url) => url.length > 0);

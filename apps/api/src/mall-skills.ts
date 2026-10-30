@@ -16,6 +16,7 @@ import { neutralizeShopText, type FaqAnswer } from "./shop-faq";
 import {
   clickableEntryUrl,
   clickableShopUrl,
+  collectAllowedReplyUrls,
   formatMobileGuidance,
   NO_MOBILE_ENTRY_HINT,
   publicizeMobileEntries,
@@ -1311,14 +1312,8 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
   const mall = await loadEnabledMall(db, mallId);
   const mallName = ownMallLabel(mall?.name ?? "");
   const allMerchants = await listDiscoverableMerchants(db, mallId, apiBaseUrl, at);
-  allowedReplyUrls = allMerchants.flatMap((merchant) => {
-    const urls: string[] = [];
-    if (merchant.external_url) urls.push(merchant.external_url);
-    for (const entry of merchant.mobile_entries ?? []) {
-      if (entry.url) urls.push(entry.url);
-    }
-    return urls;
-  });
+  // C40a：只收 verified/clickable，未核 url 进不了可发现名单被误 paint
+  allowedReplyUrls = collectAllowedReplyUrls(allMerchants);
   const tagVocabulary = [...new Set(allMerchants.flatMap((m) => m.tags))];
   const knownWords = [...tagVocabulary, mallName, "服装", "首饰", "日料", "川菜", "影城", "电影", "餐厅", "安静", "咖啡"];
 
