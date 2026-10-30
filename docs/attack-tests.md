@@ -332,3 +332,12 @@
 | 新核楼层可发现 | `floor-discover-c39b.test.ts` / `beicheng-seed-c37b.test.ts` | 新馆 LG / B2馆-LG016 / X馆 4F |
 | 评测 60 题 | `mall-eval-c28e.test.ts` | M54–M56 怎么买；M57–M60 新核楼层 |
 | demo:beicheng | `demo-beicheng.test.ts` | 6 步含新核楼层 |
+
+## Phase 28（楼层说法 + 店名别称 C42a–d）
+
+全程只连接，不支付。TASKS #35 并入本包。#30 floors preview 仍不做。挂起项不动。
+
+| 场景 | 测试文件 | 说明 |
+|---|---|---|
+| LG 铺位不说成 -1 楼 | `floor-lg-c42a.test.ts` | adidas / KEEN 答复含 LG |
+| 中文别称命中 | `store-alias-c42b.test.ts` | 迪桑特、谭英雄；帮我下单硬拒 |

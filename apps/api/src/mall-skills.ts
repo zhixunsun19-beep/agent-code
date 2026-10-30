@@ -56,7 +56,7 @@ import {
   defaultMallSessionStore,
   detectCategory,
   extractPreferenceTags,
-  isPlaceholderUnverifiedUnit,
+  formatMerchantFloor,
   isValidSessionId,
   matchesHallHint,
   mergeMemory,
@@ -1246,14 +1246,7 @@ function formatOpeningHours(hours: Record<string, string> | null): string | null
 }
 
 function floorLabel(merchant: DiscoverableMerchant): string {
-  if (merchant.floor === null || isPlaceholderUnverifiedUnit(merchant.unit_number)) {
-    return "楼层未核";
-  }
-  if (merchant.unit_number?.includes("未核") && merchant.floor !== null) {
-    return `楼层部分未核（铺位 ${merchant.unit_number}）`;
-  }
-  const unit = merchant.unit_number ? `（铺位 ${merchant.unit_number}）` : "";
-  return `在 ${merchant.floor} 楼${unit}`;
+  return formatMerchantFloor(merchant);
 }
 
 function toAskMerchant(m: DiscoverableMerchant, question: string): MallAskMerchant {

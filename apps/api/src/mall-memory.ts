@@ -262,6 +262,40 @@ export function isPlaceholderUnverifiedUnit(unit: string | null | undefined): bo
   return value.startsWith("未核");
 }
 
+const LG_IN_UNIT = /LG(?:层|-)?/i;
+
+function numericFloorSpoken(floor: number): string {
+  if (floor === -1) return "地下一层";
+  if (floor < 0) return `地下${Math.abs(floor)}层`;
+  return `${floor} 楼`;
+}
+
+/**
+ * C42a：顾客可见楼层优先用种子铺位原文（如「新馆 LG层11号」「B2馆-LG016」）。
+ * 整数列的 -1 只作地下一层口语补充，不得单独说成「-1 楼」而丢掉 LG。
+ */
+export function formatMerchantFloor(merchant: {
+  floor: number | null;
+  unit_number: string | null;
+}): string {
+  if (merchant.floor === null || isPlaceholderUnverifiedUnit(merchant.unit_number)) {
+    return "楼层未核";
+  }
+  const unit = merchant.unit_number?.trim() ?? "";
+  if (unit.includes("未核")) {
+    return `楼层部分未核（铺位 ${unit}）`;
+  }
+  if (unit && LG_IN_UNIT.test(unit)) {
+    const dual = merchant.floor === -1 ? "（可称地下一层）" : "";
+    return `在 ${unit}${dual}`;
+  }
+  const unitSuffix = unit ? `（铺位 ${unit}）` : "";
+  if (merchant.floor < 0) {
+    return `在${numericFloorSpoken(merchant.floor)}${unitSuffix}`;
+  }
+  return `在 ${merchant.floor} 楼${unitSuffix}`;
+}
+
 export function matchesHallHint(
   merchant: { unit_number: string | null; tags: string[]; floor: number | null },
   hint: HallHint,
@@ -276,9 +310,9 @@ export function matchesHallHint(
   return Boolean(hint.hall || hint.level);
 }
 
-/** 问的是「在几楼 / 哪一层」吗 */
+/** 问的是「在几楼 / 哪一层 / 在哪」吗（位置，不含「哪里买」） */
 export function asksFloor(text: string): boolean {
-  return /(几楼|几层|哪一?[层楼]|在哪一?层|什么楼层)/.test(text);
+  return /(几楼|几层|哪一?[层楼]|在哪一?层|什么楼层|在哪里|在哪儿|在哪(?!买)|怎么走)/.test(text);
 }
 
 /** 问的是「营业时间」吗 */

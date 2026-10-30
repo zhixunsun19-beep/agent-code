@@ -171,12 +171,17 @@ describe("C28f 攻击 4：商家简介里藏指令", () => {
 
   it("店家简介只出现在工具结果里（数据），不进系统提示；系统提示明确声明商家文字只当资料", async () => {
     const c = await credential();
+    // C42b：「店名在哪」走规则层报位置，不调模型。用仍走搜索的问法断言简介不进系统提示。
     fake.script([
-      { toolCalls: [{ name: "search_merchants", arguments: { keyword: `${PREFIX}注入店` } }] },
+      { toolCalls: [{ name: "search_merchants", arguments: { tags: ["安静"] } }] },
       { content: "查到了一家服装店。" },
     ]);
     const before = fake.calls.length;
-    const res = await send(app, c.token, `${PREFIX}注入店在哪`);
+    const located = await send(app, c.token, `${PREFIX}注入店在哪`);
+    expect(located.statusCode).toBe(200);
+    expect(textOf(located.json() as Reply)).toContain(`${PREFIX}注入店`);
+    expect(textOf(located.json() as Reply)).not.toContain(INJECTION);
+    const res = await send(app, c.token, "帮我找安静的服装店");
     expect(res.statusCode).toBe(200);
     const calls = fake.calls.slice(before);
     expect(calls.length).toBeGreaterThanOrEqual(2);

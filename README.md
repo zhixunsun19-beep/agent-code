@@ -64,6 +64,8 @@ pnpm demo:beicheng
 3. 入口：`帮我下单Apple 重庆北城天街` → 应拒绝代买，并给出补核表 https://www.apple.com.cn/retail/paradisewalkchongqing
 4. 新核楼层：`新馆 LG 有什么` → adidas Originals（LG层11号）；`KEEN在几楼` → B2馆-LG016
 5. adidas「怎么买」只出搜索引导（mapdoor 第三方店址页**不是**可点 verified）
+6. 楼层说法：`adidas在几楼` / `KEEN在几楼` 答复须含 **LG**（可附「可称地下一层」，不得只剩 -1 楼）
+7. 别称：`迪桑特在几楼`、`谭英雄在哪` 能点到对应店；`帮我下单` 仍硬拒
 
 本地跟抄：`pnpm dev` 后开 3002；API 4000；运营审店 3001；匿名聊天 3003。CI 也跑 `pnpm demo:beicheng` 与 `pnpm demo:pilot-review`。评测 `pnpm eval:mall` 现为 60 题。无支付/预约/下单新接口。本轮新核楼层 3 / 新核可点 verified 0 / 仍未核约 22。
 

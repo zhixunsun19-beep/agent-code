@@ -8,6 +8,7 @@ import { agents, genericMerchants, malls, type Db } from "@agent-code/db";
 import { and, eq } from "drizzle-orm";
 
 import { asksWriteAction } from "./mall-ask-rules";
+import { formatMerchantFloor } from "./mall-memory";
 import type { ExternalSkillContext } from "./external-skills";
 import { isAllowlistedMiniappUrl } from "./external-url";
 import { MINIAPP_DOMAIN_ALLOWLIST } from "./shop-onboard-rules";
@@ -194,11 +195,10 @@ function formatOpeningHours(hours: Record<string, string> | null): string | null
 }
 
 function floorLine(profile: { floor: number | null; unit_number: string | null }): string {
-  if (profile.floor === null) {
+  if (profile.floor === null && !profile.unit_number) {
     return "楼层没登记";
   }
-  const unit = profile.unit_number ? `（铺位 ${profile.unit_number}）` : "";
-  return `在 ${profile.floor} 楼${unit}`;
+  return formatMerchantFloor(profile);
 }
 
 function miniappLine(url: string | null, entries: MobileEntry[]): string {

@@ -11,7 +11,18 @@ export function baseName(name: string): string {
   return name.replace(/[（(][^）)]*[）)]/g, "").trim();
 }
 
-/** 一家店可以被叫的名字：全名、去括号名、去「演示/示例」前缀名（≥2 字）。 */
+/** C42b：少量明确中文/品牌别称，禁止大词库。 */
+const EXTRA_STORE_ALIASES: ReadonlyArray<{ includes: string; aliases: readonly string[] }> = [
+  { includes: "DESCENTE", aliases: ["迪桑特", "DESCENTE"] },
+  { includes: "谭英雄", aliases: ["谭英雄", "谭英雄火锅"] },
+  { includes: "无印良品", aliases: ["无印良品"] },
+];
+
+function isLatinToken(value: string): boolean {
+  return /^[A-Za-z][A-Za-z0-9&-]{1,24}$/.test(value);
+}
+
+/** 一家店可以被叫的名字：全名、去括号名、去「演示/示例」前缀名、括号内品牌、少量别称（≥2 字）。 */
 export function merchantAliases(name: string): string[] {
   const aliases = new Set<string>();
   const full = name.trim();
@@ -27,7 +38,23 @@ export function merchantAliases(name: string): string[] {
   const stripped = withoutDemo.replace(/^示例/, "");
   if (stripped.length >= 2) aliases.add(stripped);
   const firstLatin = withoutDemo.split(/[\s·•・]/)[0] ?? "";
-  if (/^[A-Za-z][A-Za-z0-9&-]{1,24}$/.test(firstLatin)) aliases.add(firstLatin);
+  if (isLatinToken(firstLatin)) aliases.add(firstLatin);
+  const embeddedLatin = withoutDemo.match(/[A-Za-z][A-Za-z0-9&-]{1,24}/);
+  if (embeddedLatin && isLatinToken(embeddedLatin[0]!)) aliases.add(embeddedLatin[0]!);
+  for (const m of full.matchAll(/[（(]([^）)]+)[）)]/g)) {
+    const inner = (m[1] ?? "").trim();
+    if (/^[\u4e00-\u9fa5]{2,8}$/.test(inner) && !/(店|商场|天街|广场|购物)/.test(inner)) {
+      aliases.add(inner);
+    }
+    if (isLatinToken(inner)) aliases.add(inner);
+  }
+  const firstChunk = withoutDemo.split(/[·•・]/)[0]?.trim() ?? "";
+  if (/^[\u4e00-\u9fa5]{2,8}$/.test(firstChunk)) aliases.add(firstChunk);
+  for (const row of EXTRA_STORE_ALIASES) {
+    if (full.includes(row.includes) || withoutDemo.includes(row.includes)) {
+      for (const alias of row.aliases) aliases.add(alias);
+    }
+  }
   return [...aliases];
 }
 
