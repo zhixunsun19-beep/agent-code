@@ -6,6 +6,7 @@
  * 楼层：清单写得到的写入 unit_number；标「未核」的 floor 留空（整数列存不了「未核」），
  * unit_number 保留「未核 · 来源：Phase23 清单」及区位说明。
  * 入口：C38a 仍只有建议搜索词；核实 https 在 C38b 再写。
+ * C41b（待侦察员补核 md）：只把本轮核到的 verifiedUrl 写入对应行；未核行不动；禁止猜楼层、禁止编链。
  */
 import type { MobileEntry } from '@agent-code/db';
 

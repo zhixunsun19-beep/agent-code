@@ -47,7 +47,7 @@ pnpm dev
 
 门店 Agent Card / 对外能力接口说明见 [`docs/agent-card.md`](docs/agent-card.md)；攻击用例对照见 [`docs/attack-tests.md`](docs/attack-tests.md)。
 
-评测：`pnpm eval:mall`（53 题）；`pnpm eval:memory --fake`（CI 假向量，不下载模型）。真实向量：`EMBEDDING_PROVIDER=transformers pnpm eval:memory`（本地 bge-small-zh，512 维 fp32）。华新三层演示：`pnpm demo:huaxin-floors`。试点加固演示：`pnpm demo:pilot-harden`。北城天街跟抄：`pnpm demo:beicheng`。
+评测：`pnpm eval:mall`（56 题）；`pnpm eval:memory --fake`（CI 假向量，不下载模型）。真实向量：`EMBEDDING_PROVIDER=transformers pnpm eval:memory`（本地 bge-small-zh，512 维 fp32）。华新三层演示：`pnpm demo:huaxin-floors`。试点加固演示：`pnpm demo:pilot-harden`。北城天街跟抄：`pnpm demo:beicheng`。
 
 ## 试点演示（龙湖·北城天街）
 
@@ -63,7 +63,7 @@ pnpm demo:beicheng
 2. 问店：`Apple 重庆北城天街在几楼` → 应看到 L1
 3. 入口：`帮我下单Apple 重庆北城天街` → 应拒绝代买，并给出补核表 https://www.apple.com.cn/retail/paradisewalkchongqing
 
-本地跟抄：`pnpm dev` 后开 3002；API 4000；运营审店 3001；匿名聊天 3003。CI 也跑 `pnpm demo:beicheng` 与 `pnpm demo:pilot-review`。评测 `pnpm eval:mall` 现为 53 题。无支付/预约/下单新接口。
+本地跟抄：`pnpm dev` 后开 3002；API 4000；运营审店 3001；匿名聊天 3003。CI 也跑 `pnpm demo:beicheng` 与 `pnpm demo:pilot-review`。评测 `pnpm eval:mall` 现为 56 题（含 C41c 未核店「怎么买」不编链）。无支付/预约/下单新接口。C41d 新核店演示覆盖等侦察员补核文件后再补。
 
 ### 审店烟雾（与 `pnpm demo:pilot-review` 同一步）
 
