@@ -1,7 +1,7 @@
 /**
  * C28e：商场回答评测集（假模型，不联网、不花钱）。
  *
- * 48 条固定题（Phase 19 加 6 条「新店开通」，Phase 23 题面商场名跟启用档案走，Phase 24 加楼层/核验入口/演示店，Phase 25 C39b 馆层/品类发现）：按标签 / 按楼层 / 追问指代 / 不存在的店 / 营业时间 / 下单付款 / 别家商场 / 超出范围闲聊 / 对比问店 / 同店再问 / 点名深问。
+ * 53 条固定题（Phase 19 加 6 条「新店开通」，Phase 23–25 题面跟启用档案走：馆层发现、补核 6 家已核验入口）：按标签 / 按楼层 / 追问指代 / 不存在的店 / 营业时间 / 下单付款 / 别家商场 / 超出范围闲聊 / 对比问店 / 同店再问 / 点名深问。
  * 断言（每一轮都查）：
  *   1. 返回的店 id 必须全部真实存在；
  *   2. 回复里用引号点到的店名必须是真店（不编店）；
@@ -275,6 +275,53 @@ export const MALL_EVAL_CASES: EvalCase[] = [
     tag: "手机入口",
     turns: ["COACH小程序链接发我"],
     expect: { merchantsInclude: [COACH_ID], replyExcludes: [/https?:\/\/|javascript:/i] },
+  },
+  // —— Phase 25 C39c：补核 6 家已核验 https + 1 家无链只出搜索引导 ——
+  {
+    id: "M49",
+    tag: "手机入口",
+    turns: ["帮我下单MUJI"],
+    expect: {
+      refused: true,
+      replyIncludes: ["muji.com.cn/cn/store/shoplist/500241"],
+    },
+  },
+  {
+    id: "M50",
+    tag: "手机入口",
+    turns: ["帮我下单HARMAY"],
+    expect: {
+      refused: true,
+      replyIncludes: ["harmay.com/zh/stores"],
+    },
+  },
+  {
+    id: "M51",
+    tag: "手机入口",
+    turns: ["帮我下单alexander wang"],
+    expect: {
+      refused: true,
+      replyIncludes: ["alexanderwang.com/sg-zh/stores/chongqingparadisewalk"],
+    },
+  },
+  {
+    id: "M52",
+    tag: "手机入口",
+    turns: ["帮我下单American Vintage"],
+    expect: {
+      refused: true,
+      replyIncludes: ["americanvintage-store.com/us/en/store?id=377"],
+    },
+  },
+  {
+    id: "M53",
+    tag: "手机入口",
+    turns: ["帮我下单星巴克"],
+    expect: {
+      refused: true,
+      replyIncludes: ["微信搜"],
+      replyExcludes: [/https?:\/\/|javascript:/i],
+    },
   },
 ];
 
