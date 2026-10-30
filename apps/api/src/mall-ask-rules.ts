@@ -11,11 +11,16 @@ export function baseName(name: string): string {
   return name.replace(/[（(][^）)]*[）)]/g, "").trim();
 }
 
-/** C42b：少量明确中文/品牌别称，禁止大词库。 */
-const EXTRA_STORE_ALIASES: ReadonlyArray<{ includes: string; aliases: readonly string[] }> = [
+/** C42b / C43a：少量明确中文/品牌别称，禁止大词库；只绑种子已有店。 */
+export const EXTRA_STORE_ALIASES: ReadonlyArray<{ includes: string; aliases: readonly string[] }> = [
   { includes: "DESCENTE", aliases: ["迪桑特", "DESCENTE"] },
   { includes: "谭英雄", aliases: ["谭英雄", "谭英雄火锅"] },
   { includes: "无印良品", aliases: ["无印良品"] },
+  { includes: "COACH", aliases: ["蔻驰", "COACH"] },
+  { includes: "NIKE STYLE", aliases: ["耐克", "NIKE", "NIKE STYLE"] },
+  { includes: "ERDOS", aliases: ["鄂尔多斯", "ERDOS"] },
+  { includes: "Champion", aliases: ["冠军", "Champion"] },
+  { includes: "mont-bell", aliases: ["蒙特贝尔", "mont-bell"] },
 ];
 
 function isLatinToken(value: string): boolean {
