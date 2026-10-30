@@ -217,6 +217,10 @@ export function MallBoard() {
           }),
         ]);
 
+        if (mallRes.status === 429 || merchantsRes.status === 429) {
+          setErrorMessage("尝试太多次，请稍后再试。");
+          return;
+        }
         if (mallRes.status === 401 || merchantsRes.status === 401) {
           clearStoredToken();
           setToken(null);

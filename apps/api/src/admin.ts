@@ -4,7 +4,9 @@ import { agentCodes, agents, restaurants, tables, type Db } from "@agent-code/db
 import { and, asc, eq } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 
-import { resolveMallAuth } from "./mall-auth";
+import { AUTH_FAIL_BODY, authFailKey, type AuthFailLimiter } from "./auth-fail-limit";
+import { extractBearerToken } from "./auth";
+import { isShopSelfPath, resolveMallAuth } from "./mall-auth";
 import { registerAdminExternalOnScope } from "./admin-external";
 import { registerAdminMallOnScope } from "./admin-mall";
 import { registerAdminRestaurantRoutes } from "./admin-restaurant";
@@ -22,6 +24,9 @@ export type AdminOptions = {
   /** 商场运营口令；空则只认 adminToken */
   mallOpsToken?: string;
   webBaseUrl: string;
+  /** C38c：口令失败限速（测试可注入） */
+  authFailLimiter?: AuthFailLimiter;
+  authFailKeyPrefix?: string;
 };
 
 type AgentStatus = "active" | "disabled";
@@ -211,20 +216,39 @@ export async function insertCodeWithGeneratedId(
 
 // ---------------------------------------------------------------------- 路由
 
+function authFailTarget(method: string, url: string): string {
+  if (!isShopSelfPath(method, url)) return "ops";
+  const path = url.split("?")[0] ?? "";
+  const match =
+    /\/mall\/shop-onboard\/([0-9a-fA-F-]{36})/.exec(path) ??
+    /\/mall\/generic-merchants\/([0-9a-fA-F-]{36})/.exec(path);
+  return match?.[1] ? `shop:${match[1]}` : "shop";
+}
+
 export function registerAdminRoutes(app: FastifyInstance, options: AdminOptions): void {
   const { db, adminToken, webBaseUrl } = options;
   const mallOpsToken = options.mallOpsToken ?? "";
+  const failLimiter = options.authFailLimiter;
+  const failPrefix = options.authFailKeyPrefix ?? "";
 
   app.register(
     async (scope) => {
       // 运营口令走原 ADMIN_TOKEN / MALL_OPS_TOKEN；店主口令只放行自家开通接口
       scope.addHook("onRequest", async (request, reply) => {
-        const auth = await resolveMallAuth(request, db, adminToken, mallOpsToken);
-        if (!auth) {
-          reply.code(401).send({ error: "unauthorized" });
+        const target = authFailTarget(request.method, request.url);
+        const key = authFailKey({ prefix: failPrefix, ip: request.ip, target });
+        if (failLimiter?.isLimited(key)) {
+          reply.code(429).send(AUTH_FAIL_BODY);
           return;
         }
-        request.mallAuth = auth;
+        const auth = await resolveMallAuth(request, db, adminToken, mallOpsToken);
+        if (auth) {
+          failLimiter?.clear(key);
+          request.mallAuth = auth;
+          return;
+        }
+        failLimiter?.recordFailure(key);
+        reply.code(401).send(AUTH_FAIL_BODY);
       });
 
       scope.get("/agents", async (_request, reply) => {

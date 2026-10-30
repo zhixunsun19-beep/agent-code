@@ -9,6 +9,7 @@ import { createDb } from "@agent-code/db";
 import { config } from "dotenv";
 
 import { buildApp } from "./app";
+import { createAuthFailLimiter } from "./auth-fail-limit";
 import { TrustProxyConfigError, resolveTrustProxy } from "./trust-proxy";
 
 // `pnpm --filter @agent-code/api dev` 的 cwd 是 apps/api，仓库根在它上两级
@@ -65,6 +66,11 @@ const app = buildApp({
   apiBaseUrl: process.env.API_BASE_URL,
   chatModel,
   trustProxy: loadTrustProxy(),
+  authFailLimiter: createAuthFailLimiter({
+    limit: Number(process.env.AUTH_FAIL_LIMIT ?? 8),
+    windowMs: Number(process.env.AUTH_FAIL_WINDOW_MS ?? 600_000),
+  }),
+  authFailKeyPrefix: process.env.AUTH_FAIL_KEY_PREFIX ?? "",
 });
 
 const start = async () => {
