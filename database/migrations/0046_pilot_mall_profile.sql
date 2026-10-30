@@ -1,4 +1,5 @@
 -- C37a：启用商场改为重庆试点占位名（清单未到前不用真商场名）
+-- Phase24 清理：0049_pilot_mall_name_cleanup.sql 仅把仍为占位的名称改成龙湖·北城天街，不重写本文件历史步骤。
 UPDATE "malls"
 SET
   "name" = '试点商场（重庆）',
