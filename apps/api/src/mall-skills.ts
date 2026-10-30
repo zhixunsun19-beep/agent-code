@@ -1220,6 +1220,7 @@ function formatOpeningHours(hours: Record<string, string> | null): string | null
 
 function floorLabel(merchant: DiscoverableMerchant): string {
   if (merchant.floor === null) {
+    if (merchant.unit_number) return `楼层未核（${merchant.unit_number}）`;
     return "楼层没登记";
   }
   const unit = merchant.unit_number ? `（铺位 ${merchant.unit_number}）` : "";

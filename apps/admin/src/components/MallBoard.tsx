@@ -131,6 +131,7 @@ export function MallBoard() {
   const [importSummary, setImportSummary] = useState<ImportSummary | null>(null);
   const [importBusy, setImportBusy] = useState(false);
   const [importUpsert, setImportUpsert] = useState(false);
+  const [importFloorsOnly, setImportFloorsOnly] = useState(false);
   const [importMessage, setImportMessage] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<
     Record<
@@ -538,7 +539,7 @@ export function MallBoard() {
         headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
         body: JSON.stringify({
           text: importText,
-          mode: importUpsert ? "upsert" : "insert",
+          mode: importFloorsOnly ? "floors" : importUpsert ? "upsert" : "insert",
           ...(mallId ? { mall_id: mallId } : {}),
         }),
       });
@@ -899,9 +900,9 @@ export function MallBoard() {
       <section className="mt-8 space-y-3 rounded border border-zinc-800 bg-zinc-950/40 p-4" data-testid="import-section">
         <h2 className="text-lg font-medium text-zinc-50">批量导入薄店家</h2>
         <p className="text-xs text-zinc-500">
-          从表格里复制粘贴（也可以粘 CSV）。列：店名、楼层、标签（用「、」分隔）、简介、外链（可空，只许 http/https）。
-          一次最多 {IMPORT_MAX_ROWS} 行；只导入当前启用商场（或所选 mall_id）下的通用店家。不会改已有的餐厅、影院或店（除非勾选覆盖本商场 generic）。默认同名跳过，也不会动别的商场。
-          先「预览」检查，再「确认写入」。真实商家清单未到时，用此工具导入。
+          从表格里复制粘贴（也可以粘 CSV）。列：店名、楼层、标签（用「、」分隔）、简介、外链（可空）、铺位。
+          一次最多 {IMPORT_MAX_ROWS} 行；只导入当前启用商场（或所选 mall_id）下的通用店家。不会改已有的餐厅、影院（除非勾选覆盖本商场 generic）。默认同名跳过，也不会动别的商场。
+          勾选「只改楼层」时：按店名更新本商场楼层/铺位，不新建、不改简介外链；楼层填「未核」或留空可回滚到未核标注。先「预览」再「确认写入」。
         </p>
         <textarea
           className="h-40 w-full rounded border border-zinc-700 bg-zinc-900 px-3 py-2 font-mono text-xs text-zinc-50"
@@ -912,16 +913,29 @@ export function MallBoard() {
             setImportSummary(null);
             setImportMessage(null);
           }}
-          placeholder={"店名\t楼层\t标签\t简介\t外链\n示例鞋店\t2\t鞋靴、安静\t安静的小鞋店\thttps://example.com/shoes"}
+          placeholder={"店名\t楼层\t铺位\nCOACH（旗舰店）\t2\t运营核验·B馆2F"}
           aria-label="批量导入内容"
         />
         <label className="flex items-center gap-2 text-sm text-zinc-300">
           <input
             type="checkbox"
             checked={importUpsert}
+            disabled={importFloorsOnly} // pragma: allowlist secret
             onChange={(event) => setImportUpsert(event.target.checked)}
           />
           覆盖本商场已有店（按 mall 过滤，不改别家商场）
+        </label>
+        <label className="flex items-center gap-2 text-sm text-zinc-300">
+          <input
+            type="checkbox"
+            data-testid="import-floors-only"
+            checked={importFloorsOnly}
+            onChange={(event) => {
+              setImportFloorsOnly(event.target.checked);
+              if (event.target.checked) setImportUpsert(false);
+            }}
+          />
+          只改楼层/铺位（预览后可回滚到「未核」；不静默改简介）
         </label>
         <div className="flex flex-wrap gap-2">
           <button
@@ -1054,6 +1068,7 @@ export function MallBoard() {
                   <label className="flex flex-col gap-1 text-sm text-zinc-300">
                     楼层
                     <input
+                      aria-label={`楼层 ${merchant.shop_name}`}
                       value={draft.floor}
                       onChange={(event) =>
                         setDrafts((prev) => ({
@@ -1061,12 +1076,14 @@ export function MallBoard() {
                           [merchant.agent_id]: { ...draft, floor: event.target.value },
                         }))
                       }
+                      placeholder="整数；未核请留空"
                       className="rounded border border-zinc-700 bg-zinc-900 px-3 py-2 text-zinc-50"
                     />
                   </label>
                   <label className="flex flex-col gap-1 text-sm text-zinc-300">
-                    铺位号
+                    铺位号 / 楼层备注
                     <input
+                      aria-label={`铺位号 ${merchant.shop_name}`}
                       value={draft.unit_number}
                       onChange={(event) =>
                         setDrafts((prev) => ({
@@ -1074,6 +1091,7 @@ export function MallBoard() {
                           [merchant.agent_id]: { ...draft, unit_number: event.target.value },
                         }))
                       }
+                      placeholder="未核 · 来源：Phase23 清单"
                       className="rounded border border-zinc-700 bg-zinc-900 px-3 py-2 text-zinc-50"
                     />
                   </label>

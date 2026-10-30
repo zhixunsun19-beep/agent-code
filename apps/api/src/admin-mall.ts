@@ -396,7 +396,7 @@ export function registerAdminMallOnScope(scope: FastifyInstance, db: Db): void {
           properties: {
             mall_id: { type: ["string", "null"], format: "uuid" },
             floor: { type: ["integer", "null"] },
-            unit_number: { type: ["string", "null"], maxLength: 40 },
+            unit_number: { type: ["string", "null"], maxLength: 160 },
             tags: {
               type: "array",
               items: { type: "string", minLength: 1, maxLength: 40 },
@@ -570,7 +570,7 @@ export function registerAdminMallOnScope(scope: FastifyInstance, db: Db): void {
             address: { type: "string", maxLength: 200 },
             mall_id: { type: ["string", "null"], format: "uuid" },
             floor: { type: ["integer", "null"] },
-            unit_number: { type: ["string", "null"], maxLength: 40 },
+            unit_number: { type: ["string", "null"], maxLength: 160 },
             tags: {
               type: "array",
               items: { type: "string", minLength: 1, maxLength: 40 },

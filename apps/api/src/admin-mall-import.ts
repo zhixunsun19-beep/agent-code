@@ -38,6 +38,7 @@ export type ImportRowInput = {
   description?: unknown;
   external_url?: unknown;
   unit_number?: unknown;
+  floor_note?: unknown;
 };
 
 export type ImportRowData = {
@@ -74,10 +75,15 @@ export const IMPORT_ERROR_MESSAGES: Record<string, string> = {
   tag_too_long: "有标签超过 40 字",
   description_too_long: "简介超过 1000 字",
   external_url_invalid: "链接不在允许范围：外链只允许 https，且限微信、抖音、美团、淘宝官方域名（http / https 以外一律拒绝）",
-  unit_number_too_long: "铺位号超过 40 字",
+  unit_number_too_long: "铺位号超过 160 字",
   duplicate_in_batch: "和本批里前面的店重名",
   name_taken_by_non_generic: "商场里已有同名的餐厅 / 影院，导入不会改它",
+  shop_not_in_mall: "本商场没有这家通用店，批量改楼层不会新建",
 };
+
+/** C38a：铺位 / 楼层备注（未核来源）可比店主开通的 40 字位置更长 */
+export const FLOOR_UNIT_MAX_CHARS = 160;
+export const FLOOR_UNVERIFIED_FALLBACK = "未核 · 来源：Phase23 清单";
 
 /** 店名归一化：全角半角统一、去首尾空白、折叠空白、转小写 —— 去重 key */
 export function normalizeShopName(name: string): string {
@@ -146,6 +152,8 @@ const HEADER_ALIASES: Record<string, keyof ImportRowData> = {
   铺位: "unit_number",
   铺位号: "unit_number",
   unit_number: "unit_number",
+  楼层备注: "unit_number",
+  floor_note: "unit_number",
 };
 
 const DEFAULT_COLUMNS: Array<keyof ImportRowData> = [
@@ -229,11 +237,15 @@ export function validateImportRow(input: ImportRowInput): { data: ImportRowData 
   let floor: number | null = null;
   if (input.floor !== undefined && input.floor !== null && String(input.floor).trim() !== "") {
     const text = String(input.floor).trim();
-    const n = Number(text);
-    if (!/^-?\d+$/.test(text) || !Number.isInteger(n) || n < -10 || n > 200) {
-      errors.push("floor_invalid");
+    if (text === "未核" || text === FLOOR_UNVERIFIED_FALLBACK) {
+      floor = null;
     } else {
-      floor = n;
+      const n = Number(text);
+      if (!/^-?\d+$/.test(text) || !Number.isInteger(n) || n < -10 || n > 200) {
+        errors.push("floor_invalid");
+      } else {
+        floor = n;
+      }
     }
   }
 
@@ -251,8 +263,14 @@ export function validateImportRow(input: ImportRowInput): { data: ImportRowData 
   const url = normalizeMiniappUrl(urlRaw === undefined ? null : urlRaw, MINIAPP_DOMAIN_ALLOWLIST);
   if (!url.ok) errors.push("external_url_invalid");
 
-  const unit = typeof input.unit_number === "string" ? input.unit_number.trim() : "";
-  if ([...unit].length > 40) errors.push("unit_number_too_long");
+  const unitRaw =
+    typeof input.unit_number === "string"
+      ? input.unit_number
+      : typeof input.floor_note === "string"
+        ? input.floor_note
+        : "";
+  const unit = unitRaw.trim();
+  if ([...unit].length > FLOOR_UNIT_MAX_CHARS) errors.push("unit_number_too_long");
   else if (CONTROL_CHARS.test(unit)) errors.push("unit_number_invalid");
 
   if (errors.length > 0) {
@@ -266,7 +284,7 @@ export function validateImportRow(input: ImportRowInput): { data: ImportRowData 
       tags,
       description,
       external_url: url.ok ? url.url : null,
-      unit_number: unit || null,
+      unit_number: unit || (floor === null ? FLOOR_UNVERIFIED_FALLBACK : null),
     },
   };
 }
@@ -281,6 +299,8 @@ export type ExistingShops = {
 export type ClassifyOptions = {
   /** upsert：本商场已有 generic 标为 update（覆盖资料）；默认 exists 跳过 */
   upsert?: boolean;
+  /** C38a：只改本商场已有店的楼层/铺位，不新建、不改简介外链 */
+  floors?: boolean;
 };
 
 /** 出错行也要看得见用户填的店名：去控制字符、截 100 字 */
@@ -313,7 +333,15 @@ export function classifyRows(
       } else {
         seen.add(key);
         const kind = existing.byName.get(key);
-        if (kind === "generic") {
+        if (options.floors) {
+          if (kind === "generic") {
+            result.status = "update";
+          } else if (kind) {
+            result.errors.push("name_taken_by_non_generic");
+          } else {
+            result.errors.push("shop_not_in_mall");
+          }
+        } else if (kind === "generic") {
           result.status = options.upsert ? "update" : "exists";
         } else if (kind) {
           result.errors.push("name_taken_by_non_generic");
@@ -355,10 +383,17 @@ export function csvCell(value: string, opts: { textColumn?: boolean } = {}): str
   return /[",\n\r\t]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
 }
 
-export const EXPORT_HEADER = ["店名", "楼层", "标签", "简介", "外链"];
+export const EXPORT_HEADER = ["店名", "楼层", "标签", "简介", "外链", "铺位"];
 
 export function buildExportCsv(
-  rows: Array<{ name: string; floor: number | null; tags: string[]; description: string; external_url: string | null }>,
+  rows: Array<{
+    name: string;
+    floor: number | null;
+    tags: string[];
+    description: string;
+    external_url: string | null;
+    unit_number?: string | null;
+  }>,
 ): string {
   const lines = [EXPORT_HEADER.join(",")];
   for (const row of rows) {
@@ -369,6 +404,7 @@ export function buildExportCsv(
         csvCell(row.tags.join("、")),
         csvCell(row.description),
         csvCell(row.external_url ?? ""),
+        csvCell(row.unit_number ?? ""),
       ].join(","),
     );
   }
@@ -381,8 +417,8 @@ type ImportBody = {
   text?: string;
   rows?: ImportRowInput[];
   mall_id?: string;
-  /** insert（默认）跳过已有 generic；upsert 覆盖本商场同名 generic */
-  mode?: "insert" | "upsert";
+  /** insert（默认）跳过已有 generic；upsert 覆盖本商场同名 generic；floors 只改楼层/铺位 */
+  mode?: "insert" | "upsert" | "floors";
 };
 
 async function resolveRows(
@@ -443,7 +479,7 @@ const importBodySchema = {
     text: { type: "string", maxLength: MAX_TEXT_CHARS },
     rows: { type: "array", maxItems: IMPORT_MAX_ROWS + 1, items: { type: "object" } },
     mall_id: { type: "string", format: "uuid" },
-    mode: { type: "string", enum: ["insert", "upsert"] },
+    mode: { type: "string", enum: ["insert", "upsert", "floors"] },
   },
 };
 
@@ -470,7 +506,10 @@ export function registerMallImportRoutes(scope: FastifyInstance, db: Db): void {
         return;
       }
       const existing = await loadExistingShops(db, mallId);
-      const results = classifyRows(resolved.rows, existing, { upsert: request.body.mode === "upsert" });
+      const results = classifyRows(resolved.rows, existing, {
+        upsert: request.body.mode === "upsert",
+        floors: request.body.mode === "floors",
+      });
       reply.send({ mall_id: mallId, max_rows: IMPORT_MAX_ROWS, summary: summarize(results), rows: results });
     },
   );
@@ -500,7 +539,8 @@ export function registerMallImportRoutes(scope: FastifyInstance, db: Db): void {
         await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`mall-import:${mallId}`}))`);
         const existing = await loadExistingShops(tx, mallId);
         const upsert = request.body.mode === "upsert";
-        const results = classifyRows(resolved.rows, existing, { upsert });
+        const floorsOnly = request.body.mode === "floors";
+        const results = classifyRows(resolved.rows, existing, { upsert, floors: floorsOnly });
         const created: Array<{ row: number; agent_id: string; name: string }> = [];
         const updated: Array<{ row: number; agent_id: string; name: string }> = [];
         for (const result of results) {
@@ -511,28 +551,38 @@ export function registerMallImportRoutes(scope: FastifyInstance, db: Db): void {
             const ids = existing.genericByName.get(key);
             if (!ids) continue;
             const now = new Date();
-            await tx
-              .update(genericMerchants)
-              .set({
-                description: data.description,
-                externalUrl: data.external_url,
-                updatedAt: now,
-              })
-              .where(eq(genericMerchants.id, ids.genericId));
+            if (!floorsOnly) {
+              await tx
+                .update(genericMerchants)
+                .set({
+                  description: data.description,
+                  externalUrl: data.external_url,
+                  updatedAt: now,
+                })
+                .where(eq(genericMerchants.id, ids.genericId));
+            }
             await tx
               .update(agents)
-              .set({
-                floor: data.floor,
-                unitNumber: data.unit_number,
-                tags: data.tags,
-                name: `${data.name} Agent`,
-                updatedAt: now,
-              })
+              .set(
+                floorsOnly
+                  ? {
+                      floor: data.floor,
+                      unitNumber: data.unit_number,
+                      updatedAt: now,
+                    }
+                  : {
+                      floor: data.floor,
+                      unitNumber: data.unit_number,
+                      tags: data.tags,
+                      name: `${data.name} Agent`,
+                      updatedAt: now,
+                    },
+              )
               .where(eq(agents.id, ids.agentId));
             updated.push({ row: result.row, agent_id: ids.agentId, name: data.name });
             continue;
           }
-          if (result.status !== "new") continue;
+          if (result.status !== "new" || floorsOnly) continue;
           const [shop] = await tx
             .insert(genericMerchants)
             .values({
@@ -615,6 +665,7 @@ export function registerMallImportRoutes(scope: FastifyInstance, db: Db): void {
           externalUrl: genericMerchants.externalUrl,
           floor: agents.floor,
           tags: agents.tags,
+          unitNumber: agents.unitNumber,
         })
         .from(agents)
         .innerJoin(genericMerchants, eq(genericMerchants.id, agents.genericMerchantId))
@@ -629,6 +680,7 @@ export function registerMallImportRoutes(scope: FastifyInstance, db: Db): void {
           tags: r.tags ?? [],
           description: r.description,
           external_url: r.externalUrl,
+          unit_number: r.unitNumber,
         })),
       );
       reply

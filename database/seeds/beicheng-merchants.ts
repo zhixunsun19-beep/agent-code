@@ -1,12 +1,15 @@
 /**
- * C37b：龙湖·北城天街真实商家（观音桥 / 重庆北城天街，34 家）。
- * 来源：Phase23-试点商场真实商家清单-2026-10-30。只做连接，不编外链。
+ * C37b / C38a：龙湖·北城天街真实商家（观音桥 / 重庆北城天街，34 家）。
+ * 来源：Phase23-试点商场真实商家清单-2026-10-30；楼层补丁：Phase24 北城天街楼层入口补核-2026-10-30。
+ * 只做连接，不编外链。
  *
  * 楼层：清单写得到的写入 unit_number；标「未核」的 floor 留空（整数列存不了「未核」），
- * unit_number 保留清单原文并带「未核」。
- * 入口：只有建议搜索词，url 一律不填、verified 一律 false。
+ * unit_number 保留「未核 · 来源：Phase23 清单」及区位说明。
+ * 入口：C38a 仍只有建议搜索词；核实 https 在 C38b 再写。
  */
 import type { MobileEntry } from '@agent-code/db';
+
+export const FLOOR_UNVERIFIED_SOURCE = '未核 · 来源：Phase23 清单';
 
 export type BeichengShopSeed = {
   n: number;
@@ -14,7 +17,7 @@ export type BeichengShopSeed = {
   category: '服装' | '首饰' | '茶饮' | '美妆' | '数码' | '其他';
   /** 能从清单解析出的整数层；未核 / 跨层无法唯一对应时为 null */
   floor: number | null;
-  /** 清单楼层原文（含「未核」） */
+  /** 清单楼层原文（含「未核」来源） */
   unitNumber: string;
   floorUnverified: boolean;
   tags: string[];
@@ -28,6 +31,12 @@ const HOURS = '10:00-22:00';
 
 function entry(platform: MobileEntry['platform'], label: string, search_hint: string): MobileEntry {
   return { platform, label, search_hint };
+}
+
+/** 未核楼层：种子旁注等价 floor_note，禁止猜 B馆逐铺。 */
+export function unverifiedFloorNote(detail: string): string {
+  const extra = detail.trim();
+  return extra ? `${FLOOR_UNVERIFIED_SOURCE} · ${extra}` : FLOOR_UNVERIFIED_SOURCE;
 }
 
 export const BEICHENG_ADDRESS = '重庆市两江新区北城天街 6、8 号';
@@ -52,7 +61,7 @@ export const BEICHENG_SHOPS: BeichengShopSeed[] = [
     name: 'MUJI 无印良品（重庆北城天街）',
     category: '其他',
     floor: null,
-    unitNumber: 'B馆跨层：B2馆-1F / 2F / 3F（官网铺位码；跨层未核单一楼层）',
+    unitNumber: 'B2馆-1F-023、2F-016、3F-016（跨层未核单一楼层 · 来源：Phase23 清单）',
     floorUnverified: true,
     tags: ['生活方式', 'B馆'],
     description: '无印良品（生活方式）。跨层旗舰，楼层未核到单一层。想买请用手机搜官方入口。',
@@ -102,7 +111,7 @@ export const BEICHENG_SHOPS: BeichengShopSeed[] = [
     name: 'COACH（旗舰店）',
     category: '服装',
     floor: null,
-    unitNumber: '未核（外立面/沿街品牌矩阵）',
+    unitNumber: unverifiedFloorNote('外立面/沿街品牌矩阵'),
     floorUnverified: true,
     tags: ['服装', '沿街'],
     description: 'COACH 旗舰店。楼层未核。想买请用手机搜官方入口，这里不代买。',
@@ -115,7 +124,7 @@ export const BEICHENG_SHOPS: BeichengShopSeed[] = [
     name: 'Vivienne Westwood',
     category: '服装',
     floor: null,
-    unitNumber: '未核（外立面/沿街）',
+    unitNumber: unverifiedFloorNote('外立面/沿街'),
     floorUnverified: true,
     tags: ['服装', '沿街'],
     description: 'Vivienne Westwood。楼层未核。想买请用手机搜官方入口。',
@@ -126,11 +135,11 @@ export const BEICHENG_SHOPS: BeichengShopSeed[] = [
     n: 8,
     name: 'alexander wang',
     category: '服装',
-    floor: null,
-    unitNumber: '未核（外立面/沿街）',
-    floorUnverified: true,
-    tags: ['服装', '沿街'],
-    description: 'alexander wang。楼层未核。想买请用手机搜官方入口。',
+    floor: -1,
+    unitNumber: 'X馆 LG-016、LG-017',
+    floorUnverified: false,
+    tags: ['服装', 'X馆'],
+    description: 'alexander wang，X馆 LG-016/017。想买请用手机搜官方入口。',
     wechat: 'alexander wang',
     meituan: 'alexander wang 北城天街',
   },
@@ -139,7 +148,7 @@ export const BEICHENG_SHOPS: BeichengShopSeed[] = [
     name: 'NIKE STYLE',
     category: '服装',
     floor: null,
-    unitNumber: '未核（B馆焕新引入）',
+    unitNumber: unverifiedFloorNote('B馆焕新引入；不猜层号'),
     floorUnverified: true,
     tags: ['服装', 'B馆'],
     description: 'NIKE STYLE。楼层未核（B馆）。想买请用手机搜官方入口。',
@@ -152,7 +161,7 @@ export const BEICHENG_SHOPS: BeichengShopSeed[] = [
     name: 'adidas Originals',
     category: '服装',
     floor: null,
-    unitNumber: '未核（B馆）',
+    unitNumber: unverifiedFloorNote('B馆'),
     floorUnverified: true,
     tags: ['服装', 'B馆'],
     description: 'adidas Originals。楼层未核（B馆）。想买请用手机搜官方入口。',
@@ -165,7 +174,7 @@ export const BEICHENG_SHOPS: BeichengShopSeed[] = [
     name: 'DESCENTE（迪桑特）明日世界概念店',
     category: '服装',
     floor: null,
-    unitNumber: '未核（B馆）',
+    unitNumber: unverifiedFloorNote('B馆'),
     floorUnverified: true,
     tags: ['服装', 'B馆'],
     description: 'DESCENTE 迪桑特明日世界概念店。楼层未核（B馆）。想买请用手机搜官方入口。',
@@ -177,7 +186,7 @@ export const BEICHENG_SHOPS: BeichengShopSeed[] = [
     name: 'mont-bell',
     category: '服装',
     floor: null,
-    unitNumber: '未核（B馆）',
+    unitNumber: unverifiedFloorNote('B馆'),
     floorUnverified: true,
     tags: ['服装', 'B馆'],
     description: 'mont-bell。楼层未核（B馆）。想买请用手机搜官方入口。',
@@ -189,7 +198,7 @@ export const BEICHENG_SHOPS: BeichengShopSeed[] = [
     name: 'KEEN',
     category: '服装',
     floor: null,
-    unitNumber: '未核（B馆）',
+    unitNumber: unverifiedFloorNote('B馆'),
     floorUnverified: true,
     tags: ['服装', 'B馆'],
     description: 'KEEN。楼层未核（B馆）。想买请用手机搜官方入口。',
@@ -201,7 +210,7 @@ export const BEICHENG_SHOPS: BeichengShopSeed[] = [
     name: 'HOUDINI',
     category: '服装',
     floor: null,
-    unitNumber: '未核（B馆）',
+    unitNumber: unverifiedFloorNote('B馆'),
     floorUnverified: true,
     tags: ['服装', 'B馆'],
     description: 'HOUDINI。楼层未核（B馆）。想买请用手机搜官方入口。',
@@ -213,7 +222,7 @@ export const BEICHENG_SHOPS: BeichengShopSeed[] = [
     name: 'Discovery',
     category: '服装',
     floor: null,
-    unitNumber: '未核（B馆）',
+    unitNumber: unverifiedFloorNote('B馆'),
     floorUnverified: true,
     tags: ['服装', 'B馆'],
     description: 'Discovery。楼层未核（B馆）。想买请用手机搜官方入口。',
@@ -225,7 +234,7 @@ export const BEICHENG_SHOPS: BeichengShopSeed[] = [
     name: 'HEAD（头号玩家俱乐部）',
     category: '其他',
     floor: null,
-    unitNumber: '未核（B馆）',
+    unitNumber: unverifiedFloorNote('B馆'),
     floorUnverified: true,
     tags: ['运动', 'B馆'],
     description: 'HEAD 头号玩家俱乐部（运动装备/体验）。楼层未核（B馆）。想买请用手机搜官方入口。',
@@ -237,7 +246,7 @@ export const BEICHENG_SHOPS: BeichengShopSeed[] = [
     name: 'FILA F-BOX',
     category: '服装',
     floor: null,
-    unitNumber: '未核（B馆）',
+    unitNumber: unverifiedFloorNote('B馆；第三方层号冲突不采'),
     floorUnverified: true,
     tags: ['服装', 'B馆'],
     description: 'FILA F-BOX。楼层未核（B馆）。想买请用手机搜官方入口。',
@@ -250,7 +259,7 @@ export const BEICHENG_SHOPS: BeichengShopSeed[] = [
     name: 'Champion（重庆北城天街店）',
     category: '服装',
     floor: 1,
-    unitNumber: 'L1+L2（馆别未核）',
+    unitNumber: 'L1+L2（馆别未核 · 来源：Phase23 清单）',
     floorUnverified: true,
     tags: ['服装'],
     description: 'Champion，报道称两层；馆别未核。想买请用手机搜官方入口。',
@@ -262,7 +271,7 @@ export const BEICHENG_SHOPS: BeichengShopSeed[] = [
     name: 'COVEN GARDEN',
     category: '服装',
     floor: null,
-    unitNumber: '未核（B馆时装集群）',
+    unitNumber: unverifiedFloorNote('B馆时装集群'),
     floorUnverified: true,
     tags: ['服装', 'B馆'],
     description: 'COVEN GARDEN。楼层未核（B馆）。想买请用手机搜官方入口。',
@@ -274,7 +283,7 @@ export const BEICHENG_SHOPS: BeichengShopSeed[] = [
     name: 'ERDOS 鄂尔多斯',
     category: '服装',
     floor: null,
-    unitNumber: '未核（B馆）',
+    unitNumber: unverifiedFloorNote('B馆'),
     floorUnverified: true,
     tags: ['服装', 'B馆'],
     description: 'ERDOS 鄂尔多斯。楼层未核（B馆）。想买请用手机搜官方入口。',
@@ -287,7 +296,7 @@ export const BEICHENG_SHOPS: BeichengShopSeed[] = [
     name: 'ECHOLAC 爱可乐',
     category: '其他',
     floor: null,
-    unitNumber: '未核（B馆）',
+    unitNumber: unverifiedFloorNote('B馆'),
     floorUnverified: true,
     tags: ['箱包', 'B馆'],
     description: 'ECHOLAC 爱可乐（箱包）。楼层未核（B馆）。想买请用手机搜官方入口。',
@@ -299,7 +308,7 @@ export const BEICHENG_SHOPS: BeichengShopSeed[] = [
     name: 'UOOYAA',
     category: '服装',
     floor: null,
-    unitNumber: '未核（B馆）',
+    unitNumber: unverifiedFloorNote('B馆'),
     floorUnverified: true,
     tags: ['服装', 'B馆'],
     description: 'UOOYAA。楼层未核（B馆）。想买请用手机搜官方入口。',
@@ -311,7 +320,7 @@ export const BEICHENG_SHOPS: BeichengShopSeed[] = [
     name: '喜茶（北城天街 / 灵感茶室）',
     category: '茶饮',
     floor: -1,
-    unitNumber: 'A馆 LG（第三方地址库；铺位需二次核）',
+    unitNumber: 'A馆 LG（第三方地址库；铺位需二次核 · 来源：Phase23 清单）',
     floorUnverified: true,
     tags: ['茶饮', 'A馆'],
     description: '喜茶灵感茶室。铺位需二次核。想买请用手机搜官方入口，这里不代买。',
@@ -323,7 +332,7 @@ export const BEICHENG_SHOPS: BeichengShopSeed[] = [
     name: '去茶山（城市旗舰店）',
     category: '茶饮',
     floor: null,
-    unitNumber: '未核（榕树广场 / B馆餐饮社交区）',
+    unitNumber: unverifiedFloorNote('榕树广场 / B馆餐饮社交区'),
     floorUnverified: true,
     tags: ['茶饮'],
     description: '去茶山城市旗舰店。楼层未核。想买请用手机搜官方入口，这里不代买。无核实外链。',
@@ -335,7 +344,7 @@ export const BEICHENG_SHOPS: BeichengShopSeed[] = [
     name: '星巴克（北城天街跨层概念店）',
     category: '其他',
     floor: null,
-    unitNumber: '未核（榕树广场跨层概念店；百科/第三方楼层说法不一）',
+    unitNumber: unverifiedFloorNote('多源楼层冲突（官网X馆-LG / 龙湖榕树广场跨层 / 第三方3楼或A馆-LG），不以单源定层'),
     floorUnverified: true,
     tags: ['咖啡'],
     description: '星巴克跨层概念店（咖啡）。楼层未核，不猜。想买请用手机搜官方入口。',
@@ -347,7 +356,7 @@ export const BEICHENG_SHOPS: BeichengShopSeed[] = [
     name: '一只酸奶牛（北城天街店）',
     category: '茶饮',
     floor: null,
-    unitNumber: '未核',
+    unitNumber: unverifiedFloorNote(''),
     floorUnverified: true,
     tags: ['茶饮'],
     description: '一只酸奶牛。楼层未核。想买请用手机搜官方入口。',
@@ -358,11 +367,11 @@ export const BEICHENG_SHOPS: BeichengShopSeed[] = [
     n: 27,
     name: 'American Vintage（北城天街购物广场店）',
     category: '服装',
-    floor: null,
-    unitNumber: '未核',
-    floorUnverified: true,
-    tags: ['服装'],
-    description: 'American Vintage。楼层未核。想买请用手机搜官方入口。',
+    floor: -1,
+    unitNumber: 'X馆 LG-015',
+    floorUnverified: false,
+    tags: ['服装', 'X馆'],
+    description: 'American Vintage，X馆 LG-015。想买请用手机搜官方入口。',
     wechat: 'American Vintage',
     meituan: 'American Vintage 北城天街',
   },
@@ -371,7 +380,7 @@ export const BEICHENG_SHOPS: BeichengShopSeed[] = [
     name: 'DAZZLE（龙湖重庆北城天街店）',
     category: '服装',
     floor: null,
-    unitNumber: '未核',
+    unitNumber: unverifiedFloorNote('工商/地图层号冲突不采'),
     floorUnverified: true,
     tags: ['服装'],
     description: 'DAZZLE。楼层未核。想买请用手机搜官方入口。',
@@ -383,7 +392,7 @@ export const BEICHENG_SHOPS: BeichengShopSeed[] = [
     name: 'BONELESS（重庆北城天街店）',
     category: '服装',
     floor: null,
-    unitNumber: '未核',
+    unitNumber: unverifiedFloorNote(''),
     floorUnverified: true,
     tags: ['服装'],
     description: 'BONELESS。楼层未核。想买请用手机搜官方入口。',
@@ -395,7 +404,7 @@ export const BEICHENG_SHOPS: BeichengShopSeed[] = [
     name: '影石 Insta360（重庆北城天街店）',
     category: '数码',
     floor: null,
-    unitNumber: '未核',
+    unitNumber: unverifiedFloorNote(''),
     floorUnverified: true,
     tags: ['数码'],
     description: '影石 Insta360。楼层未核。想买请用手机搜官方入口，不要用他店地址。',
@@ -408,7 +417,7 @@ export const BEICHENG_SHOPS: BeichengShopSeed[] = [
     name: '野兽派（北城天街店）',
     category: '其他',
     floor: null,
-    unitNumber: '未核',
+    unitNumber: unverifiedFloorNote('早期 B1 层号年代久且改造中，不采'),
     floorUnverified: true,
     tags: ['香氛'],
     description: '野兽派（香氛/花艺零售）。楼层未核。想买请用手机搜官方入口。',
@@ -421,7 +430,7 @@ export const BEICHENG_SHOPS: BeichengShopSeed[] = [
     name: '点都德（龙湖北城天街店）',
     category: '其他',
     floor: null,
-    unitNumber: '未核',
+    unitNumber: unverifiedFloorNote(''),
     floorUnverified: true,
     tags: ['餐饮', '粤点'],
     description: '点都德（餐饮·粤点）。楼层未核。想买请用手机搜官方入口，这里不代买。',
@@ -433,7 +442,7 @@ export const BEICHENG_SHOPS: BeichengShopSeed[] = [
     name: '谭英雄·非遗鱼头火锅（北城天街店）',
     category: '其他',
     floor: null,
-    unitNumber: '未核',
+    unitNumber: unverifiedFloorNote(''),
     floorUnverified: true,
     tags: ['餐饮', '火锅'],
     description: '谭英雄非遗鱼头火锅。楼层未核。想买请用手机搜官方入口，这里不代买。',
@@ -445,7 +454,7 @@ export const BEICHENG_SHOPS: BeichengShopSeed[] = [
     name: 'POP MART 泡泡玛特（北城天街购物广场店）',
     category: '其他',
     floor: null,
-    unitNumber: '未核（地图曾标 B1；B1 于 2026-04 报道称改造围挡，在营状态需二次核实）',
+    unitNumber: unverifiedFloorNote('地图曾标 B1；B1 于 2026-04 报道称改造围挡，在营状态需二次核实'),
     floorUnverified: true,
     tags: ['潮玩'],
     description: '泡泡玛特。楼层未核，B1 改造风险，需运营二次核实。无核实外链。',
