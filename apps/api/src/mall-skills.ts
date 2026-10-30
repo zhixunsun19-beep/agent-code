@@ -48,6 +48,7 @@ import {
   asksFloor,
   asksHours,
   asksHowToBuy,
+  clarifyHowToBuy,
   asksShopDeepQuestion,
   asksShopProfile,
   asksShopReask,
@@ -1377,12 +1378,74 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
     );
   }
 
-  if (namedResolved.kind === "ambiguous" && !asksCompareShops(question)) {
+  if (namedResolved.kind === "ambiguous" && !asksCompareShops(question) && !asksHowToBuy(question)) {
     return plain(formatAmbiguousShops(namedResolved.shops), { needs_clarification: true }, [], []);
   }
 
   const existenceOnly = asksExistenceOnly(question);
   const twoNamedCompare = namedResolved.kind === "many" && namedResolved.shops.length >= 2 && !existenceOnly;
+
+  // C40b/C40c：怎么买必须在对比之前走规则层（假模型也不得进对比把别家链铺出来）
+  if (asksHowToBuy(question)) {
+    let howHits = findNamedMerchants(question, allMerchants);
+    if (howHits.length === 0) {
+      const ref = parseReference(question);
+      const byIdLocal = new Map(allMerchants.map((x) => [x.id, x]));
+      const mem = mergeMemory(earlySession);
+      if (ref.kind === "that") {
+        const focus = earlySession?.focusId ? byIdLocal.get(earlySession.focusId) : undefined;
+        const last = mem.lastMerchantIds
+          .map((id) => byIdLocal.get(id))
+          .filter((x): x is DiscoverableMerchant => Boolean(x));
+        const picked = focus ?? last[0];
+        howHits = picked ? [picked] : [];
+      } else if (ref.kind === "ordinal") {
+        const picked = mem.lastMerchantIds
+          .map((id) => byIdLocal.get(id))
+          .filter((x): x is DiscoverableMerchant => Boolean(x))[ref.index - 1];
+        howHits = picked ? [picked] : [];
+      }
+    }
+    if (howHits.length === 1) {
+      const primary = howHits[0] as DiscoverableMerchant;
+      const merchants = [toAskMerchant(primary, question)];
+      if (memoryOn) {
+        store.record(
+          clientId as string,
+          sessionId as string,
+          {
+            merchantIds: [primary.id],
+            tags: extractPreferenceTags(question, tagVocabulary),
+            category: detectCategory(primary.name) ?? detectCategory(primary.tags.join("")) ?? null,
+            floorRange: null,
+          },
+          primary.id,
+          null,
+          [primary.id],
+        );
+      }
+      const hint = formatMobileGuidance(primary.mobile_entries ?? []);
+      const text = paint(
+        hint
+          ? `「${primary.name}」${hint}。想看详情可以点店卡。`
+          : `「${primary.name}」${NO_MOBILE_ENTRY_HINT}。想看详情可以点店卡。`,
+      );
+      return {
+        reply: text,
+        answer: text,
+        merchants,
+        followups: buildFollowups(question, merchants, detectCategory(`${primary.name}${primary.tags.join("")}`)),
+        rejected_tools: [],
+        resolved_merchant: { id: primary.id, name: primary.name },
+        ...echoSession,
+      };
+    }
+    return plain(clarifyHowToBuy(howHits), { needs_clarification: true }, [], [
+      "Apple 怎么买",
+      "MUJI 怎么买",
+      "优衣库怎么买",
+    ]);
+  }
 
   // C31b：对比意图优先于「那家」单店解析（规则层，CI 假模型也稳）
   // C32a：点名一家不走对比；只问「有没有服装和首饰店」也不走对比；同时点两家店名仍对比
@@ -1626,42 +1689,6 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
   if (needsTarget) {
     // 解析不了：只反问一句，不瞎猜
     return plain(CLARIFY_REPLY, { needs_clarification: true }, [], []);
-  }
-
-  // C40b：点名一家 +「怎么买」同义走规则层本店已核验入口，不进假模型、不因「链接」误调 ask_shop_agent
-  if (askedHowToBuy && targets.length === 1) {
-    const primary = targets[0] as DiscoverableMerchant;
-    const merchants = [toAskMerchant(primary, question)];
-    if (memoryOn) {
-      store.record(
-        clientId as string,
-        sessionId as string,
-        {
-          merchantIds: [primary.id],
-          tags: extractPreferenceTags(question, tagVocabulary),
-          category: detectCategory(primary.name) ?? detectCategory(primary.tags.join("")) ?? memory.category,
-          floorRange: null,
-        },
-        primary.id,
-        null,
-        [primary.id],
-      );
-    }
-    const hint = formatMobileGuidance(primary.mobile_entries ?? []);
-    const text = paint(
-      hint
-        ? `「${primary.name}」${hint}。想看详情可以点店卡。`
-        : `「${primary.name}」${NO_MOBILE_ENTRY_HINT}。想看详情可以点店卡。`,
-    );
-    return {
-      reply: text,
-      answer: text,
-      merchants,
-      followups: buildFollowups(question, merchants, detectCategory(`${primary.name}${primary.tags.join("")}`)),
-      rejected_tools: [],
-      resolved_merchant: { id: primary.id, name: primary.name },
-      ...echoSession,
-    };
   }
 
   // 问「营业到几点」又没指哪家店：答商场自己的营业时间（库里的真数据）

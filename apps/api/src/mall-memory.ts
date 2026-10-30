@@ -298,6 +298,18 @@ export function asksHowToBuy(text: string): boolean {
   );
 }
 
+/** C40c：未点名或多店命中时只请点名/列店名，不编链、不漏别家已核验入口。 */
+export function clarifyHowToBuy(named: Array<{ name: string }>): string {
+  if (named.length > 1) {
+    const names = named
+      .slice(0, 8)
+      .map((item) => `「${item.name}」`)
+      .join("、");
+    return `你刚才点到了不止一家店：${names}。请再说一家店的名字，我只给那家已核验的手机入口；没有核验过的链接我不会编，也不会把别家店的入口发给你。`;
+  }
+  return "请先说一家店的名字，例如「某店怎么买」。没有点名我不会给购买链接，也不会把别家店的入口发给你。";
+}
+
 /** 「有没有…店」只问有没有，不进对比（C32a / #18） */
 export function asksExistenceOnly(text: string): boolean {
   const q = text.trim();
