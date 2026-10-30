@@ -324,9 +324,11 @@
 
 ## Phase 27（北城入口继续补齐 C41a–e）
 
-全程只连接，不支付。C41c 先落地未核店不编链回归；C41b/d 等侦察员补核 md。
+全程只连接，不支付。本轮新核楼层 3（adidas / KEEN / 点都德）；mapdoor 不作 verified。
 
 | 场景 | 测试文件 | 说明 |
 |---|---|---|
-| 未核店点名怎么买只搜索引导 | `unverified-how-to-buy-c41c.test.ts` | 假模型编链剥离；下单硬拒 |
-| 评测 56 题 | `mall-eval-c28e.test.ts` | M54–M56 Aesop/COACH/喜茶怎么买 |
+| 未核店点名怎么买只搜索引导 | `unverified-how-to-buy-c41c.test.ts` | 假模型编链剥离；adidas 无 mapdoor |
+| 新核楼层可发现 | `floor-discover-c39b.test.ts` / `beicheng-seed-c37b.test.ts` | 新馆 LG / B2馆-LG016 / X馆 4F |
+| 评测 60 题 | `mall-eval-c28e.test.ts` | M54–M56 怎么买；M57–M60 新核楼层 |
+| demo:beicheng | `demo-beicheng.test.ts` | 6 步含新核楼层 |
