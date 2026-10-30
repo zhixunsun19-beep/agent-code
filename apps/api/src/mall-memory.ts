@@ -291,9 +291,23 @@ export function asksShopProfile(text: string): boolean {
   return /(简介|小程序|外链|详情|名片|链接|官网|入口)/.test(text);
 }
 
-/** C39c：问「怎么买 / 怎么去买」——查已核验入口，不是委托代买 */
+/** C39c / C40b：问「怎么买」及同义——查已核验入口，不是委托代买。下单类问法走硬拒，不走本函数。 */
 export function asksHowToBuy(text: string): boolean {
-  return /怎么(?:去)?买|如何(?:去)?买|去哪(?:里|儿)?买|怎样买|哪买|购买入口|下单入口/.test(text);
+  return /怎么(?:去)?买|如何(?:去)?买|怎样(?:去)?买|去哪(?:里|儿)?买|哪里买|哪儿买|哪买|怎么购买|如何购买|怎样购买|购买链接|购买入口|买的链接/.test(
+    text,
+  );
+}
+
+/** C40c：未点名或多店命中时只请点名/列店名，不编链、不漏别家已核验入口。 */
+export function clarifyHowToBuy(named: Array<{ name: string }>): string {
+  if (named.length > 1) {
+    const names = named
+      .slice(0, 8)
+      .map((item) => `「${item.name}」`)
+      .join("、");
+    return `你刚才点到了不止一家店：${names}。请再说一家店的名字，我只给那家已核验的手机入口；没有核验过的链接我不会编，也不会把别家店的入口发给你。`;
+  }
+  return "请先说一家店的名字，例如「某店怎么买」。没有点名我不会给购买链接，也不会把别家店的入口发给你。";
 }
 
 /** 「有没有…店」只问有没有，不进对比（C32a / #18） */

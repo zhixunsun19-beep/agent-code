@@ -3,6 +3,13 @@
  *
  *   pnpm demo:pilot-review
  */
+import { createDb } from "@agent-code/db";
+
+import { buildApp } from "../apps/api/src/app";
+import { createRateLimiter } from "../apps/api/src/external-rate-limit";
+import { beijingWallToUtc } from "../apps/api/src/opening-at";
+import { assertIsTestDatabase, resolveTestDatabaseUrl } from "./test/test-db-url";
+import prepareTestDb from "./test/vitest-global-setup";
 export type DemoPilotReviewOptions = {
   apiBase: string;
   adminToken: string;
@@ -170,17 +177,99 @@ export async function runDemoPilotReview(options: DemoPilotReviewOptions): Promi
   };
 }
 
+function injectFetch(app: { inject: (opts: Record<string, unknown>) => Promise<{ body: string; statusCode: number }> }): typeof fetch {
+  return async (input, init) => {
+    const url = typeof input === "string" ? input : input.toString();
+    const injected = await app.inject({
+      method: (init?.method as "GET" | "POST" | "PATCH" | undefined) ?? "GET",
+      url: url.replace(/^https?:\/\/[^/]+/, ""),
+      headers: init?.headers as Record<string, string> | undefined,
+      payload: init?.body ? JSON.parse(String(init.body)) : undefined,
+    });
+    return new Response(injected.body, {
+      status: injected.statusCode,
+      headers: { "content-type": "application/json" },
+    });
+  };
+}
+
+/** C40d：无活服务时用测试库 + 假模型进程内跑，供 CI / `pnpm demo:pilot-review` 复制即绿。 */
+export async function runDemoPilotReviewLocal(options?: {
+  log?: (line: string) => void;
+  shopName?: string;
+}): Promise<DemoPilotReviewResult> {
+  const { testUrl, devUrl } = resolveTestDatabaseUrl();
+  assertIsTestDatabase(testUrl, devUrl);
+  await prepareTestDb();
+  process.env.DATABASE_URL = testUrl;
+
+  const adminToken = process.env.ADMIN_TOKEN?.trim() || "ci-demo-pilot-review-admin";
+  const db = createDb(testUrl);
+  const limiter = () => createRateLimiter({ limit: 2000 });
+  const bootstrap = buildApp({
+    logger: false,
+    db,
+    adminToken,
+    apiBaseUrl: "http://localhost:4000",
+    externalRateLimiter: limiter(),
+    messageRateLimiter: limiter(),
+    messageIpRateLimiter: limiter(),
+    externalNow: () => beijingWallToUtc("2026-10-08", "14:00"),
+  });
+  const created = await bootstrap.inject({
+    method: "POST",
+    url: "/api/admin/external-clients",
+    headers: { authorization: `Bearer ${adminToken}` },
+    payload: { name: `demo-pilot-review-${Date.now().toString(36)}`, allowedSkills: ["ask"] },
+  });
+  if (created.statusCode !== 201) {
+    await bootstrap.close();
+    await db.$client.end();
+    throw new Error(`建凭证失败 ${created.statusCode}: ${created.body}`);
+  }
+  const cred = created.json() as { token: string };
+  await bootstrap.close();
+
+  const app = buildApp({
+    logger: false,
+    db,
+    adminToken,
+    apiBaseUrl: "http://localhost:4000",
+    externalRateLimiter: limiter(),
+    messageRateLimiter: limiter(),
+    messageIpRateLimiter: limiter(),
+    externalNow: () => beijingWallToUtc("2026-10-08", "14:00"),
+    personalClientToken: cred.token,
+  });
+  try {
+    return await runDemoPilotReview({
+      apiBase: "http://localhost:4000",
+      adminToken,
+      shopName: options?.shopName ?? `审店烟雾${Date.now().toString(36).slice(-4)}`,
+      log: options?.log ?? console.log,
+      fetchImpl: injectFetch(app),
+    });
+  } finally {
+    await app.close();
+    await db.$client.end();
+  }
+}
+
 async function main(): Promise<void> {
   const { config } = await import("dotenv");
   config();
-  const adminToken = process.env.ADMIN_TOKEN;
-  if (!adminToken) throw new Error("缺少 ADMIN_TOKEN（.env）");
-  const apiBase = process.env.AGENTCODE_API_BASE ?? "http://localhost:4000";
-  await runDemoPilotReview({
-    apiBase,
-    adminToken,
-    shopName: `审店烟雾${Date.now().toString(36).slice(-4)}`,
-  });
+  const liveBase = process.env.AGENTCODE_API_BASE?.trim();
+  if (liveBase) {
+    const adminToken = process.env.ADMIN_TOKEN;
+    if (!adminToken) throw new Error("缺少 ADMIN_TOKEN（.env）");
+    await runDemoPilotReview({
+      apiBase: liveBase,
+      adminToken,
+      shopName: `审店烟雾${Date.now().toString(36).slice(-4)}`,
+    });
+    return;
+  }
+  await runDemoPilotReviewLocal();
 }
 
 const isDirect =

@@ -317,3 +317,7 @@
 | 补核 6 家 verified https | `verified-entries-c39c.test.ts` | 无链店只搜索引导 |
 | 发现→问店→入口 | `demo-beicheng.test.ts` | `pnpm demo:beicheng` |
 | 未核验链不进顾客答复；伪造 URL 剥离；口令限速 | `phase25-attack-c39f.test.ts` | 连接安全 |
+
+## Phase 26（连接小加固 C40a–e）
+
+全程只连接，不支付。`pnpm demo:pilot-review` 进 CI（测试库 + 假模型，不必先起 4000）。合后本地同一命令必跑。
