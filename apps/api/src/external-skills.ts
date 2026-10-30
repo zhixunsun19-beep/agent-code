@@ -148,11 +148,14 @@ export const MALL_SKILL_DEFINITIONS: ExternalSkillDefinition[] = [
         },
         keyword: { type: "string", minLength: 1, maxLength: 80 },
         floor: { type: "integer", minimum: -5, maximum: 80, description: "只看这一层" },
+        hall: { type: "string", minLength: 1, maxLength: 8, description: "馆别，如 X馆、A馆、B馆" },
+        level: { type: "string", minLength: 1, maxLength: 8, description: "铺位层原文，如 LG、3F，不编层号" },
+        unverified_floors: { type: "boolean", description: "只看楼层未核的店" },
         category: {
           type: "string",
           minLength: 1,
           maxLength: 20,
-          description: "店铺品类，如服装、首饰、数码、茶饮",
+          description: "店铺品类，如服装、数码、茶饮、咖啡",
         },
         at: { type: "string", minLength: 1, description: "判断营业用的时刻 ISO-8601" },
         party_size: {

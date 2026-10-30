@@ -55,5 +55,8 @@ jobs:
       # C28e：商场回答评测（假模型 + 测试库，不联网）；有一题没过就红
       - run: pnpm eval:mall
 
+      # C39d：北城天街发现→问店→入口
+      - run: pnpm demo:beicheng
+
       # C34l：记忆召回评测（假向量，不下载真实模型）
       - run: pnpm eval:memory --fake

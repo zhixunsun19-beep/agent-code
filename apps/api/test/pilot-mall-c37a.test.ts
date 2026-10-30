@@ -61,6 +61,13 @@ describe("C37a：试点商场档案", () => {
     expect(body.mall.agent_id).toBe("c2000000-0000-4000-8000-000000000099");
   });
 
+  it("C39a：冷启动公开档案名即种子启用商场，可供 3002 顶栏对齐", async () => {
+    const res = await app.inject({ method: "GET", url: "/api/mall/active" });
+    const body = res.json() as { mall: { name: string } };
+    expect(body.mall.name).toContain("北城天街");
+    expect(body.mall.name).toBe("龙湖·北城天街");
+  });
+
   it("GET /.well-known/agent-card.json 挂在启用商场", async () => {
     const res = await app.inject({ method: "GET", url: "/.well-known/agent-card.json" });
     expect(res.statusCode).toBe(200);

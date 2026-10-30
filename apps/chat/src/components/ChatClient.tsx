@@ -104,7 +104,9 @@ export function ChatClient({ initialAgentId }: { initialAgentId?: string | null 
   return (
     <main className="mx-auto flex min-h-screen max-w-2xl flex-col gap-4 px-4 py-8">
       <header>
-        <h1 className="text-xl font-semibold tracking-tight">{mallName ?? "跟商场聊聊"}</h1>
+        <h1 data-mall-title="true" className="text-xl font-semibold tracking-tight">
+          {mallName ?? "跟商场聊聊"}
+        </h1>
         <p className="text-sm text-zinc-500">
           {mallDescription || "不用登录。只查店，不替你下单。"}
           {initialAgentId ? "已经带上你扫码的那家店。" : null}
@@ -114,7 +116,9 @@ export function ChatClient({ initialAgentId }: { initialAgentId?: string | null 
       <section className="flex flex-1 flex-col gap-3">
         {turns.length === 0 ? (
           <p className="rounded-xl border border-dashed border-zinc-300 bg-white p-6 text-sm text-zinc-500">
-            还没有消息。问一家店、比三家、或者问问怎么走。
+            {mallName
+              ? `现在逛的是「${mallName}」。还没有消息。问一家店、比三家、或者问问怎么走。`
+              : "还没有消息。问一家店、比三家、或者问问怎么走。"}
           </p>
         ) : (
           turns.map((turn, index) => (

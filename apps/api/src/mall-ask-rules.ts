@@ -26,6 +26,8 @@ export function merchantAliases(name: string): string[] {
   }
   const stripped = withoutDemo.replace(/^示例/, "");
   if (stripped.length >= 2) aliases.add(stripped);
+  const firstLatin = withoutDemo.split(/[\s·•・]/)[0] ?? "";
+  if (/^[A-Za-z][A-Za-z0-9&-]{1,24}$/.test(firstLatin)) aliases.add(firstLatin);
   return [...aliases];
 }
 

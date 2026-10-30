@@ -220,3 +220,15 @@ export function formatMobileGuidance(entries: MobileEntry[], limit = 3): string 
 }
 
 export const NO_MOBILE_ENTRY_HINT = "这家还没挂手机入口，我不能编链接";
+
+/** 顾客可见正文：只保留本轮已核验白名单 https，其余 http(s) 剥掉。 */
+export function stripUnverifiedHttpUrls(text: string, allowed: Iterable<string>): string {
+  const allow = [...allowed].filter((url) => url.length > 0);
+  const stripped = text.replace(/https?:\/\/[^\s)）】>，。；"'<>]+/gi, (match) => {
+    let url = match;
+    while (/[),.;，。；]+$/.test(url)) url = url.slice(0, -1);
+    if (allow.some((item) => url === item || url.startsWith(item) || item.startsWith(url))) return match;
+    return "";
+  });
+  return stripped.replace(/[ \t]{2,}/g, " ").replace(/[ \t]+([。；;！!？?])/g, "$1").trim();
+}

@@ -19,6 +19,7 @@ import {
   extractPreferenceTags,
   isValidSessionId,
   parseFloorRange,
+  parseHallHint,
   parseReference,
   wantsNewConversation,
 } from "../src/mall-memory";
@@ -110,6 +111,9 @@ describe("C28a：解析函数", () => {
     expect(parseFloorRange("二到三楼的店")).toEqual({ min: 2, max: 3 });
     expect(parseFloorRange("2-4层")).toEqual({ min: 2, max: 4 });
     expect(parseFloorRange("安静的店")).toBeNull();
+    expect(parseHallHint("X馆 LG 有什么")).toEqual({ hall: "X馆", level: "LG", unverifiedOnly: false });
+    expect(parseHallHint("楼层未核的店有哪些")).toEqual({ hall: null, level: null, unverifiedOnly: true });
+    expect(parseHallHint("有哪些咖啡")).toBeNull();
   });
 
   it("偏好标签只收词表里的词；新开对话口令", () => {

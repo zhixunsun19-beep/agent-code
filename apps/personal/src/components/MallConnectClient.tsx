@@ -273,9 +273,12 @@ export function MallConnectClient() {
     : cardLoading
       ? "正在发现商场…"
       : "跟商场聊聊";
-  const subtitle =
-    mallCard?.description ||
-    "连接优先演示：你只问商场，商场搜店并带回店卡与外链。办理请到商家自己的小程序入口。";
+  const subtitle = mallCard
+    ? mallCard.description ||
+      `当前逛的是「${displayMallName(mallCard.name)}」。换一家要运营在后台改启用档案。只查店，不代买。`
+    : cardLoading
+      ? "正在确认当前启用的商场…"
+      : "连接优先演示：你只问商场，商场搜店并带回店卡与外链。办理请到商家自己的小程序入口。";
 
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden">
@@ -288,7 +291,10 @@ export function MallConnectClient() {
             label={displayMallName(mallCard?.name)}
           />
           <div className="min-w-0">
-            <h1 className="truncate text-base font-semibold tracking-tight text-neutral-900 sm:text-lg">
+            <h1
+              data-mall-title="true"
+              className="truncate text-base font-semibold tracking-tight text-neutral-900 sm:text-lg"
+            >
               {title}
             </h1>
             <p className="truncate text-xs text-neutral-500 sm:text-sm">{subtitle}</p>
@@ -312,7 +318,11 @@ export function MallConnectClient() {
         <div className="flex flex-col gap-3 rounded-xl border border-neutral-200 bg-white p-4 shadow-sm">
           {history.length === 0 ? (
             <p className="text-sm text-neutral-500">
-              试着问：「今晚想买条裙子，安静一点的店」或「有没有首饰店」
+              {mallCard
+                ? `现在逛的是「${displayMallName(mallCard.name)}」。试着问：「X馆 LG 有什么」或「有哪些咖啡」。换一家商场要运营在后台改启用档案。`
+                : cardLoading
+                  ? "正在确认当前启用的商场…"
+                  : "试着问：「今晚想买条裙子，安静一点的店」或「有没有首饰店」"}
             </p>
           ) : null}
           {history.map((turn, index) => (

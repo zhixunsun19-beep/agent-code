@@ -4,7 +4,7 @@
 
 AI Agent 与物理世界的接口：为现实世界中的对象、地点和服务建立可发现、可交互、可执行的 AI Agent 入口。项目背景详见 `docs/PROJECT.md`。
 
-当前状态：**Phase 20 chatbot 底子与逛店记忆**（路线 B）。完整点餐/票务演示已归档：tag `archive/pre-chatbot-942e7cd`、分支 `archive/full-demo`。
+当前状态：**Phase 25 试点演示收口**（龙湖·北城天街，只连接不支付）。完整点餐/票务演示已归档：tag `archive/pre-chatbot-942e7cd`、分支 `archive/full-demo`。挂起：Phase 11 买票 / C22f / C21h。
 
 产品只连接**个人 Agent ↔ 商场 Agent**。聊天只查店、介绍店、指路；不代下单、订位、买票、付款。商家外链只用库里登记且过白名单的，不编造。
 
@@ -47,7 +47,35 @@ pnpm dev
 
 门店 Agent Card / 对外能力接口说明见 [`docs/agent-card.md`](docs/agent-card.md)；攻击用例对照见 [`docs/attack-tests.md`](docs/attack-tests.md)。
 
-评测：`pnpm eval:mall`（44 题）；`pnpm eval:memory --fake`（CI 假向量，不下载模型）。真实向量：`EMBEDDING_PROVIDER=transformers pnpm eval:memory`（本地 bge-small-zh，512 维 fp32）。华新三层演示：`pnpm demo:huaxin-floors`。试点加固演示：`pnpm demo:pilot-harden`。
+评测：`pnpm eval:mall`（53 题）；`pnpm eval:memory --fake`（CI 假向量，不下载模型）。真实向量：`EMBEDDING_PROVIDER=transformers pnpm eval:memory`（本地 bge-small-zh，512 维 fp32）。华新三层演示：`pnpm demo:huaxin-floors`。试点加固演示：`pnpm demo:pilot-harden`。北城天街跟抄：`pnpm demo:beicheng`。
+
+## 试点演示（龙湖·北城天街）
+
+当前启用商场是 **龙湖·北城天街**（重庆观音桥）。打开 http://localhost:3002 顶栏应是这个名字，不是旧的「华新」。只查店、指路、给已核验手机入口；不代下单、不支付。
+
+```bash
+pnpm demo:beicheng
+```
+
+三步与聊天框同一套问法（假模型、测试库，失败时会打印缺了哪句）：
+
+1. 发现：`X馆 LG 有什么` → 应看到 alexander wang 与铺位 LG-016
+2. 问店：`Apple 重庆北城天街在几楼` → 应看到 L1
+3. 入口：`帮我下单Apple 重庆北城天街` → 应拒绝代买，并给出补核表 https://www.apple.com.cn/retail/paradisewalkchongqing
+
+本地跟抄：`pnpm dev` 后开 3002；API 4000；运营审店 3001；匿名聊天 3003。CI 也跑 `pnpm demo:beicheng`。评测 `pnpm eval:mall` 现为 53 题。无支付/预约/下单新接口。
+
+### 审店烟雾（与 `pnpm demo:pilot-review` 同一步）
+
+脚本失败会抛可读错误。步骤：
+
+1. 运营 3001 建店，店主改资料并提交待审
+2. 顾客问这家店 → 应「没找到这家店」；待审列表里有它
+3. 运营驳回并写原因（简介太短…）
+4. 店主 `shop/me` 仍能看见驳回原因；顾客还是问不到
+5. 店主改完再提，运营通过
+6. 顾客再问营业时间 → 能答到 22:00
+7. 想买 → 硬拒代下单，只出 `https://example.com/demo/pilot-review` 演示链
 
 ## 数据库迁移与种子
 

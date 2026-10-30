@@ -11,6 +11,8 @@ describe("C37f：3003 绑启用商场档案", () => {
     expect(client).toContain("/api/mall-active");
     expect(client).toContain("mallName");
     expect(client).not.toContain("华新商场");
+    expect(client).toContain("data-mall-title");
+    expect(client).toContain("现在逛的是");
     const route = readFileSync(path.join(root, "src/app/api/mall-active/route.ts"), "utf8");
     expect(route).toContain("/api/mall/active");
   });
