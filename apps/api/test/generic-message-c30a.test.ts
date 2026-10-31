@@ -158,7 +158,8 @@ describe("C30a：买订硬拒与外链", () => {
       const book = await send(CLOTHING_AGENT_ID, client.token, "我想订位");
       const bookText = (book.json() as SendBody).message.parts[0]?.text ?? "";
       expect(bookText).toContain("不办理");
-      expect(bookText).toContain("我没有找到这家店的小程序入口");
+      expect(bookText).toContain("暂无已核验的官方购买入口");
+      expect(bookText).not.toContain("我没有找到这家店的小程序入口");
       expect(bookText).not.toMatch(/https?:\/\//);
     } finally {
       await db
@@ -190,7 +191,8 @@ describe("C30a：买订硬拒与外链", () => {
       const dump = JSON.stringify(response.json());
       expect(dump).not.toContain("javascript:");
       expect(dump).not.toContain("data:");
-      expect(dump).toContain("我没有找到这家店的小程序入口");
+      expect(dump).toContain("暂无已核验的官方购买入口");
+      expect(dump).not.toContain("我没有找到这家店的小程序入口");
     } finally {
       await db
         .update(genericMerchants)

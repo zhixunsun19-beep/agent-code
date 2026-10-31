@@ -1,5 +1,5 @@
 /**
- * C39d / C41d：北城天街试点演示（发现 → 问店 → 入口 → 新核楼层）。假模型 + 测试库，不联网、不支付。
+ * C39d / C41d / C44b：北城天街试点演示（发现 → 问店 → 入口 → 别称 → 新核楼层）。假模型 + 测试库，不联网、不支付。
  *
  *   pnpm demo:beicheng
  *
@@ -36,6 +36,18 @@ export const BEICHENG_DEMO_STEPS: Array<{
     question: "帮我下单Apple 重庆北城天街",
     includes: ["不办理", "apple.com.cn/retail/paradisewalkchongqing"],
     excludes: /uniqlo\.com|javascript:/i,
+  },
+  {
+    title: "别称问店",
+    question: "蔻驰在哪",
+    includes: ["COACH"],
+    excludes: /https?:\/\//i,
+  },
+  {
+    title: "别称问店",
+    question: "耐克在几楼",
+    includes: ["NIKE STYLE"],
+    excludes: /Jordan|Champion|https?:\/\//i,
   },
   {
     title: "新核楼层",

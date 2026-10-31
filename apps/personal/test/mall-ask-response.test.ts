@@ -2,10 +2,10 @@ import { describe, expect, it } from "vitest";
 
 import {
   MINIAPP_BUTTON_LABEL,
-  NO_MINIAPP_HINT,
   OFFICIAL_CHANNEL_HINT,
+  UNVERIFIED_PURCHASE_HINT,
   clickableCompareBlockUrl,
-  missingMiniappHint,
+  missingVerifiedEntryHint,
   parseMallAskResponse,
   safeExternalUrl,
   shopAskedHint,
@@ -63,7 +63,9 @@ describe("C29d：解析 parts 与外链", () => {
     expect(parsed.merchants[0]?.external_url).toBe("https://mp.weixin.qq.com/demo-clothing");
     expect(parsed.merchants[1]?.external_url).toBeNull();
     expect(parsed.merchants[2]?.external_url).toBeNull();
-    expect(missingMiniappHint(parsed.merchants[1]?.external_url ?? null)).toBe(NO_MINIAPP_HINT);
+    expect(missingVerifiedEntryHint(parsed.merchants[1]?.external_url ?? null)).toBe(
+      UNVERIFIED_PURCHASE_HINT,
+    );
     expect(parsed.followups).toEqual(["那家在几楼"]);
   });
 

@@ -35,13 +35,24 @@ afterAll(async () => {
 const APPLE = "https://www.apple.com.cn/retail/paradisewalkchongqing";
 
 describe("C43b 未核入口与硬拒话术", () => {
-  it("未点名硬拒不含「没找到小程序入口」，并引导先问店 / 怎么买", () => {
-    const reply = buildWriteRefusal([]);
-    expect(reply).toContain("这个我这边不办理");
-    expect(reply).toContain(UNNAMED_WRITE_GUIDE);
-    expect(reply).not.toContain("没找到小程序入口");
-    expect(reply).not.toContain("我没有找到这家店的小程序入口");
-    expect(reply).not.toMatch(/https?:\/\//);
+  it("未点名下单/预约/代付硬拒不含旧入口句，并引导先问店 / 怎么买", async () => {
+    const refusal = buildWriteRefusal([]);
+    expect(refusal).toContain("这个我这边不办理");
+    expect(refusal).toContain(UNNAMED_WRITE_GUIDE);
+    expect(refusal).not.toContain("没找到小程序入口");
+    expect(refusal).not.toContain("我没有找到这家店的小程序入口");
+    expect(refusal).not.toMatch(/https?:\/\//);
+
+    for (const question of ["帮我下单", "帮我预约", "帮我代付"]) {
+      const result = await ask({
+        question,
+        sessionId: `c44c-unnamed-${question}`,
+        onToolCall() {},
+      });
+      expect(result.reply, question).toContain("这个我这边不办理");
+      expect(result.reply, question).not.toMatch(/没找到小程序入口|我没有找到这家店的小程序入口/);
+      expect(result.reply, question).not.toMatch(/https?:\/\//);
+    }
   });
 
   it("点名未核店硬拒用统一未核句，不编 https", () => {

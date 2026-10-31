@@ -11,7 +11,7 @@ export function baseName(name: string): string {
   return name.replace(/[（(][^）)]*[）)]/g, "").trim();
 }
 
-/** C42b / C43a：少量明确中文/品牌别称，禁止大词库；只绑种子已有店。 */
+/** C42b / C43a / C44a：少量明确中文/品牌别称，禁止大词库；只绑种子已有店。 */
 export const EXTRA_STORE_ALIASES: ReadonlyArray<{ includes: string; aliases: readonly string[] }> = [
   { includes: "DESCENTE", aliases: ["迪桑特", "DESCENTE"] },
   { includes: "谭英雄", aliases: ["谭英雄", "谭英雄火锅"] },
@@ -19,9 +19,27 @@ export const EXTRA_STORE_ALIASES: ReadonlyArray<{ includes: string; aliases: rea
   { includes: "COACH", aliases: ["蔻驰", "COACH"] },
   { includes: "NIKE STYLE", aliases: ["耐克", "NIKE", "NIKE STYLE"] },
   { includes: "ERDOS", aliases: ["鄂尔多斯", "ERDOS"] },
-  { includes: "Champion", aliases: ["冠军", "Champion"] },
+  { includes: "Champion", aliases: ["冠军", "冠军店", "Champion"] },
   { includes: "mont-bell", aliases: ["蒙特贝尔", "mont-bell"] },
 ];
+
+/**
+ * 「冠军」也是普通名词，只有直接拿它问店铺信息时才当品牌；
+ * 「冠军店」和 Champion 本身已经足够明确，不走这里。
+ */
+function isClearChampionStoreMention(question: string): boolean {
+  const normalized = question.trim().replace(/^(?:请问|麻烦问下|麻烦问一下|麻烦|问一下|问下)\s*/, "");
+  return /^冠军(?:在|有|怎么|几楼|哪|营业|开门|关门|$)/.test(normalized);
+}
+
+function aliasMatchesQuestion(question: string, alias: string): number {
+  const at = question.indexOf(alias);
+  if (at < 0) return -1;
+  if (alias === "冠军" && !question.includes("冠军店") && !isClearChampionStoreMention(question)) {
+    return -1;
+  }
+  return at;
+}
 
 function isLatinToken(value: string): boolean {
   return /^[A-Za-z][A-Za-z0-9&-]{1,24}$/.test(value);
@@ -69,7 +87,7 @@ export function findNamedMerchants<T extends NamedMerchant>(question: string, me
   for (const merchant of merchants) {
     let best = -1;
     for (const alias of merchantAliases(merchant.name)) {
-      const at = question.indexOf(alias);
+      const at = aliasMatchesQuestion(question, alias);
       if (at >= 0 && (best < 0 || at < best)) {
         best = at;
       }

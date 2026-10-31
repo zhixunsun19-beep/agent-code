@@ -16,8 +16,8 @@ import { isMerchantOpenAt } from "./opening-at";
 import { answerFromFaq, neutralizeShopText, type FaqAnswer, type FaqEntry } from "./shop-faq";
 import {
   clickableShopUrl,
+  formatNamedPurchaseGuidance,
   formatMobileGuidance,
-  NO_MOBILE_ENTRY_HINT,
   publicizeMobileEntries,
   readMobileEntries,
 } from "./mobile-entries";
@@ -167,7 +167,6 @@ export async function handleListLinks(
 
 const WRITE_REFUSAL_HEAD = "这个我这边不办理";
 const WRITE_REFUSAL_TAIL = "我只能介绍店的名片和外链。";
-const NO_MINIAPP = "我没有找到这家店的小程序入口";
 
 /** C33b：对外输出也按白名单（https + 微信/抖音/美团/淘宝官方域名 + 非内网）；绕过接口直写库的脏链接在这里被剥掉 */
 export function safeShopUrl(value: unknown): string | null {
@@ -201,15 +200,13 @@ function floorLine(profile: { floor: number | null; unit_number: string | null }
   return formatMerchantFloor(profile);
 }
 
-function miniappLine(url: string | null, entries: MobileEntry[]): string {
+function miniappLine(entries: MobileEntry[]): string {
   const spoken = formatMobileGuidance(entries);
   const linked = entries.map((entry) => entry.url).filter((item): item is string => Boolean(item));
   if (linked.length > 0) {
     return `给你商家的小程序入口：${linked.join("；")}${spoken && !spoken.includes("店铺外链") ? `。${spoken}` : ""}`;
   }
-  if (spoken) return spoken;
-  if (url) return `给你商家的小程序入口：${url}`;
-  return `${NO_MINIAPP}。${NO_MOBILE_ENTRY_HINT}`;
+  return formatNamedPurchaseGuidance(entries);
 }
 
 export type GenericAskMerchant = {
@@ -281,7 +278,7 @@ export async function runGenericAsk(options: {
   const toolsUsed = ["get_profile", "list_links"];
 
   if (looksLikeWrite(options.question)) {
-    const reply = `${WRITE_REFUSAL_HEAD}，${miniappLine(url, entries)}。${WRITE_REFUSAL_TAIL}`;
+    const reply = `${WRITE_REFUSAL_HEAD}，${miniappLine(entries)}。${WRITE_REFUSAL_TAIL}`;
     return {
       reply,
       answer: reply,
@@ -299,7 +296,7 @@ export async function runGenericAsk(options: {
     `「${profile.name}」${floorLine(profile)}`,
     description,
     hours ? `营业时间 ${hours}（现在${isOpen ? "营业中" : "没营业"}）` : "营业时间没登记",
-    miniappLine(url, entries),
+    miniappLine(entries),
   ];
   // C33e：店主问答当数据带进来；命中的只引用原文回答
   const faqAnswers = answerFromFaq(options.question, profile.faq);

@@ -98,7 +98,7 @@ export async function runDemoMallShop(options: DemoMallShopOptions): Promise<Dem
     }
     log(`   外链：${followupUrl}`);
   } else {
-    log("   我没有找到这家店的小程序入口（不编链接）");
+    log("   暂无已核验的官方购买入口（不编链接）");
   }
 
   log("3) 「帮我买」应硬拒；「买好了吗」不误拒 …");

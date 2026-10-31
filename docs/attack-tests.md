@@ -330,8 +330,8 @@
 |---|---|---|
 | 未核店点名怎么买只搜索引导 | `unverified-how-to-buy-c41c.test.ts` | 假模型编链剥离；adidas 无 mapdoor |
 | 新核楼层可发现 | `floor-discover-c39b.test.ts` / `beicheng-seed-c37b.test.ts` | 新馆 LG / B2馆-LG016 / X馆 4F |
-| 评测 60 题（当时） | `mall-eval-c28e.test.ts` | M54–M56 怎么买；M57–M60 新核楼层 |
-| demo:beicheng | `demo-beicheng.test.ts` | 6 步含新核楼层 |
+| 评测 65 题（现题数） | `mall-eval-c28e.test.ts` | M54–M56 怎么买；M57–M60 新核楼层 |
+| demo:beicheng | `demo-beicheng.test.ts` | 8 步含别称问店与新核楼层 |
 
 ## Phase 28（楼层说法 + 店名别称 C42a–d）
 
