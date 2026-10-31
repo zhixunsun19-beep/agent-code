@@ -11,7 +11,7 @@ export function baseName(name: string): string {
   return name.replace(/[（(][^）)]*[）)]/g, "").trim();
 }
 
-/** C42b / C43a / C44a：少量明确中文/品牌别称，禁止大词库；只绑种子已有店。 */
+/** C42b / C43a / C44a / C45c：少量明确中文/品牌别称，禁止大词库；只绑种子已有店。 */
 export const EXTRA_STORE_ALIASES: ReadonlyArray<{ includes: string; aliases: readonly string[] }> = [
   { includes: "DESCENTE", aliases: ["迪桑特", "DESCENTE"] },
   { includes: "谭英雄", aliases: ["谭英雄", "谭英雄火锅"] },
@@ -21,6 +21,11 @@ export const EXTRA_STORE_ALIASES: ReadonlyArray<{ includes: string; aliases: rea
   { includes: "ERDOS", aliases: ["鄂尔多斯", "ERDOS"] },
   { includes: "Champion", aliases: ["冠军", "冠军店", "Champion"] },
   { includes: "mont-bell", aliases: ["蒙特贝尔", "mont-bell"] },
+  { includes: "POP MART", aliases: ["泡泡玛特"] },
+  { includes: "HARMAY", aliases: ["话梅"] },
+  { includes: "Aesop", aliases: ["伊索"] },
+  { includes: "adidas Originals", aliases: ["阿迪", "阿迪达斯", "三叶草"] },
+  { includes: "ECHOLAC", aliases: ["爱可乐"] },
 ];
 
 /**

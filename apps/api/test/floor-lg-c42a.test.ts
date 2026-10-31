@@ -28,14 +28,15 @@ afterAll(async () => {
 
 describe("C42a 楼层展示保留 LG", () => {
   it("格式化：LG 铺位不说成 -1 楼", () => {
-    expect(
-      formatMerchantFloor({ floor: -1, unit_number: "新馆 LG层11号" }),
-    ).toMatch(/LG层11号/);
-    expect(formatMerchantFloor({ floor: -1, unit_number: "新馆 LG层11号" })).toMatch(/LG/);
-    expect(formatMerchantFloor({ floor: -1, unit_number: "新馆 LG层11号" })).not.toMatch(/-1 楼/);
+    const adidasFloor = formatMerchantFloor({ floor: -1, unit_number: "新馆 LG层11号" });
+    expect(adidasFloor).toMatch(/LG层11号/);
+    expect(adidasFloor).toMatch(/LG/);
+    expect(adidasFloor).toContain("可称地下一层");
+    expect(adidasFloor).not.toMatch(/-1 楼/);
     expect(formatMerchantFloor({ floor: -1, unit_number: "B2馆-LG016" })).toContain("LG016");
+    expect(formatMerchantFloor({ floor: -1, unit_number: "B2馆-LG016" })).toContain("可称地下一层");
     expect(formatMerchantFloor({ floor: -1, unit_number: "B2馆-LG016" })).not.toMatch(/-1 楼/);
-    expect(formatMerchantFloor({ floor: 4, unit_number: "X馆 4F" })).toContain("4 楼");
+    expect(formatMerchantFloor({ floor: 4, unit_number: "X馆 4F" })).toContain("X馆 4F");
     expect(formatMerchantFloor({ floor: 6, unit_number: null })).toBe("在 6 楼");
     expect(formatMerchantFloor({ floor: null, unit_number: "未核 · B馆" })).toBe("楼层未核");
   });
@@ -49,6 +50,7 @@ describe("C42a 楼层展示保留 LG", () => {
     expect(result.merchants.some((m) => m.id === ADIDAS_ID)).toBe(true);
     expect(result.reply).toMatch(/LG/);
     expect(result.reply).toContain("LG层11号");
+    expect(result.reply).toContain("可称地下一层");
     expect(result.reply).not.toMatch(/在 -1 楼/);
   });
 
@@ -60,6 +62,7 @@ describe("C42a 楼层展示保留 LG", () => {
     });
     expect(result.merchants.some((m) => m.id === KEEN_ID)).toBe(true);
     expect(result.reply).toMatch(/LG016/);
+    expect(result.reply).toContain("可称地下一层");
     expect(result.reply).not.toMatch(/在 -1 楼/);
   });
 });
