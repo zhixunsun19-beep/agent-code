@@ -1048,6 +1048,7 @@ function askedShopFields(shops: Array<{ id: string; name: string }>): {
 export { sanitizeMallReply };
 
 const CATALOG_TOPICS = ["火锅", "珠宝", "黄金", "运动", "家电", "女装", "男装", "中餐", "快餐", "茶饮", "数码", "手机", "咖啡"] as const;
+export const UNNAMED_DISCOVERY_GUIDE = "想买哪家就问「XX怎么买」";
 
 function catalogTopic(question: string): string | undefined {
   return CATALOG_TOPICS.find((topic) => question.includes(topic));
@@ -2021,6 +2022,9 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
         `我在「${mallName}」查到这些店：${named.map((m) => `「${m.name}」${floorLabel(m)}`).join("、")}。`,
       );
     }
+  }
+  if (!modelClaimsWrite && catalogAsk && merchants.length > 0) {
+    clean = paint(`${clean} ${UNNAMED_DISCOVERY_GUIDE}。`);
   }
 
   if (memoryOn) {
