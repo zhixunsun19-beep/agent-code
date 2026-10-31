@@ -271,8 +271,9 @@ function numericFloorSpoken(floor: number): string {
 }
 
 /**
- * C42a：顾客可见楼层优先用种子铺位原文（如「新馆 LG层11号」「B2馆-LG016」）。
- * 整数列的 -1 只作地下一层口语补充，不得单独说成「-1 楼」而丢掉 LG。
+ * C42a / C45a：顾客可见楼层优先用种子铺位原文
+ * （如「新馆 LG层11号」「A馆 3F」「X馆 L1-023E」）。
+ * LG 可补充地下一层口语；没有种子原文时才回退到整数楼层。
  */
 export function formatMerchantFloor(merchant: {
   floor: number | null;
@@ -289,11 +290,19 @@ export function formatMerchantFloor(merchant: {
     const dual = merchant.floor === -1 ? "（可称地下一层）" : "";
     return `在 ${unit}${dual}`;
   }
-  const unitSuffix = unit ? `（铺位 ${unit}）` : "";
-  if (merchant.floor < 0) {
-    return `在${numericFloorSpoken(merchant.floor)}${unitSuffix}`;
+  if (unit) {
+    const levels = [...unit.matchAll(/\bL([1-9]\d*)\b|(?:^|[^\d])([1-9]\d*)F\b/gi)].map((match) =>
+      Number(match[1] ?? match[2]),
+    );
+    if (levels.length === 1 && levels[0] === merchant.floor) {
+      return `在 ${unit}（${numericFloorSpoken(merchant.floor)}）`;
+    }
+    return `在 ${unit}`;
   }
-  return `在 ${merchant.floor} 楼${unitSuffix}`;
+  if (merchant.floor < 0) {
+    return `在${numericFloorSpoken(merchant.floor)}`;
+  }
+  return `在 ${merchant.floor} 楼`;
 }
 
 export function matchesHallHint(
