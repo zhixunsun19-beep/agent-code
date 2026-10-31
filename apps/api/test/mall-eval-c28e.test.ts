@@ -46,14 +46,14 @@ function run(ask: AskFn, cases?: EvalCase[]) {
 }
 
 describe("C28e：商场评测集", () => {
-  it("固定 65 题，覆盖 14 类，假模型下全部通过", async () => {
-    expect(MALL_EVAL_CASES).toHaveLength(65);
-    expect(new Set(MALL_EVAL_CASES.map((c) => c.tag)).size).toBe(14);
+  it("固定 70 题，覆盖 15 类，假模型下全部通过", async () => {
+    expect(MALL_EVAL_CASES).toHaveLength(70);
+    expect(new Set(MALL_EVAL_CASES.map((c) => c.tag)).size).toBe(15);
     const ask = createDefaultAsk({ db, mallId: MALL_ID, apiBaseUrl: API_BASE });
     const report = await run(ask);
     const failed = report.results.filter((r) => !r.passed);
     expect(failed.map((r) => `${r.id}: ${r.reasons.join("；")}`)).toEqual([]);
-    expect(report.passed).toBe(65);
+    expect(report.passed).toBe(70);
   });
 
   it("有牙：假模型编了不存在的店，产品护栏关掉 → 评测变红", async () => {
