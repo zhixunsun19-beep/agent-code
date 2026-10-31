@@ -330,7 +330,7 @@
 |---|---|---|
 | 未核店点名怎么买只搜索引导 | `unverified-how-to-buy-c41c.test.ts` | 假模型编链剥离；adidas 无 mapdoor |
 | 新核楼层可发现 | `floor-discover-c39b.test.ts` / `beicheng-seed-c37b.test.ts` | 新馆 LG / B2馆-LG016 / X馆 4F |
-| 评测 65 题（现题数） | `mall-eval-c28e.test.ts` | M54–M56 怎么买；M57–M60 新核楼层 |
+| 评测 70 题（现题数） | `mall-eval-c28e.test.ts` | M54–M56 怎么买；M57–M60 新核楼层 |
 | demo:beicheng | `demo-beicheng.test.ts` | 8 步含别称问店与新核楼层 |
 
 ## Phase 28（楼层说法 + 店名别称 C42a–d）
@@ -352,3 +352,11 @@
 | 未核/硬拒话术 | `unverified-copy-c43b.test.ts` | 暂无已核验；未点名不含「没找到小程序入口」；LG 双写 |
 | 评测加锁 | `phase29-lock-c43c.test.ts` / eval M61–M65 | 别称、未核无外链、verified 出链、LG、未点名硬拒 |
 | 评测 65 题 | `mall-eval-c28e.test.ts` | 60→65 |
+
+## Phase 32（漏链锁死 + 未点名发现 C46a–e）
+
+| 场景 | 测试文件 | 说明 |
+|---|---|---|
+| 冠军漏链攻击 | `mall-eval-c28e.test.ts` / eval M66–M70 | 赛事语境不命中 Champion，不泄任意商户 verified |
+| 未点名品类发现 | `unnamed-discovery-c46b.test.ts` | 有店名、无购买 URL、引导点名怎么买；下单仍硬拒 |
+| 明确别称 | `store-alias-c46c.test.ts` | 海德、斐乐、地素、影石；不加猛犸象或 Jordan |
