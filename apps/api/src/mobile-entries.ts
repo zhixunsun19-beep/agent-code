@@ -219,8 +219,6 @@ export function formatMobileGuidance(entries: MobileEntry[], limit = 3): string 
   return entries.slice(0, limit).map((entry) => entryPlainText(entry)).join("；");
 }
 
-export const NO_MOBILE_ENTRY_HINT = "这家还没挂手机入口，我不能编链接";
-
 /** C43b：未核入口统一句；有 verified 只出链，无则搜索引导，不编 https。 */
 export const UNVERIFIED_PURCHASE_LINE = "暂无已核验的官方购买入口";
 export const UNOFFICIAL_SEARCH_GUIDE =

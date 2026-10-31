@@ -5,8 +5,8 @@ import { FormEvent, useEffect, useMemo, useState } from "react";
 import { AgentAvatar, type AgentAvatarState } from "./AgentAvatar";
 import {
   MINIAPP_BUTTON_LABEL,
-  NO_MINIAPP_HINT,
   OFFICIAL_CHANNEL_HINT,
+  UNVERIFIED_PURCHASE_HINT,
   clickableCompareBlockUrl,
   parseMallAskResponse,
   shopAskedHint,
@@ -454,7 +454,7 @@ export function MallConnectClient() {
                                 <p className="text-xs text-neutral-500">
                                   {turn.shopQa && turn.shopQa.length > 0
                                     ? OFFICIAL_CHANNEL_HINT
-                                    : NO_MINIAPP_HINT}
+                                    : UNVERIFIED_PURCHASE_HINT}
                                 </p>
                               )}
                               <a

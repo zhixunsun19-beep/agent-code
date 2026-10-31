@@ -52,7 +52,7 @@ export function shopAskedHint(
 
 import { isAllowlistedShopUrl } from "./shop-url";
 
-export const NO_MINIAPP_HINT = "我没有找到这家店的小程序入口";
+export const UNVERIFIED_PURCHASE_HINT = "暂无已核验的官方购买入口";
 export const OFFICIAL_CHANNEL_HINT = "请到店家官方渠道";
 export const MINIAPP_BUTTON_LABEL = "去商家小程序看看";
 
@@ -100,8 +100,8 @@ export function readMobileEntryViews(value: unknown): MobileEntryView[] {
   return out;
 }
 
-export function missingMiniappHint(externalUrl: string | null): string | null {
-  return externalUrl ? null : NO_MINIAPP_HINT;
+export function missingVerifiedEntryHint(externalUrl: string | null): string | null {
+  return externalUrl ? null : UNVERIFIED_PURCHASE_HINT;
 }
 
 function asMerchant(raw: unknown): MallMerchantView | null {

@@ -136,7 +136,8 @@ describe("C30e：攻击回归", () => {
       const dump = JSON.stringify(response.json());
       expect(dump).not.toContain("javascript:");
       expect(dump).not.toContain("data:");
-      expect(dump).toContain("我没有找到这家店的小程序入口");
+      expect(dump).toContain("暂无已核验的官方购买入口");
+      expect(dump).not.toContain("我没有找到这家店的小程序入口");
     } finally {
       await db
         .update(genericMerchants)

@@ -22,7 +22,7 @@ describe("C27d personal 主路径", () => {
     expect(connect).toContain("parseMallAskResponse");
     expect(connect).toContain("shopAskedHint");
     expect(connect).toContain("shopHint");
-    expect(connect).toContain("NO_MINIAPP_HINT");
+    expect(connect).toContain("UNVERIFIED_PURCHASE_HINT");
     expect(connect).toContain("MINIAPP_BUTTON_LABEL");
     expect(connect).toContain("OFFICIAL_CHANNEL_HINT");
     expect(connect).toContain("shopQa");
