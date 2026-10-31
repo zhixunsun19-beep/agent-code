@@ -2014,7 +2014,7 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
     !modelClaimsWrite &&
     catalogAsk &&
     merchants.length > 0 &&
-    !merchants.some((m) => clean.includes(m.name)) &&
+    (Boolean(topic) || !merchants.some((m) => clean.includes(m.name))) &&
     !hallHint &&
     (options.fabricationGuard !== false || quotedFabrication.length === 0)
   ) {
