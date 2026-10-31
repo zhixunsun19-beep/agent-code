@@ -47,7 +47,7 @@ pnpm dev
 
 门店 Agent Card / 对外能力接口说明见 [`docs/agent-card.md`](docs/agent-card.md)；攻击用例对照见 [`docs/attack-tests.md`](docs/attack-tests.md)。
 
-评测：`pnpm eval:mall`（65 题）；`pnpm eval:memory --fake`（CI 假向量，不下载模型）。真实向量：`EMBEDDING_PROVIDER=transformers pnpm eval:memory`（本地 bge-small-zh，512 维 fp32）。华新三层演示：`pnpm demo:huaxin-floors`。试点加固演示：`pnpm demo:pilot-harden`。北城天街跟抄：`pnpm demo:beicheng`。
+评测：`pnpm eval:mall`（70 题）；`pnpm eval:memory --fake`（CI 假向量，不下载模型）。真实向量：`EMBEDDING_PROVIDER=transformers pnpm eval:memory`（本地 bge-small-zh，512 维 fp32）。华新三层演示：`pnpm demo:huaxin-floors`。试点加固演示：`pnpm demo:pilot-harden`。北城天街跟抄：`pnpm demo:beicheng`。
 
 ## 试点演示（龙湖·北城天街）
 
@@ -68,7 +68,7 @@ pnpm demo:beicheng
 7. 别称：`迪桑特在几楼`、`谭英雄在哪`、`蔻驰在几楼`、`耐克在几楼` 能点到对应店（耐克只绑 NIKE STYLE）；未点名 `帮我下单` 仍硬拒，且不说「没找到小程序入口」
 8. 未核店「怎么买」说「暂无已核验的官方购买入口」+ 官方/美团搜索引导，不编 https
 
-本地跟抄：`pnpm dev` 后开 3002；API 4000；运营审店 3001；匿名聊天 3003。CI 也跑 `pnpm demo:beicheng` 与 `pnpm demo:pilot-review`。评测 `pnpm eval:mall` 现为 65 题。无支付/预约/下单新接口。侦察员第三轮已交、本轮新核楼层 0 / 新核可点 verified 0 / 仍未核约 22。
+本地跟抄：`pnpm dev` 后开 3002；API 4000；运营审店 3001；匿名聊天 3003。CI 也跑 `pnpm demo:beicheng` 与 `pnpm demo:pilot-review`。评测 `pnpm eval:mall` 现为 70 题。无支付/预约/下单新接口。侦察员第三轮已交、本轮新核楼层 0 / 新核可点 verified 0 / 仍未核约 22。
 
 ### 审店烟雾（与 `pnpm demo:pilot-review` 同一步）
 

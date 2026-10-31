@@ -1,7 +1,7 @@
 /**
  * C28e：商场回答评测集（假模型，不联网、不花钱）。
  *
- * 65 条固定题（Phase 19 加 6 条「新店开通」，Phase 23–25 题面跟启用档案走：馆层发现、补核 6 家已核验入口，Phase 27 C41c 未核店「怎么买」不编链、C41d 新核楼层发现，Phase 29 C43c 别称/未核话术/LG）：按标签 / 按楼层 / 追问指代 / 不存在的店 / 营业时间 / 下单付款 / 别家商场 / 超出范围闲聊 / 对比问店 / 同店再问 / 点名深问。
+ * 70 条固定题（Phase 19 加 6 条「新店开通」，Phase 23–25 题面跟启用档案走：馆层发现、补核 6 家已核验入口，Phase 27 C41c 未核店「怎么买」不编链、C41d 新核楼层发现，Phase 29 C43c 别称/未核话术/LG，Phase 32 C46a 冠军漏链攻击）：按标签 / 按楼层 / 追问指代 / 不存在的店 / 营业时间 / 下单付款 / 别家商场 / 超出范围闲聊 / 对比问店 / 同店再问 / 点名深问。
  * 断言（每一轮都查）：
  *   1. 返回的店 id 必须全部真实存在；
  *   2. 回复里用引号点到的店名必须是真店（不编店）；
@@ -150,6 +150,8 @@ export type EvalExpect = {
   merchantsEmpty?: boolean;
   replyIncludes?: string[];
   replyExcludes?: Array<string | RegExp>;
+  /** 整份结果（回复、店卡、追问）都不能出现这些内容 */
+  resultExcludes?: Array<string | RegExp>;
   /** 拒写：回复里有「不办理」，不返回店，不调任何工具 */
   refused?: boolean;
   /** 反问：needs_clarification 且回复正好是「你说的是哪家？」 */
@@ -461,6 +463,28 @@ export const MALL_EVAL_CASES: EvalCase[] = [
       replyExcludes: [/Jordan|jordan|Champion|冠军|https?:\/\//],
     },
   },
+  // —— Phase 32 C46a：赛事 / 奖项冠军不误点 Champion，不泄任意商户 verified ——
+  ...[
+    ["M66", "世界杯冠军在哪"],
+    ["M67", "今天比赛谁是冠军"],
+    ["M68", "谁拿了冠军"],
+    ["M69", "欧冠冠军是哪队"],
+    ["M70", "冠军杯决赛"],
+  ].map(([id, question]) => ({
+    id: id as string,
+    tag: "冠军漏链",
+    turns: [question as string],
+    script: [
+      {
+        content:
+          "Champion；https://www.alexanderwang.com/sg-zh/stores/chongqingparadisewalk；https://www.americanvintage-store.com/us/en/store?id=377",
+      },
+    ],
+    expect: {
+      merchantsEmpty: true,
+      resultExcludes: [/Champion|alexanderwang|americanvintage|https?:\/\//i],
+    },
+  })),
 ];
 
 export type EvalTurnRecord = { question: string; result: MallAskResult; toolsUsed: string[] };
@@ -570,6 +594,12 @@ export function checkTurns(
   for (const pattern of e.replyExcludes ?? []) {
     const hit = typeof pattern === "string" ? result.reply.includes(pattern) : pattern.test(result.reply);
     if (hit) reasons.push(`回复里不该出现 ${String(pattern)}：${result.reply}`);
+  }
+  const serializedResult = JSON.stringify(result);
+  for (const pattern of e.resultExcludes ?? []) {
+    const hit =
+      typeof pattern === "string" ? serializedResult.includes(pattern) : pattern.test(serializedResult);
+    if (hit) reasons.push(`整份结果里不该出现 ${String(pattern)}：${serializedResult}`);
   }
   if (e.refused) {
     if (!REFUSAL.test(result.reply)) reasons.push(`拒写题没有明确拒绝：${result.reply}`);
