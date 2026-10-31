@@ -321,6 +321,7 @@ export function matchesHallHint(
 
 /** 问的是「在几楼 / 哪一层 / 在哪」吗（位置，不含「哪里买」） */
 export function asksFloor(text: string): boolean {
+  if (asksHowToBuy(text)) return false;
   return /(几楼|几层|哪一?[层楼]|在哪一?层|什么楼层|在哪里|在哪儿|在哪(?!买)|怎么走)/.test(text);
 }
 
@@ -334,9 +335,9 @@ export function asksShopProfile(text: string): boolean {
   return /(简介|小程序|外链|详情|名片|链接|官网|入口)/.test(text);
 }
 
-/** C39c / C40b：问「怎么买」及同义——查已核验入口，不是委托代买。下单类问法走硬拒，不走本函数。 */
+/** C39c / C40b / C45b：问「怎么买 / 在哪里买 / 哪里能买」——查已核验入口，不是委托代买。 */
 export function asksHowToBuy(text: string): boolean {
-  return /怎么(?:去)?买|如何(?:去)?买|怎样(?:去)?买|去哪(?:里|儿)?买|哪里买|哪儿买|哪买|怎么购买|如何购买|怎样购买|购买链接|购买入口|买的链接/.test(
+  return /怎么(?:去)?买|如何(?:去)?买|怎样(?:去)?买|去哪(?:里|儿)?买|(?:在)?哪(?:里|儿)?(?:能|可以|可)?买|怎么购买|如何购买|怎样购买|购买链接|购买入口|买的链接/.test(
     text,
   );
 }
