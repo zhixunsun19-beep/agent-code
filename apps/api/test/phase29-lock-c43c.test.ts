@@ -29,7 +29,7 @@ describe("C43c Phase29 评测加锁", () => {
   it("eval:mall 含 M61–M65 四类锁", () => {
     const ids = MALL_EVAL_CASES.map((c) => c.id);
     expect(ids).toEqual(expect.arrayContaining(["M61", "M62", "M63", "M64", "M65"]));
-    expect(MALL_EVAL_CASES).toHaveLength(70);
+    expect(MALL_EVAL_CASES).toHaveLength(71);
   });
 
   it("别称命中：蔻驰 / 耐克只绑 NIKE STYLE", async () => {
