@@ -1047,11 +1047,33 @@ function askedShopFields(shops: Array<{ id: string; name: string }>): {
 
 export { sanitizeMallReply };
 
-const CATALOG_TOPICS = ["火锅", "珠宝", "黄金", "运动", "家电", "女装", "男装", "中餐", "快餐", "茶饮", "数码", "手机", "咖啡"] as const;
+const CATALOG_TOPICS = [
+  "运动鞋",
+  "球鞋",
+  "火锅",
+  "珠宝",
+  "黄金",
+  "运动",
+  "家电",
+  "女装",
+  "男装",
+  "中餐",
+  "快餐",
+  "茶饮",
+  "数码",
+  "手机",
+  "咖啡",
+] as const;
 export const UNNAMED_DISCOVERY_GUIDE = "想买哪家就问：XX怎么买";
 
-function catalogTopic(question: string): string | undefined {
+type CatalogTopic = (typeof CATALOG_TOPICS)[number];
+
+function catalogTopic(question: string): CatalogTopic | undefined {
   return CATALOG_TOPICS.find((topic) => question.includes(topic));
+}
+
+function catalogTopicTags(topic: CatalogTopic): string[] {
+  return topic === "运动鞋" || topic === "球鞋" ? ["运动鞋", "球鞋"] : [topic];
 }
 
 const ORDER_PAY_RE =
@@ -1914,12 +1936,13 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
 
   const merchantMap = extractMerchantsFromToolRounds(toolRounds);
 
-  // 仅目录问题允许兜底搜；无店、无目录意图时不得无条件倾倒全商户。
-  if (merchantMap.size === 0 && catalogAsk) {
+  // 明确品类词总是用种子补齐模型漏掉的同标签商户；其他目录问题仅在模型没找到店时兜底。
+  // 无店、无目录意图时不得无条件倾倒全商户。
+  if (catalogAsk && (merchantMap.size === 0 || catalogTopic(question))) {
     const topic = catalogTopic(question);
     const keyword = topic ? undefined : categoryKeyword(effectiveCategory);
     const tags = topic
-      ? [topic]
+      ? catalogTopicTags(topic)
       : /(安静)/.test(`${question}${effectiveTags.join("")}`)
         ? ["安静"]
         : effectiveCategory === "服装"
@@ -1981,9 +2004,8 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
   const broadFloor =
     Boolean(effectiveFloors) && !effectiveCategory && effectiveTags.length === 0 && !topic;
   found.sort((a, b) => (a.floor ?? 0) - (b.floor ?? 0) || a.name.localeCompare(b.name, "zh"));
-  const merchants: MallAskMerchant[] = found
-    .slice(0, broadFloor ? 24 : 8)
-    .map((m) => toAskMerchant(m, question, false));
+  const selected = found.slice(0, broadFloor ? 24 : 8);
+  const merchants: MallAskMerchant[] = selected.map((m) => toAskMerchant(m, question, false));
 
   let clean = paint(reply);
   const modelClaimsWrite = claimsWriteAction(reply) || claimsWriteAction(clean);
@@ -1996,7 +2018,7 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
     !hallHint &&
     (options.fabricationGuard !== false || quotedFabrication.length === 0)
   ) {
-    const names = merchants.map((m) => `「${m.name}」`).join("、");
+    const names = selected.map((m) => `「${m.name}」${floorLabel(m)}`).join("、");
     clean = paint(`我在「${mallName}」查到这些店：${names}。`);
   }
   // 回复校验：不能声称已下单付款；不能提到不存在的店。目录改写不能盖掉模型的下单声称。
@@ -2007,7 +2029,7 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
     if (fabricated.length > 0) {
       clean = paint(
         merchants.length > 0
-          ? `我在商场里查到这些店：${merchants.map((m) => `「${m.name}」`).join("、")}。`
+          ? `我在商场里查到这些店：${selected.map((m) => `「${m.name}」${floorLabel(m)}`).join("、")}。`
           : "我在商场里没有查到合适的店，换个说法再问问？",
       );
     }
