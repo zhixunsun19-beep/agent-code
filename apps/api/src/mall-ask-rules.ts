@@ -37,6 +37,15 @@ function isClearChampionStoreMention(question: string): boolean {
   return /^冠军(?:在|有|怎么|几楼|哪|营业|开门|关门|$)/.test(normalized);
 }
 
+/** 含「冠军」但没有明确问 Champion 门店：按赛事 / 奖项语境处理，不进入商户兜底搜索。 */
+export function isNonStoreChampionQuestion(question: string): boolean {
+  return (
+    question.includes("冠军") &&
+    !question.includes("冠军店") &&
+    !isClearChampionStoreMention(question)
+  );
+}
+
 function aliasMatchesQuestion(question: string, alias: string): number {
   const at = question.indexOf(alias);
   if (at < 0) return -1;
