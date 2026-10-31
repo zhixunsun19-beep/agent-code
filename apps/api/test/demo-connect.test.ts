@@ -146,7 +146,7 @@ describe("C27f：demo:connect", () => {
     expect(result.merchants.some((m) => m.id === CLOTHING_AGENT_ID && m.type === "generic")).toBe(
       true,
     );
-    expect(result.merchants.some((m) => m.external_url?.startsWith("https://"))).toBe(true);
+    expect(result.merchants.every((m) => m.external_url === null)).toBe(true);
     expect(lines.some((l) => l.includes("不下单"))).toBe(true);
   });
 });

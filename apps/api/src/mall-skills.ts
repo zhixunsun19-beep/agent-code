@@ -40,6 +40,7 @@ import {
   findFabricatedNames,
   findNamedMerchants,
   merchantAliases,
+  isNonStoreChampionQuestion,
   isOutOfScopeChitchat,
   summarizeQuestion,
 } from "./mall-ask-rules";
@@ -1257,7 +1258,16 @@ function floorLabel(merchant: DiscoverableMerchant): string {
   return formatMerchantFloor(merchant);
 }
 
-function toAskMerchant(m: DiscoverableMerchant, question: string): MallAskMerchant {
+function toAskMerchant(
+  m: DiscoverableMerchant,
+  question: string,
+  includeVerifiedLinks = true,
+): MallAskMerchant {
+  const mobileEntries = (m.mobile_entries ?? []).map((entry) => {
+    if (includeVerifiedLinks) return entry;
+    const { url: _url, ...withoutUrl } = entry;
+    return withoutUrl;
+  });
   return {
     id: m.id,
     name: m.name,
@@ -1266,8 +1276,8 @@ function toAskMerchant(m: DiscoverableMerchant, question: string): MallAskMercha
     tags: m.tags,
     reason: reasonForMerchant(m, question),
     card_url: m.card_url,
-    external_url: m.external_url ?? null,
-    mobile_entries: m.mobile_entries ?? [],
+    external_url: includeVerifiedLinks ? (m.external_url ?? null) : null,
+    mobile_entries: mobileEntries,
     avatar_state: avatarStateForMerchant(m),
   };
 }
@@ -1314,8 +1324,6 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
   const mall = await loadEnabledMall(db, mallId);
   const mallName = ownMallLabel(mall?.name ?? "");
   const allMerchants = await listDiscoverableMerchants(db, mallId, apiBaseUrl, at);
-  // C40a：只收 verified/clickable，未核 url 进不了可发现名单被误 paint
-  allowedReplyUrls = collectAllowedReplyUrls(allMerchants);
   const tagVocabulary = [...new Set(allMerchants.flatMap((m) => m.tags))];
   const knownWords = [...tagVocabulary, mallName, "服装", "首饰", "日料", "川菜", "影城", "电影", "餐厅", "安静", "咖啡"];
 
@@ -1342,7 +1350,9 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
 
   // 下单 / 付款 / 订位 / 买票…：硬拒，不调模型，不返回店
   if (looksLikeOrderOrPay(question)) {
-    return plain(buildWriteRefusal(refusalTargets()));
+    const targets = refusalTargets();
+    allowedReplyUrls = collectAllowedReplyUrls(targets);
+    return plain(buildWriteRefusal(targets));
   }
 
   // 规则层：别家商场 / 闲聊 / 不存在的店 —— 不调模型，明确说清楚
@@ -1350,6 +1360,10 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
     return plain(
       `我只负责「${mallName}」，别家商场的店和信息我这边没有，也不会乱编。想看本商场的店可以直接问我。`,
     );
+  }
+  // 「冠军」的赛事 / 奖项语境不能落入无筛选商户兜底，否则会带出无关店及其已核验入口。
+  if (isNonStoreChampionQuestion(question)) {
+    return plain(OUT_OF_SCOPE_REPLY);
   }
   if (isOutOfScopeChitchat(question)) {
     return plain(OUT_OF_SCOPE_REPLY);
@@ -1409,6 +1423,7 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
     }
     if (howHits.length === 1) {
       const primary = howHits[0] as DiscoverableMerchant;
+      allowedReplyUrls = collectAllowedReplyUrls([primary]);
       const merchants = [toAskMerchant(primary, question)];
       if (memoryOn) {
         store.record(
@@ -1454,6 +1469,7 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
       .map((id) => byIdEarly.get(id))
       .filter((m): m is DiscoverableMerchant => Boolean(m));
     const namedGenerics = namedResolved.kind === "many" ? namedResolved.shops : named;
+    const compareIsTargeted = namedGenerics.length > 0 || fromLast.length > 0;
     const compareCap = /这两家/.test(question) && named.length === 0 ? 2 : ASK_SHOP_MAX_PER_TURN;
     let compareTargets = pickCompareGenericMerchants([...namedGenerics, ...fromLast], compareCap);
     if (compareTargets.length < 2 && asksCompareShops(question)) {
@@ -1467,6 +1483,7 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
     if (compareTargets.length === 0) {
       return plain(`我在${mallName}里没有查到可对比的薄店。`);
     }
+    allowedReplyUrls = compareIsTargeted ? collectAllowedReplyUrls(compareTargets) : [];
     const skillCtx = mallAskSkillContext(options, at);
     const split = splitShopQuestions(question);
     const shopQuestion = split.questions.join("；") || question;
@@ -1521,7 +1538,7 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
     const merchants = asked.map((shop) => {
       const raw = byIdEarly.get(shop.id);
       const card = raw
-        ? toAskMerchant(raw, question)
+        ? toAskMerchant(raw, question, compareIsTargeted)
         : {
             id: shop.id,
             name: shop.name,
@@ -1574,6 +1591,7 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
     namedResolved.shops[0]?.type === "generic"
   ) {
     const primary = namedResolved.shops[0];
+    allowedReplyUrls = collectAllowedReplyUrls([primary]);
     const split = splitShopQuestions(question);
     const shopQuestion = split.questions.join("；") || question;
     const one = await askGenericShopOnce(primary, shopQuestion, mallAskSkillContext(options, at));
@@ -1700,6 +1718,7 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
   // 指到了具体某家（按名字 / 那家 / 第二家）
   if (targets.length > 0) {
     const shown = targets.slice(0, 4);
+    allowedReplyUrls = collectAllowedReplyUrls(shown);
     const primary = shown[0] as DiscoverableMerchant;
     let askedShop: { id: string; name: string } | undefined;
     let shopReply: string | null = null;
@@ -1803,6 +1822,9 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
   const hallHint = parseHallHint(question);
   const questionFloors = hallHint ? null : parseFloorRange(question);
   const effectiveFloors = questionFloors ?? (inherits && !hallHint ? memory.floorRange : null);
+  const catalogAsk = Boolean(
+    effectiveFloors || hallHint || effectiveCategory || effectiveTags.length || catalogTopic(question),
+  );
 
   const contextHints: string[] = [];
   if (effectiveCategory) contextHints.push(`品类：${effectiveCategory}`);
@@ -1891,8 +1913,8 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
 
   const merchantMap = extractMerchantsFromToolRounds(toolRounds);
 
-  // 假模型 / 未搜到时：按问题关键词兜底搜一次，保证结构化反馈可演示
-  if (merchantMap.size === 0) {
+  // 仅目录问题允许兜底搜；无店、无目录意图时不得无条件倾倒全商户。
+  if (merchantMap.size === 0 && catalogAsk) {
     const topic = catalogTopic(question);
     const keyword = topic ? undefined : categoryKeyword(effectiveCategory);
     const tags = topic
@@ -1958,13 +1980,12 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
   const broadFloor =
     Boolean(effectiveFloors) && !effectiveCategory && effectiveTags.length === 0 && !topic;
   found.sort((a, b) => (a.floor ?? 0) - (b.floor ?? 0) || a.name.localeCompare(b.name, "zh"));
-  const merchants: MallAskMerchant[] = found.slice(0, broadFloor ? 24 : 8).map((m) => toAskMerchant(m, question));
+  const merchants: MallAskMerchant[] = found
+    .slice(0, broadFloor ? 24 : 8)
+    .map((m) => toAskMerchant(m, question, false));
 
   let clean = paint(reply);
   const modelClaimsWrite = claimsWriteAction(reply) || claimsWriteAction(clean);
-  const catalogAsk = Boolean(
-    effectiveFloors || hallHint || effectiveCategory || effectiveTags.length || catalogTopic(question),
-  );
   const quotedFabrication = findFabricatedNames(clean, allMerchants, knownWords);
   if (
     !modelClaimsWrite &&
