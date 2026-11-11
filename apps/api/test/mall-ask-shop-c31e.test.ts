@@ -140,10 +140,11 @@ describe("C31e：同会话再问同一家薄店", () => {
     const ctx = "c31e-ctx-compare-wins-01";
     await send(client.token, "示例服装简介是什么", ctx);
     fake.script([]);
-    const compare = await send(client.token, "对比一下这两家谁有小程序", ctx);
+    const compare = await send(client.token, "对比一下示例服装和示例首饰谁有小程序", ctx);
     const shops = (compare.json() as SendBody).message.parts[1]?.data?.asked_shops ?? [];
     expect(shops.length).toBe(2);
     expect(shops.map((s) => s.name)).toContain("演示·示例服装");
+    expect(shops.map((s) => s.name)).toContain("演示·示例首饰");
   });
 
   it("买订硬拒不变；餐厅不走店家 message:send", async () => {

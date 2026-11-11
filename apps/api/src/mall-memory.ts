@@ -382,6 +382,13 @@ export function asksCompareShops(text: string): boolean {
   return /(对比|比较|哪家更|哪个更|谁有小程序|这两家|这几家)/.test(text);
 }
 
+/** C51b：「这两家」用来锁定恰好两家的最近可见列表，不能默默取前两家。 */
+export function asksTheseTwo(text: string): boolean {
+  return /这两家/.test(text);
+}
+
+export const CLARIFY_WHICH_TWO_REPLY = "刚才列出的不止两家，请告诉我你想问的是哪两家？";
+
 /** 同会话再问同一家（C31e）：营业 / 外链 / 还开着吗 */
 export function asksShopReask(text: string): boolean {
   return asksShopProfile(text) || asksHours(text) || /(还营业|开门吗|关门吗|小程序呢)/.test(text);

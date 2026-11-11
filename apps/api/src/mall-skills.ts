@@ -46,6 +46,8 @@ import {
 } from "./mall-ask-rules";
 import {
   asksCompareShops,
+  asksTheseTwo,
+  CLARIFY_WHICH_TWO_REPLY,
   asksExistenceOnly,
   asksFloor,
   asksHours,
@@ -98,6 +100,7 @@ import {
 } from "./mall-named-ask";
 import { walkingMinutesBetween } from "./mall-walking";
 import { logoUrlForShop } from "./shop-logos";
+import { orderMerchantsForDisplay } from "./shop-card-order";
 import { isMerchantOpenAt, parseIsoInstant } from "./opening-at";
 
 const MAX_TOOL_ROUNDS = 3;
@@ -1570,10 +1573,26 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
       .map((id) => byIdEarly.get(id))
       .filter((m): m is DiscoverableMerchant => Boolean(m));
     const namedGenerics = namedResolved.kind === "many" ? namedResolved.shops : named;
-    const compareIsTargeted = namedGenerics.length > 0 || fromLast.length > 0;
-    const compareCap = /这两家/.test(question) && named.length === 0 ? 2 : ASK_SHOP_MAX_PER_TURN;
-    let compareTargets = pickCompareGenericMerchants([...namedGenerics, ...fromLast], compareCap);
-    if (compareTargets.length < 2 && asksCompareShops(question)) {
+    const lastVisible = fromLast;
+    if (asksTheseTwo(question) && namedGenerics.length === 0) {
+      if (lastVisible.length !== 2) {
+        return plain(
+          lastVisible.length > 2 ? CLARIFY_WHICH_TWO_REPLY : CLARIFY_REPLY,
+          { needs_clarification: true },
+          [],
+          [],
+        );
+      }
+    }
+    const compareIsTargeted = namedGenerics.length > 0 || lastVisible.length > 0;
+    const compareCap = asksTheseTwo(question) && namedGenerics.length === 0 ? 2 : ASK_SHOP_MAX_PER_TURN;
+    let compareTargets =
+      asksTheseTwo(question) && namedGenerics.length === 0 && lastVisible.length === 2
+        ? lastVisible.slice(0, 2)
+        : namedGenerics.length >= 2
+          ? pickCompareGenericMerchants(namedGenerics, compareCap)
+          : pickCompareGenericMerchants([...namedGenerics, ...fromLast], compareCap);
+    if (compareTargets.length < 2 && asksCompareShops(question) && !asksTheseTwo(question)) {
       const search = await handleSearchMerchants({ type: "generic" }, mallAskSkillContext(options, at));
       options.onToolCall?.("search_merchants");
       const found = Array.isArray(search.body.merchants)
@@ -1668,8 +1687,8 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
           category: detectCategory(question) ?? earlyMemory.category,
           floorRange: null,
         },
-        undefined,
-        undefined,
+        null,
+        null,
         asked.map((s) => s.id),
       );
     }
@@ -1784,18 +1803,15 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
   let targets: DiscoverableMerchant[] = named;
   if (targets.length === 0 && reference.kind === "that") {
     // 那家 / 刚才那家 = 最近单独点名或搜到的焦点店；对比多家之后若没有焦点则反问
-    const focus = session?.focusId ? byId.get(session.focusId) : undefined;
-    const solo = session?.lastAskedShopId ? byId.get(session.lastAskedShopId) : undefined;
     const listed = stillThere(memory.lastMerchantIds);
-    const afterCompare = (session?.askedShopIds?.length ?? 0) >= 2;
+    const afterCompare = (session?.askedShopIds?.length ?? 0) >= 2 && listed.length >= 2;
+    const focus = afterCompare ? undefined : (session?.focusId ? byId.get(session.focusId) : undefined);
+    const solo = afterCompare ? undefined : (session?.lastAskedShopId ? byId.get(session.lastAskedShopId) : undefined);
     const picked = focus ?? solo ?? (afterCompare ? undefined : listed[0]);
     targets = picked ? [picked] : [];
   } else if (targets.length === 0 && reference.kind === "ordinal") {
-    const orderedIds =
-      session?.askedShopIds && session.askedShopIds.length > 0
-        ? session.askedShopIds
-        : memory.lastMerchantIds;
-    const picked = stillThere(orderedIds)[reference.index - 1];
+    // C51b：第 N 家 = 最近一次用户看见的店卡顺序（发现列表已按业态分组，对比则用对比顺序）
+    const picked = stillThere(memory.lastMerchantIds)[reference.index - 1];
     targets = picked ? [picked] : [];
   }
 
@@ -2122,7 +2138,7 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
   const broadBrowse =
     unnamedBrowse && !effectiveCategory && effectiveTags.length === 0 && !topic && !hallHint;
   found.sort((a, b) => (a.floor ?? 0) - (b.floor ?? 0) || a.name.localeCompare(b.name, "zh"));
-  const selected = found.slice(0, broadFloor || broadBrowse ? 24 : 8);
+  const selected = orderMerchantsForDisplay(found.slice(0, broadFloor || broadBrowse ? 24 : 8));
   const merchants: MallAskMerchant[] = selected.map((m) => toAskMerchant(m, question, true));
 
   let clean = paint(reply);
