@@ -90,8 +90,15 @@ export function monogramInitial(name: string): string {
   return "店";
 }
 
-export function isTrustedLogoUrl(url: string | null | undefined, allow: (value: unknown) => boolean): url is string {
-  return Boolean(url && url.startsWith("https://") && allow(url) && url.length <= 2000);
+const LOCAL_LOGO = /^\/logos\/[a-z0-9][a-z0-9._-]*\.(png|svg|webp|jpe?g)$/i;
+
+/** 只接受本站 /logos/ 静态资源，不外链品牌官网图。 */
+export function isLocalLogoPath(url: string | null | undefined): url is string {
+  return typeof url === "string" && LOCAL_LOGO.test(url);
+}
+
+export function isTrustedLogoUrl(url: string | null | undefined, _allow?: (value: unknown) => boolean): url is string {
+  return isLocalLogoPath(url);
 }
 
 export const CATEGORY_GROUP_ORDER = [

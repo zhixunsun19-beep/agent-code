@@ -35,21 +35,24 @@ export function ShopCard({
       }}
     >
       <div className="flex items-start gap-4">
-        {logo ? (
-          // 仅可信 https，失败时由浏览器空白，不回退成人形图
-          <img
-            src={logo}
-            alt=""
-            className="h-16 w-16 shrink-0 rounded-2xl object-contain bg-zinc-50"
-          />
-        ) : (
+        <div className="relative h-16 w-16 shrink-0">
           <div
-            className={`flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl text-2xl font-semibold ${tone}`}
+            className={`flex h-16 w-16 items-center justify-center rounded-2xl text-2xl font-semibold ${tone}`}
             aria-hidden
           >
             {monogramInitial(merchant.name)}
           </div>
-        )}
+          {logo ? (
+            <img
+              src={logo}
+              alt=""
+              className="absolute inset-0 h-16 w-16 rounded-2xl object-contain bg-zinc-50"
+              onError={(event) => {
+                event.currentTarget.style.display = "none";
+              }}
+            />
+          ) : null}
+        </div>
         <div className="min-w-0 flex-1">
           <h2 className="text-lg font-semibold leading-snug text-zinc-900">{merchant.name}</h2>
           <div className="mt-1 flex flex-wrap items-center gap-2 text-sm text-zinc-500">

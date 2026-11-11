@@ -25,7 +25,7 @@ import {
   isNearBottom,
   UNFINISHED_PROMPT,
 } from "../lib/guide-session";
-import { groupShopCards, parseFollowups, type ShopCardMerchant } from "../lib/shop-card";
+import { groupShopCards, isTrustedLogoUrl, parseFollowups, type ShopCardMerchant } from "../lib/shop-card";
 import {
   CONTINUE_HINT,
   EMPTY_GREETING,
@@ -172,7 +172,7 @@ export function ChatClient({ initialAgentId }: { initialAgentId?: string | null 
     const merchants = Array.isArray(body.merchants)
       ? body.merchants.map((m) => {
           const entries = Array.isArray(m.mobile_entries) ? m.mobile_entries : [];
-          const logo = typeof m.logo_url === "string" && isAllowedExternalUrl(m.logo_url) ? m.logo_url : null;
+          const logo = isTrustedLogoUrl(typeof m.logo_url === "string" ? m.logo_url : null) ? m.logo_url : null;
           const card: Merchant = {
             id: m.id,
             name: m.name,

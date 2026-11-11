@@ -1,5 +1,5 @@
 import { isAllowedExternalUrl } from "./external-url";
-import { parseFollowups, type ShopCardMerchant } from "./shop-card";
+import { isTrustedLogoUrl, parseFollowups, type ShopCardMerchant } from "./shop-card";
 
 export const GUIDE_SESSION_KEY = "mall-guide-session-id";
 export const GUIDE_HISTORY_KEY = "mall-guide-history";
@@ -63,7 +63,7 @@ function asMerchant(value: unknown): ShopCardMerchant | null {
     floor: typeof row.floor === "number" ? row.floor : null,
     floor_label: typeof row.floor_label === "string" ? row.floor_label : null,
     shop_category: typeof row.shop_category === "string" ? row.shop_category : null,
-    logo_url: isAllowedExternalUrl(row.logo_url) ? String(row.logo_url) : null,
+    logo_url: typeof row.logo_url === "string" && isTrustedLogoUrl(row.logo_url) ? row.logo_url : null,
   };
 }
 

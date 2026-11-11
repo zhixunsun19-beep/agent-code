@@ -91,6 +91,7 @@ import {
   type ShopQaItem,
 } from "./mall-named-ask";
 import { walkingMinutesBetween } from "./mall-walking";
+import { logoUrlForShop } from "./shop-logos";
 import { isMerchantOpenAt, parseIsoInstant } from "./opening-at";
 
 const MAX_TOOL_ROUNDS = 3;
@@ -1011,7 +1012,7 @@ export type MallAskMerchant = {
   floor_label: string;
   /** C49c：业态标签，供店卡分组与色块 */
   shop_category: string | null;
-  /** C49c：仅可信 https Logo；没有则为 null，前端用首字色块，不编造地址 */
+  /** C49c：仅本地 /logos/ 路径；没有则为 null，前端用首字色块，不外链官网图 */
   logo_url: string | null;
 };
 
@@ -1323,7 +1324,7 @@ function toAskMerchant(
     avatar_state: avatarStateForMerchant(m),
     floor_label: formatMerchantFloor(m),
     shop_category: m.shop_category,
-    logo_url: null,
+    logo_url: logoUrlForShop(m.name),
   };
 }
 
@@ -1598,7 +1599,7 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
             avatar_state: "idle" as const,
             floor_label: "楼层待确认",
             shop_category: null,
-            logo_url: null,
+            logo_url: logoUrlForShop(shop.name),
           };
       card.external_url = shop.external_url;
       return card;
