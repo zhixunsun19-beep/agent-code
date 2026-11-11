@@ -108,7 +108,7 @@ describe("C44a 冠军别称收窄", () => {
     expect(JSON.stringify(result)).not.toMatch(VERIFIED_LEAK);
   });
 
-  it("未点名的品类发现可返回店卡，但不附带任何 merchant verified URL", async () => {
+  it("未点名的品类发现可返回店卡；回复不贴链，店卡只带本店已核验入口", async () => {
     const result = await ask({
       question: "推荐服装店",
       sessionId: "c44a-unnamed-category",
@@ -123,8 +123,15 @@ describe("C44a 冠军别称收窄", () => {
     expect(result.merchants.length).toBeGreaterThan(0);
     expect(result.reply).not.toMatch(VERIFIED_LEAK);
     for (const merchant of result.merchants) {
-      expect(merchant.external_url).toBeNull();
-      expect(merchant.mobile_entries.every((entry) => !entry.url)).toBe(true);
+      const entryUrls = (merchant.mobile_entries ?? [])
+        .map((entry) => entry.url)
+        .filter((url): url is string => Boolean(url));
+      if (merchant.external_url) {
+        expect(merchant.external_url).toMatch(/^https:\/\//i);
+        expect(entryUrls).toContain(merchant.external_url);
+      } else {
+        expect(entryUrls).toEqual([]);
+      }
     }
   });
 
