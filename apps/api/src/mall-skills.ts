@@ -1191,9 +1191,6 @@ function buildFollowups(
   if (merchants.some((m) => m.type === "generic")) {
     tips.push("想看哪家店的外链详情？");
   }
-  if (merchants.length >= 2) {
-    tips.push("要不要帮你算两家店之间的步行时间？");
-  }
   // 连接优先：服装/首饰跟问继续逛商品，不硬推餐厅订位
   if (/(衣服|服装|裙子)/.test(question)) {
     tips.push("还有没有更安静的服装店？");
@@ -1208,7 +1205,17 @@ function buildFollowups(
   } else {
     tips.push("还可以问我：有没有安静的服装店？影城在几楼？");
   }
-  return tips.slice(0, 3);
+  return sanitizeFollowups(tips);
+}
+
+const DISALLOWED_FOLLOWUP = /步行时间|walking_minutes|帮你算两家店|算一下步行/;
+
+/** 追问只保留现有导览能力，不向顾客许诺步行测算等未对 3003 开放的能力。 */
+export function sanitizeFollowups(tips: string[]): string[] {
+  return tips
+    .map((tip) => tip.trim())
+    .filter((tip) => tip.length > 0 && !DISALLOWED_FOLLOWUP.test(tip) && !/https?:\/\//i.test(tip))
+    .slice(0, 3);
 }
 
 export type MallAskOptions = {
