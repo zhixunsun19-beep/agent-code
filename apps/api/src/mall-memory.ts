@@ -183,7 +183,7 @@ export function detectCategory(text: string): string | null {
 
 /** C49a：未点名「有什么店 / 逛逛」走发现列表，不硬拒。 */
 export function asksUnnamedStoreBrowse(text: string): boolean {
-  return /有什么店|有哪些店|都有什么店|店有哪些|随便逛逛?|逛一逛/.test(text);
+  return /有什么店|有哪些店|都有什么店|店有哪些|随便逛逛?|逛一逛|逛逛/.test(text);
 }
 
 /** 品类的搜索关键词（对应 search_merchants 的 keyword） */

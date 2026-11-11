@@ -81,6 +81,7 @@ import {
   formatDifferenceSummary,
   formatShopQaReply,
   resolveNamedGenericShops,
+  replaceFakeEchoReply,
   sanitizeMallReply,
   splitShopQuestions,
   ASK_SHOP_MAX_RETRY,
@@ -1332,7 +1333,8 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
   const memoryOn = Boolean(clientId && sessionId);
   const echoSession = sessionId ? { session_id: sessionId } : {};
   let allowedReplyUrls: string[] = [];
-  const paint = (text: string) => stripUnverifiedHttpUrls(sanitizeMallReply(text), allowedReplyUrls);
+  const paint = (text: string) =>
+    replaceFakeEchoReply(stripUnverifiedHttpUrls(sanitizeMallReply(text), allowedReplyUrls));
 
   const plain = (
     reply: string,
@@ -2104,6 +2106,7 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
   }
 
   const askedShops = extractAskedShopsFromToolRounds(toolRounds);
+  clean = replaceFakeEchoReply(clean);
 
   return {
     reply: clean,
