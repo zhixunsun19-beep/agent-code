@@ -1,5 +1,6 @@
 /**
- * C46b：未点名的品类发现保留店名 / 已核楼层，但不带任何商户购买链接。
+ * C46b / C49b：未点名品类发现保留店名 / 已核楼层；回复正文不贴链接。
+ * 店卡可带本店已核验入口，不得带未核或他店链接；未点名「怎么买」仍不发任意购买链。
  */
 import path from "node:path";
 
@@ -26,14 +27,27 @@ afterAll(async () => {
   await db.$client.end();
 });
 
-function expectSafeDiscovery(result: MallAskResult): void {
-  expect(result.merchants.length).toBeGreaterThan(0);
+function expectSafeDiscovery(result: MallAskResult, bannedSubstrings: string[] = []): void {
   expect(result.reply).toContain(UNNAMED_DISCOVERY_GUIDE);
+  expect(result.merchants.length).toBeGreaterThan(0);
   expect(result.reply).not.toMatch(/https?:\/\//i);
+  expect(result.reply).not.toMatch(/mapdoor/i);
+  const payload = JSON.stringify(result.merchants);
+  for (const banned of bannedSubstrings) {
+    expect(payload, banned).not.toContain(banned);
+  }
   for (const merchant of result.merchants) {
     expect(merchant.name.length).toBeGreaterThan(0);
-    expect(merchant.external_url).toBeNull();
-    expect(merchant.mobile_entries.every((entry) => !entry.url)).toBe(true);
+    const entryUrls = (merchant.mobile_entries ?? [])
+      .map((entry) => entry.url)
+      .filter((url): url is string => Boolean(url));
+    if (merchant.external_url) {
+      expect(merchant.external_url).toMatch(/^https:\/\//i);
+      expect(merchant.external_url).not.toMatch(/mapdoor|javascript:/i);
+      expect(entryUrls).toContain(merchant.external_url);
+    } else {
+      expect(entryUrls).toEqual([]);
+    }
   }
 }
 
@@ -46,7 +60,7 @@ describe("C46b 未点名品类发现", () => {
       onToolCall() {},
     });
 
-    expectSafeDiscovery(result);
+    expectSafeDiscovery(result, ["alexanderwang.com", "evil.test"]);
     expect(result.merchants.some((merchant) => merchant.name.includes("HEAD"))).toBe(true);
   });
 
@@ -58,7 +72,7 @@ describe("C46b 未点名品类发现", () => {
       onToolCall() {},
     });
 
-    expectSafeDiscovery(result);
+    expectSafeDiscovery(result, ["apple.com.cn"]);
     expect(result.merchants.some((merchant) => merchant.name.includes("星巴克"))).toBe(true);
   });
 

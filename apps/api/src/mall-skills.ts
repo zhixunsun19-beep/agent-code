@@ -1291,11 +1291,10 @@ function toAskMerchant(
   question: string,
   includeVerifiedLinks = true,
 ): MallAskMerchant {
-  const mobileEntries = (m.mobile_entries ?? []).map((entry) => {
-    if (includeVerifiedLinks) return entry;
-    const { url: _url, ...withoutUrl } = entry;
-    return withoutUrl;
-  });
+  const rawEntries = m.mobile_entries ?? [];
+  const mobileEntries = includeVerifiedLinks
+    ? publicizeMobileEntries(rawEntries)
+    : rawEntries.map(({ url: _url, ...withoutUrl }) => withoutUrl);
   return {
     id: m.id,
     name: m.name,
@@ -1304,7 +1303,8 @@ function toAskMerchant(
     tags: m.tags,
     reason: reasonForMerchant(m, question),
     card_url: m.card_url,
-    external_url: includeVerifiedLinks ? (m.external_url ?? null) : null,
+    // C49b：发现列表可带本店已核验入口；未核验 url 不外露。
+    external_url: includeVerifiedLinks ? clickableShopUrl(rawEntries) : null,
     mobile_entries: mobileEntries,
     avatar_state: avatarStateForMerchant(m),
   };
@@ -2031,7 +2031,7 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
     unnamedBrowse && !effectiveCategory && effectiveTags.length === 0 && !topic && !hallHint;
   found.sort((a, b) => (a.floor ?? 0) - (b.floor ?? 0) || a.name.localeCompare(b.name, "zh"));
   const selected = found.slice(0, broadFloor || broadBrowse ? 24 : 8);
-  const merchants: MallAskMerchant[] = selected.map((m) => toAskMerchant(m, question, false));
+  const merchants: MallAskMerchant[] = selected.map((m) => toAskMerchant(m, question, true));
 
   let clean = paint(reply);
   const modelClaimsWrite = claimsWriteAction(reply) || claimsWriteAction(clean);

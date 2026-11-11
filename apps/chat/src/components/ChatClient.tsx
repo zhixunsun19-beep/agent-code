@@ -6,12 +6,14 @@
 import { FormEvent, useEffect, useState } from "react";
 
 import { isAllowedExternalUrl } from "../lib/external-url";
+import {
+  SHOP_CARD_ACTION_LABEL,
+  shopCardHref,
+  shopCardSearchHints,
+  type ShopCardMerchant,
+} from "../lib/shop-card";
 
-type Merchant = {
-  id: string;
-  name: string;
-  external_url?: string | null;
-};
+type Merchant = ShopCardMerchant;
 
 type Turn = { role: "user" | "assistant"; content: string; merchants?: Merchant[] };
 
@@ -93,10 +95,22 @@ export function ChatClient({ initialAgentId }: { initialAgentId?: string | null 
         ? body.reply
         : "商场暂时答不上来，请稍后再试。";
     const merchants = Array.isArray(body.merchants)
-      ? body.merchants.map((m) => ({
-          ...m,
-          external_url: isAllowedExternalUrl(m.external_url) ? m.external_url : null,
-        }))
+      ? body.merchants.map((m) => {
+          const entries = Array.isArray(m.mobile_entries) ? m.mobile_entries : [];
+          const card: Merchant = {
+            id: m.id,
+            name: m.name,
+            mobile_entries: entries.map((entry) => ({
+              platform: String(entry.platform ?? ""),
+              label: String(entry.label ?? ""),
+              search_hint: String(entry.search_hint ?? ""),
+              verified: entry.verified === true,
+              url: isAllowedExternalUrl(entry.url) ? entry.url : null,
+            })),
+            external_url: isAllowedExternalUrl(m.external_url) ? m.external_url : null,
+          };
+          return card;
+        })
       : [];
     setTurns((prev) => [...prev, { role: "assistant", content: reply, merchants }]);
   }
@@ -132,19 +146,27 @@ export function ChatClient({ initialAgentId }: { initialAgentId?: string | null 
               >
                 {turn.content}
               </div>
-              {turn.merchants?.map((merchant) =>
-                merchant.external_url ? (
-                  <a
-                    key={merchant.id}
-                    className="self-start text-sm text-sky-700 underline"
-                    href={merchant.external_url}
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    去「{merchant.name}」小程序看看
-                  </a>
-                ) : null,
-              )}
+              {turn.merchants?.map((merchant) => {
+                const href = shopCardHref(merchant, isAllowedExternalUrl);
+                if (href) {
+                  return (
+                    <a
+                      key={merchant.id}
+                      className="self-start text-sm text-sky-700 underline"
+                      href={href}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      {SHOP_CARD_ACTION_LABEL}
+                    </a>
+                  );
+                }
+                return (
+                  <p key={merchant.id} className="self-start text-sm text-zinc-500">
+                    {shopCardSearchHints(merchant).join("；")}
+                  </p>
+                );
+              })}
             </div>
           ))
         )}

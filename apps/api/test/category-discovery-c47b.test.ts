@@ -50,8 +50,17 @@ describe("C47b 咖啡未点名发现覆盖核对", () => {
       expect(result.reply).toContain("楼层待确认");
       expect(result.reply).toContain(UNNAMED_DISCOVERY_GUIDE);
       expect(result.reply).not.toMatch(/https?:\/\//i);
-      expect(result.merchants[0]?.external_url).toBeNull();
-      expect(result.merchants[0]?.mobile_entries.every((entry) => !entry.url)).toBe(true);
+      expect(JSON.stringify(result)).not.toContain("evil.test");
+      const first = result.merchants[0];
+      const entryUrls = (first?.mobile_entries ?? [])
+        .map((entry) => entry.url)
+        .filter((url): url is string => Boolean(url));
+      if (first?.external_url) {
+        expect(first.external_url).toMatch(/^https:\/\//i);
+        expect(entryUrls).toContain(first.external_url);
+      } else {
+        expect(entryUrls).toEqual([]);
+      }
     });
   }
 });
