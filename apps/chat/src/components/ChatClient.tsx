@@ -119,62 +119,73 @@ export function ChatClient({ initialAgentId }: { initialAgentId?: string | null 
   }
 
   return (
-    <main className="mx-auto flex min-h-screen max-w-2xl flex-col gap-4 px-4 py-8">
-      <header>
-        <h1 data-mall-title="true" className="text-xl font-semibold tracking-tight">
-          {mallName ?? "跟商场聊聊"}
-        </h1>
-        <p className="text-sm text-zinc-500">
-          {mallDescription || "不用登录。只查店，不替你下单。"}
-          {initialAgentId ? "已经带上你扫码的那家店。" : null}
-        </p>
-        {ready ? null : <p className="text-xs text-zinc-400">正在准备匿名编号…</p>}
-      </header>
-      <section className="flex flex-1 flex-col gap-3">
-        {turns.length === 0 ? (
-          <p className="rounded-xl border border-dashed border-zinc-300 bg-white p-6 text-sm text-zinc-500">
-            {mallName
-              ? `现在逛的是「${mallName}」。还没有消息。问一家店、比三家、或者问问怎么走。`
-              : "还没有消息。问一家店、比三家、或者问问怎么走。"}
+    <main className="flex h-[100dvh] max-h-[100dvh] flex-col overflow-hidden bg-[#f7f5f2] text-zinc-900">
+      <header className="shrink-0 border-b border-zinc-200/80 px-4 py-3">
+        <div className="mx-auto w-full max-w-[680px]">
+          <h1 data-mall-title="true" className="text-[1.25rem] font-semibold leading-tight tracking-tight">
+            {mallName ?? "跟商场聊聊"}
+          </h1>
+          <p className="mt-1 text-[0.875rem] leading-snug text-zinc-500">
+            {mallDescription || "不用登录。只查店，不替你下单。"}
+            {initialAgentId ? "已经带上你扫码的那家店。" : null}
           </p>
-        ) : (
-          turns.map((turn, index) => (
-            <div key={`${turn.role}-${index}`} className="flex flex-col gap-2">
-              <div
-                className={
-                  turn.role === "user"
-                    ? "self-end rounded-2xl bg-zinc-900 px-3 py-2 text-sm text-white"
-                    : "self-start rounded-2xl bg-white px-3 py-2 text-sm shadow-sm"
-                }
-              >
-                {turn.content}
-              </div>
-              {turn.merchants && turn.merchants.length > 0
-                ? groupShopCards(turn.merchants).map((group) => (
-                    <section key={group.category} className="flex w-full flex-col gap-3">
-                      <h2 className="text-sm font-medium text-zinc-500">{group.category}</h2>
-                      {group.merchants.map((merchant) => (
-                        <ShopCard key={merchant.id} merchant={merchant} />
-                      ))}
-                    </section>
-                  ))
-                : null}
+          {ready ? null : <p className="mt-1 text-[0.875rem] text-zinc-400">正在准备匿名编号…</p>}
+        </div>
+      </header>
+      <section className="min-h-0 flex-1 overflow-y-auto">
+        <div className="mx-auto flex w-full max-w-[680px] flex-col gap-3 px-4 py-4">
+          {turns.length === 0 ? (
+            <div className="flex flex-col gap-3 pt-8">
+              <p className="text-base text-zinc-600">
+                {mallName
+                  ? `现在逛的是「${mallName}」。问一家店、比三家，或者问问怎么走。`
+                  : "问一家店、比三家，或者问问怎么走。"}
+              </p>
             </div>
-          ))
-        )}
+          ) : (
+            turns.map((turn, index) => (
+              <div key={`${turn.role}-${index}`} className="flex flex-col gap-2">
+                <div
+                  className={
+                    turn.role === "user"
+                      ? "self-end rounded-2xl bg-zinc-900 px-3 py-2 text-base text-white"
+                      : "self-start rounded-2xl bg-white px-3 py-2 text-base shadow-sm"
+                  }
+                >
+                  {turn.content}
+                </div>
+                {turn.merchants && turn.merchants.length > 0
+                  ? groupShopCards(turn.merchants).map((group) => (
+                      <section key={group.category} className="flex w-full flex-col gap-3">
+                        <h2 className="text-sm font-medium text-zinc-500">{group.category}</h2>
+                        {group.merchants.map((merchant) => (
+                          <ShopCard key={merchant.id} merchant={merchant} />
+                        ))}
+                      </section>
+                    ))
+                  : null}
+              </div>
+            ))
+          )}
+        </div>
       </section>
-      <form onSubmit={onSubmit} className="flex gap-2">
-        <input
-          value={draft}
-          onChange={(event) => setDraft(event.target.value)}
-          maxLength={200}
-          placeholder="想逛哪家店？"
-          className="flex-1 rounded-xl border border-zinc-300 bg-white px-3 py-2 text-sm"
-        />
-        <button type="submit" className="rounded-xl bg-zinc-900 px-4 py-2 text-sm text-white">
-          发送
-        </button>
-      </form>
+      <footer className="shrink-0 border-t border-zinc-200/80 px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+        <form onSubmit={onSubmit} className="mx-auto flex w-full max-w-[680px] gap-2">
+          <input
+            value={draft}
+            onChange={(event) => setDraft(event.target.value)}
+            maxLength={200}
+            placeholder="想逛哪家店？"
+            className="min-h-11 flex-1 rounded-xl border border-zinc-300 bg-white px-3 text-base"
+          />
+          <button
+            type="submit"
+            className="inline-flex min-h-11 min-w-[44px] items-center justify-center rounded-xl bg-zinc-900 px-4 text-base text-white"
+          >
+            发送
+          </button>
+        </form>
+      </footer>
     </main>
   );
 }
