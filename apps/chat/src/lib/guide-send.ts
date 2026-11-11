@@ -24,3 +24,20 @@ export function shouldBlockEnter(input: { key: string; isComposing: boolean }): 
 export function nextCooldownUntil(status: number, now = Date.now()): number {
   return status === 429 ? now + RATE_LIMIT_COOLDOWN_MS : 0;
 }
+
+/** C50d：前端等待上限。超时后解锁，不取消后台请求；迟到回复按请求编号丢弃。 */
+export const GUIDE_WAIT_TIMEOUT_MS = 20_000;
+
+export function isStaleGuideResponse(input: {
+  requestId: number;
+  activeRequestId: number;
+}): boolean {
+  return input.activeRequestId !== input.requestId;
+}
+
+/** 超时或失败后：输入框已有新草稿就保留，空着才回填可重试原文。 */
+export function draftAfterUnlock(currentDraft: string, retryText: string | null): string {
+  const draft = currentDraft.trim();
+  if (draft) return currentDraft;
+  return retryText ?? "";
+}
