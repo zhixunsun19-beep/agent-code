@@ -3,9 +3,18 @@
  */
 "use client";
 
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, KeyboardEvent, useEffect, useRef, useState } from "react";
 
 import { isAllowedExternalUrl } from "../lib/external-url";
+import {
+  ASKING_STATUS,
+  canAcceptSend,
+  FAILED_STATUS,
+  nextCooldownUntil,
+  RETRY_LABEL,
+  shouldBlockEnter,
+  type SendStatus,
+} from "../lib/guide-send";
 import { groupShopCards, type ShopCardMerchant } from "../lib/shop-card";
 import {
   CONTINUE_HINT,
@@ -32,6 +41,11 @@ export function ChatClient({ initialAgentId }: { initialAgentId?: string | null 
   const [ready, setReady] = useState(false);
   const [sessionId] = useState(newSessionId);
   const [mallName, setMallName] = useState<string | null>(null);
+  const [sendStatus, setSendStatus] = useState<SendStatus>("ready");
+  const [retryText, setRetryText] = useState<string | null>(null);
+  const [cooldownUntil, setCooldownUntil] = useState(0);
+  const composingRef = useRef(false);
+  const sendLockRef = useRef(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -71,11 +85,21 @@ export function ChatClient({ initialAgentId }: { initialAgentId?: string | null 
     };
   }, []);
 
-  async function sendText(raw: string) {
+  const sending = !canAcceptSend({ status: sendStatus, cooldownUntil });
+
+  async function sendText(raw: string, options?: { retry?: boolean }) {
     const text = raw.trim();
     if (!text) return;
+    if (sendLockRef.current) return;
+    if (!canAcceptSend({ status: sendStatus, cooldownUntil })) return;
+    sendLockRef.current = true;
+    setSendStatus("sending");
+    setRetryText(text);
     setDraft("");
-    setTurns((prev) => [...prev, { role: "user", content: text }]);
+    if (!options?.retry) {
+      setTurns((prev) => [...prev, { role: "user", content: text }]);
+    }
+    try {
     const response = await fetch("/api/chat", {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -85,15 +109,23 @@ export function ChatClient({ initialAgentId }: { initialAgentId?: string | null 
         ...(initialAgentId ? { agent_id: initialAgentId } : {}),
       }),
     });
+    if (!response.ok) {
+      sendLockRef.current = false;
+      setCooldownUntil(nextCooldownUntil(response.status));
+      setSendStatus("failed");
+      return;
+    }
     const body = (await response.json().catch(() => ({}))) as {
       reply?: string;
       error?: string;
       merchants?: Merchant[];
     };
-    const reply =
-      typeof body.reply === "string" && body.reply
-        ? body.reply
-        : "商场暂时答不上来，请稍后再试。";
+    if (typeof body.reply !== "string" || !body.reply) {
+      sendLockRef.current = false;
+      setSendStatus("failed");
+      return;
+    }
+    const reply = body.reply;
     const merchants = Array.isArray(body.merchants)
       ? body.merchants.map((m) => {
           const entries = Array.isArray(m.mobile_entries) ? m.mobile_entries : [];
@@ -120,11 +152,25 @@ export function ChatClient({ initialAgentId }: { initialAgentId?: string | null 
         })
       : [];
     setTurns((prev) => [...prev, { role: "assistant", content: reply, merchants }]);
+    setSendStatus("ready");
+    setRetryText(null);
+    sendLockRef.current = false;
+    } catch {
+      sendLockRef.current = false;
+      setSendStatus("failed");
+    }
   }
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
+    if (composingRef.current) return;
     await sendText(draft);
+  }
+
+  function onDraftKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+    if (shouldBlockEnter({ key: event.key, isComposing: event.nativeEvent.isComposing || composingRef.current })) {
+      event.preventDefault();
+    }
   }
 
   return (
@@ -151,7 +197,8 @@ export function ChatClient({ initialAgentId }: { initialAgentId?: string | null 
                   <button
                     key={suggestion}
                     type="button"
-                    className="inline-flex min-h-11 items-center rounded-full border border-zinc-300 bg-white px-4 text-base text-zinc-800"
+                    className="inline-flex min-h-11 items-center rounded-full border border-zinc-300 bg-white px-4 text-base text-zinc-800 disabled:opacity-50"
+                    disabled={sending}
                     onClick={() => void sendText(suggestion)}
                   >
                     {suggestion}
@@ -191,21 +238,51 @@ export function ChatClient({ initialAgentId }: { initialAgentId?: string | null 
         </div>
       </section>
       <footer className="shrink-0 border-t border-zinc-200/80 px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
-        <form onSubmit={onSubmit} className="mx-auto flex w-full max-w-[680px] gap-2">
-          <input
-            value={draft}
-            onChange={(event) => setDraft(event.target.value)}
-            maxLength={200}
-            placeholder={turns.length > 0 ? CONTINUE_HINT : "想逛哪家店？"}
-            className="min-h-11 flex-1 rounded-xl border border-zinc-300 bg-white px-3 text-base"
-          />
-          <button
-            type="submit"
-            className="inline-flex min-h-11 min-w-[44px] items-center justify-center rounded-xl bg-zinc-900 px-4 text-base text-white"
-          >
-            发送
-          </button>
-        </form>
+        <div className="mx-auto flex w-full max-w-[680px] flex-col gap-2">
+          {sendStatus === "sending" ? (
+            <p className="text-[0.875rem] text-zinc-500" role="status">
+              {ASKING_STATUS}
+            </p>
+          ) : null}
+          {sendStatus === "failed" ? (
+            <div className="flex flex-wrap items-center gap-2 text-[0.875rem] text-zinc-600">
+              <span>{FAILED_STATUS}</span>
+              <button
+                type="button"
+                className="inline-flex min-h-11 items-center rounded-xl border border-zinc-300 bg-white px-3 text-base text-zinc-800"
+                onClick={() => {
+                  if (retryText) void sendText(retryText, { retry: true });
+                }}
+              >
+                {RETRY_LABEL}
+              </button>
+            </div>
+          ) : null}
+          <form onSubmit={onSubmit} className="flex gap-2">
+            <input
+              value={draft}
+              onChange={(event) => setDraft(event.target.value)}
+              onKeyDown={onDraftKeyDown}
+              onCompositionStart={() => {
+                composingRef.current = true;
+              }}
+              onCompositionEnd={() => {
+                composingRef.current = false;
+              }}
+              maxLength={200}
+              placeholder={turns.length > 0 ? CONTINUE_HINT : "想逛哪家店？"}
+              disabled={sending}
+              className="min-h-11 flex-1 rounded-xl border border-zinc-300 bg-white px-3 text-base disabled:bg-zinc-100"
+            />
+            <button
+              type="submit"
+              disabled={sending || !draft.trim()}
+              className="inline-flex min-h-11 min-w-[44px] items-center justify-center rounded-xl bg-zinc-900 px-4 text-base text-white disabled:opacity-50"
+            >
+              发送
+            </button>
+          </form>
+        </div>
       </footer>
     </main>
   );
