@@ -27,3 +27,9 @@
 
 - `apps/personal` 仍在仓库中。
 - 根目录 `pnpm dev` 仍是 `pnpm -r --parallel dev`，`apps/personal` 的 dev 脚本仍是 `next dev -p 3002`。
+
+## 当前状态（2026-11-11 文档收尾，不实施 C49e）
+
+三项代码盘点结论不变：sessionStorage / followups / busy 已接到 3003。当前分支头 `5cd69ee` 的假模型全套为 typecheck 通过、158 文件 / 878 测、eval 71/71、demo 8/8。
+
+**页面迁接仍未用真实浏览器走通，真机 IME 未测，不得视为迁接已验收。** C49e 仍不实施，3002 与 `apps/personal` 继续保留，需至洵开口后再按 Phase 35 卡片执行。
