@@ -10,6 +10,9 @@ import {
   ASKING_STATUS,
   canAcceptSend,
   FAILED_STATUS,
+  draftAfterUnlock,
+  GUIDE_WAIT_TIMEOUT_MS,
+  isStaleGuideResponse,
   nextCooldownUntil,
   RETRY_LABEL,
   shouldBlockEnter,
@@ -20,10 +23,12 @@ import {
   loadGuideHistory,
   loadGuideSessionId,
   loadUnfinishedQuestion,
+  migrateLegacyGuideStorage,
   saveGuideHistory,
   saveUnfinishedQuestion,
   isNearBottom,
   UNFINISHED_PROMPT,
+  type GuideStorageScope,
 } from "../lib/guide-session";
 import { groupShopCards, isTrustedLogoUrl, parseFollowups, type ShopCardMerchant } from "../lib/shop-card";
 import {
@@ -61,23 +66,44 @@ export function ChatClient({ initialAgentId }: { initialAgentId?: string | null 
   const midRef = useRef<HTMLElement | null>(null);
   const stickToBottomRef = useRef(true);
   const historyReadyRef = useRef(false);
+  const scopeRef = useRef<GuideStorageScope | null>(null);
+  const requestIdRef = useRef(0);
+  const activeRequestIdRef = useRef(0);
 
   useEffect(() => {
-    const storedSession = loadGuideSessionId(sessionStorage, newSessionId);
-    setSessionId(storedSession);
-    const history = loadGuideHistory(sessionStorage);
-    if (history.length > 0) {
-      setTurns(history);
-    }
-    const unfinished = loadUnfinishedQuestion(sessionStorage);
-    if (unfinished) {
-      setRetryText(unfinished);
-      setSendStatus("failed");
-      setUnfinishedPrompt(true);
-    }
-    historyReadyRef.current = true;
     let cancelled = false;
     void (async () => {
+      let history: ReturnType<typeof loadGuideHistory> = [];
+      try {
+        const [visitorRes, mallRes] = await Promise.all([fetch("/api/visitor"), fetch("/api/mall-active")]);
+        const visitorBody = (await visitorRes.json().catch(() => ({}))) as { visitor_id?: string };
+        const mallBody = (await mallRes.json().catch(() => ({}))) as {
+          mall?: { id?: string; name?: string };
+        };
+        if (!cancelled && mallBody.mall?.name) setMallName(mallBody.mall.name);
+        const mallId = typeof mallBody.mall?.id === "string" ? mallBody.mall.id : "";
+        const visitorId = typeof visitorBody.visitor_id === "string" ? visitorBody.visitor_id : "";
+        if (mallId && visitorId) {
+          const scope = { mallId, visitorId };
+          scopeRef.current = scope;
+          migrateLegacyGuideStorage(sessionStorage, scope);
+          const storedSession = loadGuideSessionId(sessionStorage, newSessionId, scope);
+          if (!cancelled) setSessionId(storedSession);
+          history = loadGuideHistory(sessionStorage, scope);
+          if (!cancelled && history.length > 0) setTurns(history);
+          const unfinished = loadUnfinishedQuestion(sessionStorage, scope);
+          if (!cancelled && unfinished) {
+            setRetryText(unfinished);
+            setSendStatus("failed");
+            setUnfinishedPrompt(true);
+          }
+        } else if (!cancelled) {
+          setSessionId(newSessionId());
+        }
+      } catch {
+        if (!cancelled && !sessionId) setSessionId(newSessionId());
+      }
+      historyReadyRef.current = true;
       try {
         if (history.length > 0) return;
         const recapRes = await fetch("/api/recap");
@@ -92,11 +118,15 @@ export function ChatClient({ initialAgentId }: { initialAgentId?: string | null 
     return () => {
       cancelled = true;
     };
+    // sessionId 只用于异常回退，不作为重跑条件
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
     if (!historyReadyRef.current) return;
-    saveGuideHistory(sessionStorage, turns);
+    const scope = scopeRef.current;
+    if (!scope) return;
+    saveGuideHistory(sessionStorage, turns, scope);
   }, [turns]);
 
   useEffect(() => {
@@ -105,26 +135,6 @@ export function ChatClient({ initialAgentId }: { initialAgentId?: string | null 
     box.scrollTop = box.scrollHeight;
   }, [turns, sendStatus]);
 
-  useEffect(() => {
-    let cancelled = false;
-    void (async () => {
-      try {
-        const res = await fetch("/api/mall-active");
-        const body = (await res.json().catch(() => ({}))) as {
-          mall?: { name?: string; description?: string };
-        };
-        if (!cancelled && body.mall?.name) {
-          setMallName(body.mall.name);
-        }
-      } catch {
-        // 档案读不到时顶栏用中性文案，不写死某家商场
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
   const sending = !canAcceptSend({ status: sendStatus, cooldownUntil });
 
   async function sendText(raw: string, options?: { retry?: boolean }) {
@@ -132,15 +142,28 @@ export function ChatClient({ initialAgentId }: { initialAgentId?: string | null 
     if (!text || !sessionId) return;
     if (sendLockRef.current) return;
     if (!canAcceptSend({ status: sendStatus, cooldownUntil })) return;
+    const requestId = requestIdRef.current + 1;
+    requestIdRef.current = requestId;
+    activeRequestIdRef.current = requestId;
     sendLockRef.current = true;
     setSendStatus("sending");
     setRetryText(text);
     setUnfinishedPrompt(false);
-    saveUnfinishedQuestion(sessionStorage, text);
+    const scope = scopeRef.current;
+    if (scope) saveUnfinishedQuestion(sessionStorage, text, scope);
     setDraft("");
     if (!options?.retry) {
       setTurns((prev) => [...prev, { role: "user", content: text }]);
     }
+    const timer = window.setTimeout(() => {
+      if (isStaleGuideResponse({ requestId, activeRequestId: activeRequestIdRef.current })) return;
+      activeRequestIdRef.current = 0;
+      sendLockRef.current = false;
+      setSendStatus("failed");
+      setDraft((current) => draftAfterUnlock(current, text));
+    }, GUIDE_WAIT_TIMEOUT_MS);
+    const stillCurrent = () =>
+      !isStaleGuideResponse({ requestId, activeRequestId: activeRequestIdRef.current });
     try {
     const response = await fetch("/api/chat", {
       method: "POST",
@@ -151,8 +174,10 @@ export function ChatClient({ initialAgentId }: { initialAgentId?: string | null 
         ...(initialAgentId ? { agent_id: initialAgentId } : {}),
       }),
     });
+    if (!stillCurrent()) return;
     if (!response.ok) {
       sendLockRef.current = false;
+      activeRequestIdRef.current = 0;
       setCooldownUntil(nextCooldownUntil(response.status));
       setSendStatus("failed");
       return;
@@ -163,8 +188,10 @@ export function ChatClient({ initialAgentId }: { initialAgentId?: string | null 
       merchants?: Merchant[];
       followups?: unknown;
     };
+    if (!stillCurrent()) return;
     if (typeof body.reply !== "string" || !body.reply) {
       sendLockRef.current = false;
+      activeRequestIdRef.current = 0;
       setSendStatus("failed");
       return;
     }
@@ -199,11 +226,16 @@ export function ChatClient({ initialAgentId }: { initialAgentId?: string | null 
     setSendStatus("ready");
     setRetryText(null);
     setUnfinishedPrompt(false);
-    saveUnfinishedQuestion(sessionStorage, null);
+    if (scope) saveUnfinishedQuestion(sessionStorage, null, scope);
     sendLockRef.current = false;
+    activeRequestIdRef.current = 0;
     } catch {
+      if (!stillCurrent()) return;
       sendLockRef.current = false;
+      activeRequestIdRef.current = 0;
       setSendStatus("failed");
+    } finally {
+      window.clearTimeout(timer);
     }
   }
 
@@ -360,8 +392,7 @@ export function ChatClient({ initialAgentId }: { initialAgentId?: string | null 
               }}
               maxLength={200}
               placeholder={turns.length > 0 ? CONTINUE_HINT : "想逛哪家店？"}
-              disabled={sending}
-              className="min-h-11 flex-1 rounded-xl border border-zinc-300 bg-white px-3 text-base disabled:bg-zinc-100"
+              className="min-h-11 flex-1 rounded-xl border border-zinc-300 bg-white px-3 text-base"
             />
             <button
               type="submit"

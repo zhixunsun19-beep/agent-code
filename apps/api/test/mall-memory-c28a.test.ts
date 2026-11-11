@@ -23,6 +23,7 @@ import {
   parseReference,
   wantsNewConversation,
 } from "../src/mall-memory";
+import { DEFAULT_ACTIVE_MALL_ID } from "../src/active-mall";
 import { beijingWallToUtc } from "../src/opening-at";
 
 const repoRoot = path.resolve(process.cwd(), "../..");
@@ -204,7 +205,7 @@ describe("C28a：三句连问", () => {
     const a = await ask(client.token, "2楼有什么店", sid);
     expect(a.merchants.every((m) => m.floor === 2)).toBe(true);
     expect(a.merchants.map((m) => m.id)).toContain(CLOTHING_AGENT_ID);
-    const snap = defaultMallSessionStore.snapshot(client.id, sid);
+    const snap = defaultMallSessionStore.snapshot(client.id, sid, DEFAULT_ACTIVE_MALL_ID);
     expect(snap?.turns.at(-1)?.floorRange).toEqual({ min: 2, max: 2 });
   });
 });
@@ -247,7 +248,7 @@ describe("C28a：清空与边界", () => {
       "我手机13800138000 身份证110101199003071234 卡6222020200112233445 想找安静的服装店",
       sid,
     );
-    const snap = defaultMallSessionStore.snapshot(client.id, sid);
+    const snap = defaultMallSessionStore.snapshot(client.id, sid, DEFAULT_ACTIVE_MALL_ID);
     expect(snap).not.toBeNull();
     // 店 id（uuid）与时间戳里本来就有数字；敏感串只可能混进标签 / 品类，所以逐项看
     const turn = snap!.turns[0]!;

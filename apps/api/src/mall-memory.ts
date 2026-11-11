@@ -34,6 +34,13 @@ export type MallTurn = {
   floorRange: FloorRange | null;
 };
 
+export type MallSessionExtra = {
+  /** 按商场分桶；缺省为空串，仅兼容旧单测 */
+  mallId?: string;
+  /** 全程逛店楼层；undefined 表示沿用，null 表示取消 */
+  visitFloorRange?: FloorRange | null;
+};
+
 export type MallSession = {
   turns: MallTurn[];
   /** 最近一次被明确指到的那家（按名字问、按「那家」解析成功） */
@@ -42,11 +49,13 @@ export type MallSession = {
   lastAskedShopId: string | null;
   /** C32c / #19：本轮问过的店的有序列表（对比多家时不只第一家） */
   askedShopIds: string[];
+  /** C51c：整次逛店的楼层限制，换品类也保留，直到明确取消 */
+  visitFloorRange: FloorRange | null;
   lastAt: number;
 };
 
 export type MallSessionStore = {
-  get: (clientId: string, sessionId: string) => MallSession | null;
+  get: (clientId: string, sessionId: string, mallId?: string) => MallSession | null;
   /** 追加一轮；超过 6 轮丢最旧的。lastAskedShopId / askedShopIds 省略则沿用上一轮 */
   record: (
     clientId: string,
@@ -55,12 +64,13 @@ export type MallSessionStore = {
     focusId?: string | null,
     lastAskedShopId?: string | null,
     askedShopIds?: string[],
+    extra?: MallSessionExtra,
   ) => void;
   /** 清空这个会话（新开对话） */
-  clear: (clientId: string, sessionId: string) => void;
+  clear: (clientId: string, sessionId: string, mallId?: string) => void;
   size: () => number;
   /** 测试用：整个会话的快照（用来断言没存敏感串） */
-  snapshot: (clientId: string, sessionId: string) => MallSession | null;
+  snapshot: (clientId: string, sessionId: string, mallId?: string) => MallSession | null;
 };
 
 export function createMallSessionStore(options?: {
@@ -77,8 +87,9 @@ export function createMallSessionStore(options?: {
   const maxTurns = options?.maxTurns ?? MALL_MEMORY_MAX_TURNS;
   const sessions = new Map<string, MallSession>();
 
-  // 会话按「凭证 id + 会话标识」分桶：别的凭证拿到同一个会话标识也读不到
-  const keyOf = (clientId: string, sessionId: string) => `${clientId}\u0000${sessionId}`;
+  // 会话按「凭证 id + 商场 + 会话标识」分桶：别人拿同一 session_id，或同一访客换商场，都读不到
+  const keyOf = (clientId: string, sessionId: string, mallId = "") =>
+    `${clientId}\u0000${mallId}\u0000${sessionId}`;
 
   function sweep(t: number) {
     for (const [key, session] of sessions) {
@@ -89,9 +100,9 @@ export function createMallSessionStore(options?: {
   }
 
   return {
-    get(clientId, sessionId) {
+    get(clientId, sessionId, mallId = "") {
       const t = now();
-      const key = keyOf(clientId, sessionId);
+      const key = keyOf(clientId, sessionId, mallId);
       const session = sessions.get(key);
       if (!session) {
         return null;
@@ -102,20 +113,37 @@ export function createMallSessionStore(options?: {
       }
       return session;
     },
-    record(clientId, sessionId, turn, focusId, lastAskedShopId, askedShopIds) {
+    record(clientId, sessionId, turn, focusId, lastAskedShopId, askedShopIds, extra) {
       const t = now();
       sweep(t);
-      const key = keyOf(clientId, sessionId);
+      const key = keyOf(clientId, sessionId, extra?.mallId ?? "");
       const existing = sessions.get(key);
-      const turns = [...(existing?.turns ?? []), turn].slice(-maxTurns);
+      const previousTurns = existing?.turns ?? [];
+      const turns = [...previousTurns, turn].slice(-maxTurns);
+      const windowSlid = previousTurns.length + 1 > maxTurns;
+      const visible = new Set(turns.flatMap((item) => item.merchantIds));
+      // C51e：只有窗口真正滑掉旧轮次后，才清掉已不在窗口里的 focus，避免误伤尚未溢出的会话
+      let nextFocus = focusId === undefined ? (existing?.focusId ?? null) : focusId;
+      let nextSolo = lastAskedShopId === undefined ? (existing?.lastAskedShopId ?? null) : lastAskedShopId;
+      let nextAsked = askedShopIds === undefined ? (existing?.askedShopIds ?? []) : askedShopIds;
+      if (windowSlid) {
+        if (nextFocus && !visible.has(nextFocus)) nextFocus = null;
+        if (nextSolo && !visible.has(nextSolo)) nextSolo = null;
+        if (nextAsked.some((id) => !visible.has(id))) {
+          nextAsked = nextAsked.filter((id) => visible.has(id));
+        }
+      }
       sessions.delete(key);
+      const nextVisit =
+        extra && "visitFloorRange" in extra && extra.visitFloorRange !== undefined
+          ? extra.visitFloorRange
+          : (existing?.visitFloorRange ?? null);
       sessions.set(key, {
         turns,
-        focusId: focusId === undefined ? (existing?.focusId ?? null) : focusId,
-        lastAskedShopId:
-          lastAskedShopId === undefined ? (existing?.lastAskedShopId ?? null) : lastAskedShopId,
-        askedShopIds:
-          askedShopIds === undefined ? (existing?.askedShopIds ?? []) : askedShopIds,
+        focusId: nextFocus,
+        lastAskedShopId: nextSolo,
+        askedShopIds: nextAsked,
+        visitFloorRange: nextVisit,
         lastAt: t,
       });
       // 单凭证上限：只淘汰这个凭证自己最旧的会话，不动别人的
@@ -137,12 +165,12 @@ export function createMallSessionStore(options?: {
         sessions.delete(oldest);
       }
     },
-    clear(clientId, sessionId) {
-      sessions.delete(keyOf(clientId, sessionId));
+    clear(clientId, sessionId, mallId = "") {
+      sessions.delete(keyOf(clientId, sessionId, mallId));
     },
     size: () => sessions.size,
-    snapshot(clientId, sessionId) {
-      const session = sessions.get(keyOf(clientId, sessionId));
+    snapshot(clientId, sessionId, mallId = "") {
+      const session = sessions.get(keyOf(clientId, sessionId, mallId));
       return session ? structuredClone(session) : null;
     },
   };
@@ -167,6 +195,7 @@ const CATEGORY_WORDS: Array<{ words: string[]; category: string }> = [
   { words: ["美妆", "化妆品", "口红", "护肤"], category: "美妆" },
   { words: ["数码", "手机", "耳机", "电脑"], category: "数码" },
   { words: ["咖啡"], category: "咖啡" },
+  { words: ["运动鞋", "球鞋", "运动品牌"], category: "运动鞋" },
 ];
 
 /** 固定偏好词（不一定是店标签，但常见） */
@@ -241,6 +270,43 @@ export function parseFloorRange(text: string): FloorRange | null {
     }
   }
   return null;
+}
+
+
+export const CLARIFY_FLOOR_SCOPE_REPLY =
+  "刚才提到的楼层，是这次逛商场都只看这些楼，还是只限制刚才那个品类？你说一声，我就按这个记。";
+
+export type FloorConstraint =
+  | { kind: "none" }
+  | { kind: "visit"; range: FloorRange }
+  | { kind: "demand"; range: FloorRange }
+  | { kind: "cancel" }
+  | { kind: "unclear"; range: FloorRange };
+
+const VISIT_FLOOR_CUE =
+  /(?:这次|这回|这趟|这一次|全程|整次|整趟).{0,12}(?:只逛|只看|只在|就逛|就看|都在|都只)|只逛.{0,8}[楼层]|(?:这次|这回|这趟|全程|整次).{0,12}[楼层]/;
+const DEMAND_FLOOR_CUE = /(?:只看|只在|只限|就看).{0,8}[楼层]|[楼层].{0,8}(?:只看|只在|只限)/;
+const CANCEL_FLOOR_CUE =
+  /不限楼层|楼层不限|哪层都(?:行|可以|随便)|不用限楼层|取消楼层|不限制楼层|(?:这次|这回|这趟).{0,6}不限了|(?:咖啡|服装|鞋|运动鞋|火锅|首饰)不限|先不限楼|不再限楼/;
+
+/** C51c：区分整次逛店楼层、当前需求楼层、明确取消，分不清时不猜。 */
+export function parseFloorConstraint(text: string): FloorConstraint {
+  if (CANCEL_FLOOR_CUE.test(text)) return { kind: "cancel" };
+  const range = parseFloorRange(text);
+  if (!range) return { kind: "none" };
+  if (VISIT_FLOOR_CUE.test(text)) return { kind: "visit", range };
+  const hasCategory = detectCategory(text) !== null;
+  if (hasCategory && DEMAND_FLOOR_CUE.test(text)) return { kind: "demand", range };
+  // 「三楼有什么川菜 / 2楼有什么店」是本轮需求楼层，不是归属不清。
+  if (/(?:有什么|有哪些|有没有)/.test(text)) return { kind: "demand", range };
+  // 「一楼的，再看咖啡」这类把旧楼层挂到新品类上，先问清楚，不猜成全程限制。
+  if (hasCategory && /[楼层]的/.test(text) && /再(?:看|找|来|问问)/.test(text)) {
+    return { kind: "unclear", range };
+  }
+  if (hasCategory && /再(?:看|找|来|问问)/.test(text) && !DEMAND_FLOOR_CUE.test(text)) {
+    return { kind: "unclear", range };
+  }
+  return { kind: "demand", range };
 }
 
 /** 馆别 / 铺位层（X馆 LG、A馆 3F）或「未核楼层」问法；不把冲突笔记里的层号当成已核。 */
@@ -381,6 +447,13 @@ export function asksCompareShops(text: string): boolean {
   return /(对比|比较|哪家更|哪个更|谁有小程序|这两家|这几家)/.test(text);
 }
 
+/** C51b：「这两家」用来锁定恰好两家的最近可见列表，不能默默取前两家。 */
+export function asksTheseTwo(text: string): boolean {
+  return /这两家/.test(text);
+}
+
+export const CLARIFY_WHICH_TWO_REPLY = "刚才列出的不止两家，请告诉我你想问的是哪两家？";
+
 /** 同会话再问同一家（C31e）：营业 / 外链 / 还开着吗 */
 export function asksShopReask(text: string): boolean {
   return asksShopProfile(text) || asksHours(text) || /(还营业|开门吗|关门吗|小程序呢)/.test(text);
@@ -417,10 +490,41 @@ export function parseReference(text: string): Reference {
   if (/(那家|那间|这家|这间|上一家|刚才那|刚刚那|它(?:在|的|几|营|开|有)|那个店|这个店)/.test(text)) {
     return { kind: "that" };
   }
-  if (/再.{0,10}(?:的|呢|点)|换(?:一|个).{0,8}(?:的|呢)|还有(?:别的|其他|没有)/.test(text)) {
+  if (
+    asksContinueSameDemand(text) ||
+    asksCheaperFollowup(text) ||
+    /再.{0,10}(?:的|呢|点)|换(?:一|个).{0,8}(?:的|呢)|还有(?:别的|其他|没有)/.test(text)
+  ) {
     return { kind: "again" };
   }
   return { kind: "none" };
+}
+
+/** C51a：「还有别家 / 还有别的 / 再看看别的」沿用上一需求，不是新开闲逛。带「商场」的仍走别家商场规则。 */
+export function asksContinueSameDemand(text: string): boolean {
+  if (/(?:别家|别的|其他|其它)商场/.test(text)) return false;
+  return /还有别家|还有别的|还有其他家|还有其它家|再看看/.test(text);
+}
+
+/** C51a：在同一需求上表达「希望更便宜」，本身不构成换品类。 */
+export function asksCheaperFollowup(text: string): boolean {
+  return /再便宜点|便宜点|便宜些|更便宜|有没有便宜/.test(text);
+}
+
+/** 当前种子没有已核验、可比较的价格数据。 */
+export function hasComparablePriceData(): boolean {
+  return false;
+}
+
+export const NO_RELIABLE_PRICE_REPLY =
+  "我这边没有可比较的可靠价格，没法按便宜来排序或比较，也不会给店标价。";
+
+export const SAME_DEMAND_EXHAUSTED_REPLY =
+  "按现有数据，本商场里能找到的就是这些，没有更多同需求的店了。";
+
+/** 价位、人均、编造排序等不应出现在顾客可见回复或店卡里。 */
+export function mentionsInventedPrice(text: string): boolean {
+  return /价位|人均|从便宜到贵|比较便宜|价格带|[￥¥]|\d+\s*元/.test(text);
 }
 
 /** 「新开对话 / 重新开始 / 换个话题」→ 清空 */
@@ -433,10 +537,11 @@ export function mergeMemory(session: MallSession | null): {
   tags: string[];
   category: string | null;
   floorRange: FloorRange | null;
+  visitFloorRange: FloorRange | null;
   lastMerchantIds: string[];
 } {
   if (!session || session.turns.length === 0) {
-    return { tags: [], category: null, floorRange: null, lastMerchantIds: [] };
+    return { tags: [], category: null, floorRange: null, visitFloorRange: null, lastMerchantIds: [] };
   }
   const tags: string[] = [];
   let category: string | null = null;
@@ -454,5 +559,5 @@ export function mergeMemory(session: MallSession | null): {
       lastMerchantIds = turn.merchantIds;
     }
   }
-  return { tags, category, floorRange, lastMerchantIds };
+  return { tags, category, floorRange, visitFloorRange: session.visitFloorRange ?? null, lastMerchantIds };
 }

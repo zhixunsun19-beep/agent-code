@@ -342,3 +342,18 @@ export function formatDifferenceSummary(blocks: CompareBlock[]): string {
       : blocks.map((block) => `「${block.name}」各说了一段`);
   return `各家差别：${parts.join("；")}。请自行比较，我不替你决定买哪家。`;
 }
+
+/** 整句就是某一家店的名字或唯一别名（例如点旧店卡发出的店名），用来认刚点的店。 */
+export function resolveBareNamedShop<T extends { name: string }>(question: string, merchants: T[]): T | null {
+  const trimmed = question.trim().replace(/^[「『“"]+|[」』”"]+$/g, "").trim();
+  if (trimmed.length < 2) return null;
+  if (detectCategory(trimmed) === trimmed) return null;
+  const exact = merchants.filter((merchant) => merchant.name === trimmed);
+  if (exact.length === 1) return exact[0] ?? null;
+  if (exact.length > 1) return null;
+  const aliasHits = merchants.filter((merchant) =>
+    merchantAliases(merchant.name).some((alias) => alias === trimmed || alias.toLowerCase() === trimmed.toLowerCase()),
+  );
+  return aliasHits.length === 1 ? (aliasHits[0] ?? null) : null;
+}
+

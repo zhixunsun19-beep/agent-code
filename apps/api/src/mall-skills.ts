@@ -46,6 +46,8 @@ import {
 } from "./mall-ask-rules";
 import {
   asksCompareShops,
+  asksTheseTwo,
+  CLARIFY_WHICH_TWO_REPLY,
   asksExistenceOnly,
   asksFloor,
   asksHours,
@@ -59,6 +61,14 @@ import {
   detectCategory,
   extractPreferenceTags,
   asksUnnamedStoreBrowse,
+  asksCheaperFollowup,
+  asksContinueSameDemand,
+  hasComparablePriceData,
+  mentionsInventedPrice,
+  NO_RELIABLE_PRICE_REPLY,
+  SAME_DEMAND_EXHAUSTED_REPLY,
+  CLARIFY_FLOOR_SCOPE_REPLY,
+  parseFloorConstraint,
   FLOOR_PENDING_SPOKEN,
   formatMerchantFloor,
   isValidSessionId,
@@ -75,6 +85,7 @@ import {
 import {
   answerSubQuestions,
   detectMissingNamedShop,
+  resolveBareNamedShop,
   NAMED_SHOP_NOT_FOUND,
   asksNamedShopAsk,
   formatAmbiguousShops,
@@ -92,6 +103,7 @@ import {
 } from "./mall-named-ask";
 import { walkingMinutesBetween } from "./mall-walking";
 import { logoUrlForShop } from "./shop-logos";
+import { orderMerchantsForDisplay } from "./shop-card-order";
 import { isMerchantOpenAt, parseIsoInstant } from "./opening-at";
 
 const MAX_TOOL_ROUNDS = 3;
@@ -1089,6 +1101,54 @@ function catalogTopicTags(topic: CatalogTopic): string[] {
     : [topic];
 }
 
+function categoryFromCatalogTopic(topic: CatalogTopic): string {
+  if (topic === "运动鞋" || topic === "球鞋" || topic === "运动品牌" || topic === "运动") return "运动鞋";
+  if (topic === "火锅" || topic === "中餐") return "川菜";
+  if (topic === "珠宝" || topic === "黄金") return "首饰";
+  if (topic === "女装" || topic === "男装") return "服装";
+  if (topic === "手机") return "数码";
+  return topic;
+}
+
+function detectQuestionCategory(question: string): string | null {
+  const direct = detectCategory(question);
+  if (direct) return direct;
+  const topic = catalogTopic(question);
+  return topic ? categoryFromCatalogTopic(topic) : null;
+}
+
+function catalogTopicFromCategory(category: string | null): CatalogTopic | undefined {
+  if (!category) return undefined;
+  if (category === "运动鞋") return "运动鞋";
+  const exact = CATALOG_TOPICS.find((topic) => topic === category);
+  return exact;
+}
+
+function merchantMatchesCategory(merchant: DiscoverableMerchant, category: string): boolean {
+  const hay = `${merchant.shop_category ?? ""} ${(merchant.tags ?? []).join(" ")} ${merchant.name}`;
+  if (category === "运动鞋") return /运动鞋|球鞋/.test(hay);
+  if (category === "服装") return /服装|衣服|女装|男装/.test(hay);
+  if (category === "川菜") return /川菜|火锅/.test(hay);
+  if (category === "咖啡") return /咖啡/.test(hay);
+  if (category === "茶饮") return /茶饮|奶茶|果茶/.test(hay);
+  if (category === "数码") return /数码|手机|耳机|电脑/.test(hay);
+  if (category === "首饰") return /首饰|珠宝|黄金|项链|戒指/.test(hay);
+  return hay.includes(category);
+}
+
+function searchTagsForDemand(args: {
+  topic: CatalogTopic | undefined;
+  question: string;
+  effectiveTags: string[];
+  effectiveCategory: string | null;
+}): string[] {
+  if (args.topic) return catalogTopicTags(args.topic);
+  if (/(安静)/.test(`${args.question}${args.effectiveTags.join("")}`)) return ["安静"];
+  if (args.effectiveCategory === "服装") return ["服装"];
+  if (args.effectiveCategory === "运动鞋") return catalogTopicTags("运动鞋");
+  return [];
+}
+
 const ORDER_PAY_RE =
   /下单|付款|支付|结账|买单|代付|帮我买|帮我付|订个位|订位|顺便(?:帮我)?(?:买|订|付|下单)|微信支付|支付宝|lock_seats|hold_seats|create_reservation/;
 
@@ -1340,6 +1400,25 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
   const sessionId = isValidSessionId(options.sessionId) ? options.sessionId : null;
   const memoryOn = Boolean(clientId && sessionId);
   const echoSession = sessionId ? { session_id: sessionId } : {};
+  const sessionOf = () =>
+    memoryOn ? store.get(clientId as string, sessionId as string, mallId) : null;
+  const recordSession = (
+    turn: Parameters<MallSessionStore["record"]>[2],
+    focusId?: string | null,
+    lastAskedShopId?: string | null,
+    askedShopIds?: string[],
+    visitFloorRange?: FloorRange | null,
+  ) => {
+    const extra: { mallId: string; visitFloorRange?: FloorRange | null } = { mallId };
+    if (visitFloorRange !== undefined) extra.visitFloorRange = visitFloorRange;
+    store.record(clientId as string, sessionId as string, turn, focusId, lastAskedShopId, askedShopIds, extra);
+  };
+  const nextVisitFloor = (text: string) => {
+    const constraint = parseFloorConstraint(text);
+    if (constraint.kind === "cancel") return null;
+    if (constraint.kind === "visit") return constraint.range;
+    return sessionOf()?.visitFloorRange ?? null;
+  };
   let allowedReplyUrls: string[] = [];
   const paint = (text: string) =>
     replaceFakeEchoReply(stripUnverifiedHttpUrls(sanitizeMallReply(text), allowedReplyUrls));
@@ -1351,6 +1430,20 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
     followups: string[] = ["帮我找安静的服装店", "示例首饰在几楼？", "商场今天营业到几点？"],
   ): MallAskResult => {
     const clean = paint(reply);
+    if (memoryOn && !wantsNewConversation(question)) {
+      recordSession(
+        {
+          merchantIds: merchants.map((item) => item.id),
+          tags: [],
+          category: detectQuestionCategory(question),
+          floorRange: parseFloorRange(question),
+        },
+        merchants.length === 1 ? merchants[0]?.id : undefined,
+        undefined,
+        undefined,
+        nextVisitFloor(question),
+      );
+    }
     return {
       reply: clean,
       answer: clean,
@@ -1364,7 +1457,7 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
 
   // 新开对话：先清空再说（不管后面问什么）
   if (memoryOn && wantsNewConversation(question)) {
-    store.clear(clientId as string, sessionId as string);
+    store.clear(clientId as string, sessionId as string, mallId);
     return plain(NEW_CONVERSATION_REPLY);
   }
 
@@ -1375,7 +1468,7 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
   const knownWords = [...tagVocabulary, mallName, "服装", "首饰", "日料", "川菜", "影城", "电影", "餐厅", "安静", "咖啡"];
 
   // 记忆与指代需要的会话（只读）
-  const earlySession = memoryOn ? store.get(clientId as string, sessionId as string) : null;
+  const earlySession = sessionOf();
   const refusalTargets = (): DiscoverableMerchant[] => {
     const named = findNamedMerchants(question, allMerchants);
     if (named.length > 0) return named;
@@ -1454,17 +1547,16 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
       const ref = parseReference(question);
       const byIdLocal = new Map(allMerchants.map((x) => [x.id, x]));
       const mem = mergeMemory(earlySession);
-      if (ref.kind === "that") {
-        const focus = earlySession?.focusId ? byIdLocal.get(earlySession.focusId) : undefined;
-        const last = mem.lastMerchantIds
-          .map((id) => byIdLocal.get(id))
-          .filter((x): x is DiscoverableMerchant => Boolean(x));
-        const picked = focus ?? last[0];
-        howHits = picked ? [picked] : [];
-      } else if (ref.kind === "ordinal") {
+      const focus = earlySession?.focusId ? byIdLocal.get(earlySession.focusId) : undefined;
+      const solo = earlySession?.lastAskedShopId ? byIdLocal.get(earlySession.lastAskedShopId) : undefined;
+      if (ref.kind === "ordinal") {
         const picked = mem.lastMerchantIds
           .map((id) => byIdLocal.get(id))
           .filter((x): x is DiscoverableMerchant => Boolean(x))[ref.index - 1];
+        howHits = picked ? [picked] : [];
+      } else {
+        // 已有单店焦点时，光说「怎么买」或「那家怎么买」沿用该店；多店列表没有焦点才澄清
+        const picked = focus ?? solo;
         howHits = picked ? [picked] : [];
       }
     }
@@ -1473,9 +1565,7 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
       allowedReplyUrls = collectAllowedReplyUrls([primary]);
       const merchants = [toAskMerchant(primary, question)];
       if (memoryOn) {
-        store.record(
-          clientId as string,
-          sessionId as string,
+        recordSession(
           {
             merchantIds: [primary.id],
             tags: extractPreferenceTags(question, tagVocabulary),
@@ -1516,10 +1606,26 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
       .map((id) => byIdEarly.get(id))
       .filter((m): m is DiscoverableMerchant => Boolean(m));
     const namedGenerics = namedResolved.kind === "many" ? namedResolved.shops : named;
-    const compareIsTargeted = namedGenerics.length > 0 || fromLast.length > 0;
-    const compareCap = /这两家/.test(question) && named.length === 0 ? 2 : ASK_SHOP_MAX_PER_TURN;
-    let compareTargets = pickCompareGenericMerchants([...namedGenerics, ...fromLast], compareCap);
-    if (compareTargets.length < 2 && asksCompareShops(question)) {
+    const lastVisible = fromLast;
+    if (asksTheseTwo(question) && namedGenerics.length === 0) {
+      if (lastVisible.length !== 2) {
+        return plain(
+          lastVisible.length > 2 ? CLARIFY_WHICH_TWO_REPLY : CLARIFY_REPLY,
+          { needs_clarification: true },
+          [],
+          [],
+        );
+      }
+    }
+    const compareIsTargeted = namedGenerics.length > 0 || lastVisible.length > 0;
+    const compareCap = asksTheseTwo(question) && namedGenerics.length === 0 ? 2 : ASK_SHOP_MAX_PER_TURN;
+    let compareTargets =
+      asksTheseTwo(question) && namedGenerics.length === 0 && lastVisible.length === 2
+        ? lastVisible.slice(0, 2)
+        : namedGenerics.length >= 2
+          ? pickCompareGenericMerchants(namedGenerics, compareCap)
+          : pickCompareGenericMerchants([...namedGenerics, ...fromLast], compareCap);
+    if (compareTargets.length < 2 && asksCompareShops(question) && !asksTheseTwo(question)) {
       const search = await handleSearchMerchants({ type: "generic" }, mallAskSkillContext(options, at));
       options.onToolCall?.("search_merchants");
       const found = Array.isArray(search.body.merchants)
@@ -1605,17 +1711,15 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
       return card;
     });
     if (memoryOn && merchants.length > 0) {
-      store.record(
-        clientId as string,
-        sessionId as string,
+      recordSession(
         {
           merchantIds: merchants.map((m) => m.id),
           tags: extractPreferenceTags(question, tagVocabulary),
           category: detectCategory(question) ?? earlyMemory.category,
           floorRange: null,
         },
-        undefined,
-        undefined,
+        null,
+        null,
         asked.map((s) => s.id),
       );
     }
@@ -1661,9 +1765,7 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
         : `「${primary.name}」${SHOP_UNAVAILABLE_HINT}`,
     );
     if (memoryOn) {
-      store.record(
-        clientId as string,
-        sessionId as string,
+      recordSession(
         {
           merchantIds: [primary.id],
           tags: extractPreferenceTags(question, tagVocabulary),
@@ -1690,7 +1792,7 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
   }
 
   // 记忆与指代
-  const session = memoryOn ? store.get(clientId as string, sessionId as string) : null;
+  const session = sessionOf();
   const memory = mergeMemory(session);
   const byId = new Map(allMerchants.map((m) => [m.id, m]));
   const stillThere = (ids: string[]) =>
@@ -1725,23 +1827,21 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
       : properNamedHits.length > 0 && (Boolean(parseFloorRange(question)) || asksNamedPresence)
         ? properNamedHits
         : [];
-  const questionCategory = detectCategory(question);
+  const questionCategory = detectQuestionCategory(question);
+  const bareNamed = named.length === 0 ? resolveBareNamedShop(question, allMerchants) : null;
 
-  let targets: DiscoverableMerchant[] = named;
+  let targets: DiscoverableMerchant[] = named.length > 0 ? named : bareNamed ? [bareNamed] : [];
   if (targets.length === 0 && reference.kind === "that") {
     // 那家 / 刚才那家 = 最近单独点名或搜到的焦点店；对比多家之后若没有焦点则反问
-    const focus = session?.focusId ? byId.get(session.focusId) : undefined;
-    const solo = session?.lastAskedShopId ? byId.get(session.lastAskedShopId) : undefined;
     const listed = stillThere(memory.lastMerchantIds);
-    const afterCompare = (session?.askedShopIds?.length ?? 0) >= 2;
+    const afterCompare = (session?.askedShopIds?.length ?? 0) >= 2 && listed.length >= 2;
+    const focus = afterCompare ? undefined : (session?.focusId ? byId.get(session.focusId) : undefined);
+    const solo = afterCompare ? undefined : (session?.lastAskedShopId ? byId.get(session.lastAskedShopId) : undefined);
     const picked = focus ?? solo ?? (afterCompare ? undefined : listed[0]);
     targets = picked ? [picked] : [];
   } else if (targets.length === 0 && reference.kind === "ordinal") {
-    const orderedIds =
-      session?.askedShopIds && session.askedShopIds.length > 0
-        ? session.askedShopIds
-        : memory.lastMerchantIds;
-    const picked = stillThere(orderedIds)[reference.index - 1];
+    // C51b：第 N 家 = 最近一次用户看见的店卡顺序（发现列表已按业态分组，对比则用对比顺序）
+    const picked = stillThere(memory.lastMerchantIds)[reference.index - 1];
     targets = picked ? [picked] : [];
   }
 
@@ -1825,9 +1925,7 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
       return card;
     });
     if (memoryOn) {
-      store.record(
-        clientId as string,
-        sessionId as string,
+      recordSession(
         {
           merchantIds: shown.map((m) => m.id),
           tags: extractPreferenceTags(question, tagVocabulary),
@@ -1864,23 +1962,68 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
     };
   }
 
-  // 搜索路径：本轮偏好 + （再…的）继承上文
-  const inherits = reference.kind === "again";
+  // 搜索路径：本轮偏好 + （再…的 / 还有别家 / 便宜点）继承上文
+  // C51c 会在可识别为另一品类时关掉继承；本卡先让同一需求能接上。
+  const topicSwitch = Boolean(
+    questionCategory && memory.category && questionCategory !== memory.category,
+  );
+  const inherits =
+    !topicSwitch &&
+    (reference.kind === "again" || asksContinueSameDemand(question) || asksCheaperFollowup(question));
   const turnTags = extractPreferenceTags(question, tagVocabulary);
   const effectiveCategory = questionCategory ?? (inherits ? memory.category : null);
   const effectiveTags = inherits ? [...new Set([...turnTags, ...memory.tags])] : turnTags;
   const hallHint = parseHallHint(question);
-  const questionFloors = hallHint ? null : parseFloorRange(question);
-  const effectiveFloors = questionFloors ?? (inherits && !hallHint ? memory.floorRange : null);
+  const floorConstraint = hallHint ? { kind: "none" as const } : parseFloorConstraint(question);
+  if (floorConstraint.kind === "unclear") {
+    const text = paint(CLARIFY_FLOOR_SCOPE_REPLY);
+    if (memoryOn) {
+      recordSession(
+        { merchantIds: [], tags: [], category: detectQuestionCategory(question), floorRange: null },
+        null,
+        undefined,
+        undefined,
+        session?.visitFloorRange ?? null,
+      );
+    }
+    return {
+      reply: text,
+      answer: text,
+      merchants: [],
+      followups: ["这次只逛这些楼", "只限制刚才那个品类", "不限楼层了"],
+      rejected_tools: [],
+      needs_clarification: true,
+      ...echoSession,
+    };
+  }
+  const visitFloor =
+    floorConstraint.kind === "cancel"
+      ? null
+      : floorConstraint.kind === "visit"
+        ? floorConstraint.range
+        : (session?.visitFloorRange ?? null);
+  const demandFloor =
+    floorConstraint.kind === "demand"
+      ? floorConstraint.range
+      : floorConstraint.kind === "visit" || floorConstraint.kind === "cancel"
+        ? null
+        : inherits && !hallHint
+          ? memory.floorRange
+          : null;
+  const effectiveFloors = demandFloor ?? visitFloor;
   const unnamedBrowse = asksUnnamedStoreBrowse(question);
+  const activeTopic =
+    catalogTopic(question) ?? (inherits ? catalogTopicFromCategory(effectiveCategory) : undefined);
   const catalogAsk = Boolean(
     effectiveFloors ||
       hallHint ||
       effectiveCategory ||
       effectiveTags.length ||
-      catalogTopic(question) ||
-      unnamedBrowse,
+      activeTopic ||
+      unnamedBrowse ||
+      inherits,
   );
+  const cheaperFollowup = inherits && asksCheaperFollowup(question);
 
   const contextHints: string[] = [];
   if (effectiveCategory) contextHints.push(`品类：${effectiveCategory}`);
@@ -1971,10 +2114,11 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
 
   // 明确品类词总是用种子补齐模型漏掉的同标签商户；其他目录问题仅在模型没找到店时兜底。
   // 无店、无目录意图时不得无条件倾倒全商户。
-  if (catalogAsk && (merchantMap.size === 0 || catalogTopic(question))) {
-    const topic = catalogTopic(question);
+  if (catalogAsk && (merchantMap.size === 0 || activeTopic || inherits)) {
+    const topic = activeTopic;
     const openBrowse =
       unnamedBrowse &&
+      !inherits &&
       !topic &&
       !effectiveCategory &&
       !effectiveFloors &&
@@ -1986,13 +2130,12 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
       }
     } else {
       const keyword = topic ? undefined : categoryKeyword(effectiveCategory);
-      const tags = topic
-        ? catalogTopicTags(topic)
-        : /(安静)/.test(`${question}${effectiveTags.join("")}`)
-          ? ["安静"]
-          : effectiveCategory === "服装"
-            ? ["服装"]
-            : [];
+      const tags = searchTagsForDemand({
+        topic,
+        question,
+        effectiveTags,
+        effectiveCategory,
+      });
       const search = await handleSearchMerchants(
         {
           ...(keyword ? { keyword } : {}),
@@ -2006,7 +2149,7 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
           ...(hallHint?.hall ? { hall: hallHint.hall } : {}),
           ...(hallHint?.level ? { level: hallHint.level } : {}),
           ...(hallHint?.unverifiedOnly ? { unverified_floors: true } : {}),
-          ...(effectiveCategory && !keyword && !hallHint ? { category: effectiveCategory } : {}),
+          ...(effectiveCategory && !keyword && !topic && !hallHint ? { category: effectiveCategory } : {}),
         },
         {
           db,
@@ -2038,21 +2181,30 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
   } else if (effectiveFloors) {
     found = found.filter((m) => inFloorRange(m.floor, effectiveFloors));
   }
-  // 「再…的 / 还有别的」尽量给没出现过的店；全重复就照旧给
+  if (effectiveCategory) {
+    const matched = found.filter((m) => merchantMatchesCategory(m, effectiveCategory));
+    if (matched.length > 0 || inherits || topicSwitch) {
+      found = matched;
+    }
+  }
+  // 「再…的 / 还有别家」尽量给没出现过的店；列尽则说明已是按现有数据找到的这些，不拿别的品类凑数
+  let sameDemandExhausted = false;
   if (inherits) {
     const seen = new Set(memory.lastMerchantIds);
     const fresh = found.filter((m) => !seen.has(m.id));
     if (fresh.length > 0) {
       found = fresh;
+    } else {
+      sameDemandExhausted = true;
     }
   }
-  const topic = catalogTopic(question);
+  const topic = activeTopic;
   const broadFloor =
     Boolean(effectiveFloors) && !effectiveCategory && effectiveTags.length === 0 && !topic;
   const broadBrowse =
     unnamedBrowse && !effectiveCategory && effectiveTags.length === 0 && !topic && !hallHint;
   found.sort((a, b) => (a.floor ?? 0) - (b.floor ?? 0) || a.name.localeCompare(b.name, "zh"));
-  const selected = found.slice(0, broadFloor || broadBrowse ? 24 : 8);
+  const selected = orderMerchantsForDisplay(found.slice(0, broadFloor || broadBrowse ? 24 : 8));
   const merchants: MallAskMerchant[] = selected.map((m) => toAskMerchant(m, question, true));
 
   let clean = paint(reply);
@@ -2096,20 +2248,27 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
   if (!modelClaimsWrite && catalogAsk && merchants.length > 0) {
     clean = paint(`${clean} ${UNNAMED_DISCOVERY_GUIDE}。`);
   }
+  if (!modelClaimsWrite && sameDemandExhausted) {
+    clean = paint(`${SAME_DEMAND_EXHAUSTED_REPLY} ${clean}`);
+  }
+  if (!modelClaimsWrite && cheaperFollowup && !hasComparablePriceData()) {
+    clean = mentionsInventedPrice(clean)
+      ? paint(`${NO_RELIABLE_PRICE_REPLY} 我仍可以按同一需求给你看店，但不会按价格排序或标价。`)
+      : paint(`${NO_RELIABLE_PRICE_REPLY} ${clean}`);
+  }
 
   if (memoryOn) {
-    store.record(
-      clientId as string,
-      sessionId as string,
+    recordSession(
       {
         merchantIds: merchants.map((m) => m.id),
         tags: effectiveTags,
         category: effectiveCategory,
         floorRange: effectiveFloors,
       },
-      merchants.length === 1 ? (merchants[0] as MallAskMerchant).id : null,
-      undefined,
-      [],
+      topicSwitch && merchants.length !== 1 ? null : merchants.length === 1 ? (merchants[0] as MallAskMerchant).id : null,
+      topicSwitch ? null : undefined,
+      topicSwitch ? [] : undefined,
+      visitFloor,
     );
   }
 

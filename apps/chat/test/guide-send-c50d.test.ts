@@ -5,7 +5,10 @@ import { describe, expect, it } from "vitest";
 import {
   ASKING_STATUS,
   canAcceptSend,
+  draftAfterUnlock,
   FAILED_STATUS,
+  GUIDE_WAIT_TIMEOUT_MS,
+  isStaleGuideResponse,
   nextCooldownUntil,
   RETRY_LABEL,
   shouldBlockEnter,
@@ -38,5 +41,19 @@ describe("C50d：发送锁、组字与失败重试", () => {
     expect(ASKING_STATUS).toBe("正在问商场…");
     expect(FAILED_STATUS).toBe("这轮没问到");
     expect(RETRY_LABEL).toBe("再试一次");
+  });
+
+  it("等待超过上限后应视为失败可重试；迟到回复按请求编号丢弃，已改草稿不被回填覆盖", () => {
+    expect(GUIDE_WAIT_TIMEOUT_MS).toBe(20_000);
+    expect(isStaleGuideResponse({ requestId: 2, activeRequestId: 2 })).toBe(false);
+    expect(isStaleGuideResponse({ requestId: 1, activeRequestId: 2 })).toBe(true);
+    expect(isStaleGuideResponse({ requestId: 1, activeRequestId: 0 })).toBe(true);
+    expect(draftAfterUnlock("", "想买运动鞋")).toBe("想买运动鞋");
+    expect(draftAfterUnlock("再问问咖啡", "想买运动鞋")).toBe("再问问咖啡");
+    const client = readFileSync(join(root, "src/components/ChatClient.tsx"), "utf8");
+    expect(client).toContain("GUIDE_WAIT_TIMEOUT_MS");
+    expect(client).toContain("isStaleGuideResponse");
+    expect(client).toContain("requestIdRef");
+    expect(client).toContain("draftAfterUnlock");
   });
 });
