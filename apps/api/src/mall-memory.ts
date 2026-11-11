@@ -34,6 +34,13 @@ export type MallTurn = {
   floorRange: FloorRange | null;
 };
 
+export type MallSessionExtra = {
+  /** 按商场分桶；缺省为空串，仅兼容旧单测 */
+  mallId?: string;
+  /** 全程逛店楼层；undefined 表示沿用，null 表示取消 */
+  visitFloorRange?: FloorRange | null;
+};
+
 export type MallSession = {
   turns: MallTurn[];
   /** 最近一次被明确指到的那家（按名字问、按「那家」解析成功） */
@@ -42,11 +49,13 @@ export type MallSession = {
   lastAskedShopId: string | null;
   /** C32c / #19：本轮问过的店的有序列表（对比多家时不只第一家） */
   askedShopIds: string[];
+  /** C51c：整次逛店的楼层限制，换品类也保留，直到明确取消 */
+  visitFloorRange: FloorRange | null;
   lastAt: number;
 };
 
 export type MallSessionStore = {
-  get: (clientId: string, sessionId: string) => MallSession | null;
+  get: (clientId: string, sessionId: string, mallId?: string) => MallSession | null;
   /** 追加一轮；超过 6 轮丢最旧的。lastAskedShopId / askedShopIds 省略则沿用上一轮 */
   record: (
     clientId: string,
@@ -55,12 +64,13 @@ export type MallSessionStore = {
     focusId?: string | null,
     lastAskedShopId?: string | null,
     askedShopIds?: string[],
+    extra?: MallSessionExtra,
   ) => void;
   /** 清空这个会话（新开对话） */
-  clear: (clientId: string, sessionId: string) => void;
+  clear: (clientId: string, sessionId: string, mallId?: string) => void;
   size: () => number;
   /** 测试用：整个会话的快照（用来断言没存敏感串） */
-  snapshot: (clientId: string, sessionId: string) => MallSession | null;
+  snapshot: (clientId: string, sessionId: string, mallId?: string) => MallSession | null;
 };
 
 export function createMallSessionStore(options?: {
@@ -77,8 +87,9 @@ export function createMallSessionStore(options?: {
   const maxTurns = options?.maxTurns ?? MALL_MEMORY_MAX_TURNS;
   const sessions = new Map<string, MallSession>();
 
-  // 会话按「凭证 id + 会话标识」分桶：别的凭证拿到同一个会话标识也读不到
-  const keyOf = (clientId: string, sessionId: string) => `${clientId}\u0000${sessionId}`;
+  // 会话按「凭证 id + 商场 + 会话标识」分桶：别人拿同一 session_id，或同一访客换商场，都读不到
+  const keyOf = (clientId: string, sessionId: string, mallId = "") =>
+    `${clientId}\u0000${mallId}\u0000${sessionId}`;
 
   function sweep(t: number) {
     for (const [key, session] of sessions) {
@@ -89,9 +100,9 @@ export function createMallSessionStore(options?: {
   }
 
   return {
-    get(clientId, sessionId) {
+    get(clientId, sessionId, mallId = "") {
       const t = now();
-      const key = keyOf(clientId, sessionId);
+      const key = keyOf(clientId, sessionId, mallId);
       const session = sessions.get(key);
       if (!session) {
         return null;
@@ -102,20 +113,37 @@ export function createMallSessionStore(options?: {
       }
       return session;
     },
-    record(clientId, sessionId, turn, focusId, lastAskedShopId, askedShopIds) {
+    record(clientId, sessionId, turn, focusId, lastAskedShopId, askedShopIds, extra) {
       const t = now();
       sweep(t);
-      const key = keyOf(clientId, sessionId);
+      const key = keyOf(clientId, sessionId, extra?.mallId ?? "");
       const existing = sessions.get(key);
-      const turns = [...(existing?.turns ?? []), turn].slice(-maxTurns);
+      const previousTurns = existing?.turns ?? [];
+      const turns = [...previousTurns, turn].slice(-maxTurns);
+      const windowSlid = previousTurns.length + 1 > maxTurns;
+      const visible = new Set(turns.flatMap((item) => item.merchantIds));
+      // C51e：只有窗口真正滑掉旧轮次后，才清掉已不在窗口里的 focus，避免误伤尚未溢出的会话
+      let nextFocus = focusId === undefined ? (existing?.focusId ?? null) : focusId;
+      let nextSolo = lastAskedShopId === undefined ? (existing?.lastAskedShopId ?? null) : lastAskedShopId;
+      let nextAsked = askedShopIds === undefined ? (existing?.askedShopIds ?? []) : askedShopIds;
+      if (windowSlid) {
+        if (nextFocus && !visible.has(nextFocus)) nextFocus = null;
+        if (nextSolo && !visible.has(nextSolo)) nextSolo = null;
+        if (nextAsked.some((id) => !visible.has(id))) {
+          nextAsked = nextAsked.filter((id) => visible.has(id));
+        }
+      }
       sessions.delete(key);
+      const nextVisit =
+        extra && "visitFloorRange" in extra && extra.visitFloorRange !== undefined
+          ? extra.visitFloorRange
+          : (existing?.visitFloorRange ?? null);
       sessions.set(key, {
         turns,
-        focusId: focusId === undefined ? (existing?.focusId ?? null) : focusId,
-        lastAskedShopId:
-          lastAskedShopId === undefined ? (existing?.lastAskedShopId ?? null) : lastAskedShopId,
-        askedShopIds:
-          askedShopIds === undefined ? (existing?.askedShopIds ?? []) : askedShopIds,
+        focusId: nextFocus,
+        lastAskedShopId: nextSolo,
+        askedShopIds: nextAsked,
+        visitFloorRange: nextVisit,
         lastAt: t,
       });
       // 单凭证上限：只淘汰这个凭证自己最旧的会话，不动别人的
@@ -137,12 +165,12 @@ export function createMallSessionStore(options?: {
         sessions.delete(oldest);
       }
     },
-    clear(clientId, sessionId) {
-      sessions.delete(keyOf(clientId, sessionId));
+    clear(clientId, sessionId, mallId = "") {
+      sessions.delete(keyOf(clientId, sessionId, mallId));
     },
     size: () => sessions.size,
-    snapshot(clientId, sessionId) {
-      const session = sessions.get(keyOf(clientId, sessionId));
+    snapshot(clientId, sessionId, mallId = "") {
+      const session = sessions.get(keyOf(clientId, sessionId, mallId));
       return session ? structuredClone(session) : null;
     },
   };
@@ -242,6 +270,35 @@ export function parseFloorRange(text: string): FloorRange | null {
     }
   }
   return null;
+}
+
+
+export const CLARIFY_FLOOR_SCOPE_REPLY =
+  "刚才提到的楼层，是这次逛商场都只看这些楼，还是只限制刚才那个品类？你说一声，我就按这个记。";
+
+export type FloorConstraint =
+  | { kind: "none" }
+  | { kind: "visit"; range: FloorRange }
+  | { kind: "demand"; range: FloorRange }
+  | { kind: "cancel" }
+  | { kind: "unclear"; range: FloorRange };
+
+const VISIT_FLOOR_CUE =
+  /(?:这次|这回|这趟|这一次|全程|整次|整趟).{0,12}(?:只逛|只看|只在|就逛|就看|都在|都只)|只逛.{0,8}[楼层]|(?:这次|这回|这趟|全程|整次).{0,12}[楼层]/;
+const DEMAND_FLOOR_CUE = /(?:只看|只在|只限|就看).{0,8}[楼层]|[楼层].{0,8}(?:只看|只在|只限)/;
+const CANCEL_FLOOR_CUE =
+  /不限楼层|楼层不限|哪层都(?:行|可以|随便)|不用限楼层|取消楼层|不限制楼层|(?:这次|这回|这趟).{0,6}不限了|(?:咖啡|服装|鞋|运动鞋|火锅|首饰)不限|先不限楼|不再限楼/;
+
+/** C51c：区分整次逛店楼层、当前需求楼层、明确取消，分不清时不猜。 */
+export function parseFloorConstraint(text: string): FloorConstraint {
+  if (CANCEL_FLOOR_CUE.test(text)) return { kind: "cancel" };
+  const range = parseFloorRange(text);
+  if (!range) return { kind: "none" };
+  if (VISIT_FLOOR_CUE.test(text)) return { kind: "visit", range };
+  const hasCategory = detectCategory(text) !== null;
+  if (hasCategory && DEMAND_FLOOR_CUE.test(text)) return { kind: "demand", range };
+  if (hasCategory && !DEMAND_FLOOR_CUE.test(text)) return { kind: "unclear", range };
+  return { kind: "demand", range };
 }
 
 /** 馆别 / 铺位层（X馆 LG、A馆 3F）或「未核楼层」问法；不把冲突笔记里的层号当成已核。 */
@@ -472,10 +529,11 @@ export function mergeMemory(session: MallSession | null): {
   tags: string[];
   category: string | null;
   floorRange: FloorRange | null;
+  visitFloorRange: FloorRange | null;
   lastMerchantIds: string[];
 } {
   if (!session || session.turns.length === 0) {
-    return { tags: [], category: null, floorRange: null, lastMerchantIds: [] };
+    return { tags: [], category: null, floorRange: null, visitFloorRange: null, lastMerchantIds: [] };
   }
   const tags: string[] = [];
   let category: string | null = null;
@@ -493,5 +551,5 @@ export function mergeMemory(session: MallSession | null): {
       lastMerchantIds = turn.merchantIds;
     }
   }
-  return { tags, category, floorRange, lastMerchantIds };
+  return { tags, category, floorRange, visitFloorRange: session.visitFloorRange ?? null, lastMerchantIds };
 }

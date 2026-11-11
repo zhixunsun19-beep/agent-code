@@ -9,7 +9,6 @@ import { config } from "dotenv";
 import { afterAll, describe, expect, it } from "vitest";
 
 import { createDefaultAsk } from "../src/mall-eval";
-import { clickableEntryUrl } from "../src/mobile-entries";
 
 const repoRoot = path.resolve(process.cwd(), "../..");
 config({ path: path.join(repoRoot, ".env") });
@@ -27,6 +26,10 @@ afterAll(async () => {
   await db.$client.end();
 });
 
+
+function isClickableEntry(entry: { url?: string | null; verified?: boolean }): entry is { url: string; verified: true } {
+  return entry.verified === true && typeof entry.url === "string" && /^https:\/\//i.test(entry.url);
+}
 const DANGER = /mapdoor|evil\.test|javascript:|data:text\/html/i;
 
 type Card = {
@@ -38,7 +41,7 @@ type Card = {
 
 function clickableUrls(merchant: Card): string[] {
   const fromEntries = (merchant.mobile_entries ?? [])
-    .filter((entry) => clickableEntryUrl(entry))
+    .filter((entry) => isClickableEntry(entry))
     .map((entry) => entry.url)
     .filter((url): url is string => Boolean(url));
   const urls = [...fromEntries];

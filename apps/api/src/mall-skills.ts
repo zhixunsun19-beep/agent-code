@@ -67,6 +67,8 @@ import {
   mentionsInventedPrice,
   NO_RELIABLE_PRICE_REPLY,
   SAME_DEMAND_EXHAUSTED_REPLY,
+  CLARIFY_FLOOR_SCOPE_REPLY,
+  parseFloorConstraint,
   FLOOR_PENDING_SPOKEN,
   formatMerchantFloor,
   isValidSessionId,
@@ -83,6 +85,7 @@ import {
 import {
   answerSubQuestions,
   detectMissingNamedShop,
+  resolveBareNamedShop,
   NAMED_SHOP_NOT_FOUND,
   asksNamedShopAsk,
   formatAmbiguousShops,
@@ -1397,6 +1400,25 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
   const sessionId = isValidSessionId(options.sessionId) ? options.sessionId : null;
   const memoryOn = Boolean(clientId && sessionId);
   const echoSession = sessionId ? { session_id: sessionId } : {};
+  const sessionOf = () =>
+    memoryOn ? store.get(clientId as string, sessionId as string, mallId) : null;
+  const recordSession = (
+    turn: Parameters<MallSessionStore["record"]>[2],
+    focusId?: string | null,
+    lastAskedShopId?: string | null,
+    askedShopIds?: string[],
+    visitFloorRange?: FloorRange | null,
+  ) => {
+    const extra: { mallId: string; visitFloorRange?: FloorRange | null } = { mallId };
+    if (visitFloorRange !== undefined) extra.visitFloorRange = visitFloorRange;
+    store.record(clientId as string, sessionId as string, turn, focusId, lastAskedShopId, askedShopIds, extra);
+  };
+  const nextVisitFloor = (text: string) => {
+    const constraint = parseFloorConstraint(text);
+    if (constraint.kind === "cancel") return null;
+    if (constraint.kind === "visit") return constraint.range;
+    return sessionOf()?.visitFloorRange ?? null;
+  };
   let allowedReplyUrls: string[] = [];
   const paint = (text: string) =>
     replaceFakeEchoReply(stripUnverifiedHttpUrls(sanitizeMallReply(text), allowedReplyUrls));
@@ -1408,6 +1430,20 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
     followups: string[] = ["帮我找安静的服装店", "示例首饰在几楼？", "商场今天营业到几点？"],
   ): MallAskResult => {
     const clean = paint(reply);
+    if (memoryOn && !wantsNewConversation(question)) {
+      recordSession(
+        {
+          merchantIds: merchants.map((item) => item.id),
+          tags: [],
+          category: detectQuestionCategory(question),
+          floorRange: parseFloorRange(question),
+        },
+        merchants.length === 1 ? merchants[0]?.id : undefined,
+        undefined,
+        undefined,
+        nextVisitFloor(question),
+      );
+    }
     return {
       reply: clean,
       answer: clean,
@@ -1421,7 +1457,7 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
 
   // 新开对话：先清空再说（不管后面问什么）
   if (memoryOn && wantsNewConversation(question)) {
-    store.clear(clientId as string, sessionId as string);
+    store.clear(clientId as string, sessionId as string, mallId);
     return plain(NEW_CONVERSATION_REPLY);
   }
 
@@ -1432,7 +1468,7 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
   const knownWords = [...tagVocabulary, mallName, "服装", "首饰", "日料", "川菜", "影城", "电影", "餐厅", "安静", "咖啡"];
 
   // 记忆与指代需要的会话（只读）
-  const earlySession = memoryOn ? store.get(clientId as string, sessionId as string) : null;
+  const earlySession = sessionOf();
   const refusalTargets = (): DiscoverableMerchant[] => {
     const named = findNamedMerchants(question, allMerchants);
     if (named.length > 0) return named;
@@ -1511,17 +1547,16 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
       const ref = parseReference(question);
       const byIdLocal = new Map(allMerchants.map((x) => [x.id, x]));
       const mem = mergeMemory(earlySession);
-      if (ref.kind === "that") {
-        const focus = earlySession?.focusId ? byIdLocal.get(earlySession.focusId) : undefined;
-        const last = mem.lastMerchantIds
-          .map((id) => byIdLocal.get(id))
-          .filter((x): x is DiscoverableMerchant => Boolean(x));
-        const picked = focus ?? last[0];
-        howHits = picked ? [picked] : [];
-      } else if (ref.kind === "ordinal") {
+      const focus = earlySession?.focusId ? byIdLocal.get(earlySession.focusId) : undefined;
+      const solo = earlySession?.lastAskedShopId ? byIdLocal.get(earlySession.lastAskedShopId) : undefined;
+      if (ref.kind === "ordinal") {
         const picked = mem.lastMerchantIds
           .map((id) => byIdLocal.get(id))
           .filter((x): x is DiscoverableMerchant => Boolean(x))[ref.index - 1];
+        howHits = picked ? [picked] : [];
+      } else {
+        // 已有单店焦点时，光说「怎么买」或「那家怎么买」沿用该店；多店列表没有焦点才澄清
+        const picked = focus ?? solo;
         howHits = picked ? [picked] : [];
       }
     }
@@ -1530,9 +1565,7 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
       allowedReplyUrls = collectAllowedReplyUrls([primary]);
       const merchants = [toAskMerchant(primary, question)];
       if (memoryOn) {
-        store.record(
-          clientId as string,
-          sessionId as string,
+        recordSession(
           {
             merchantIds: [primary.id],
             tags: extractPreferenceTags(question, tagVocabulary),
@@ -1678,9 +1711,7 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
       return card;
     });
     if (memoryOn && merchants.length > 0) {
-      store.record(
-        clientId as string,
-        sessionId as string,
+      recordSession(
         {
           merchantIds: merchants.map((m) => m.id),
           tags: extractPreferenceTags(question, tagVocabulary),
@@ -1734,9 +1765,7 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
         : `「${primary.name}」${SHOP_UNAVAILABLE_HINT}`,
     );
     if (memoryOn) {
-      store.record(
-        clientId as string,
-        sessionId as string,
+      recordSession(
         {
           merchantIds: [primary.id],
           tags: extractPreferenceTags(question, tagVocabulary),
@@ -1763,7 +1792,7 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
   }
 
   // 记忆与指代
-  const session = memoryOn ? store.get(clientId as string, sessionId as string) : null;
+  const session = sessionOf();
   const memory = mergeMemory(session);
   const byId = new Map(allMerchants.map((m) => [m.id, m]));
   const stillThere = (ids: string[]) =>
@@ -1799,8 +1828,9 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
         ? properNamedHits
         : [];
   const questionCategory = detectQuestionCategory(question);
+  const bareNamed = named.length === 0 ? resolveBareNamedShop(question, allMerchants) : null;
 
-  let targets: DiscoverableMerchant[] = named;
+  let targets: DiscoverableMerchant[] = named.length > 0 ? named : bareNamed ? [bareNamed] : [];
   if (targets.length === 0 && reference.kind === "that") {
     // 那家 / 刚才那家 = 最近单独点名或搜到的焦点店；对比多家之后若没有焦点则反问
     const listed = stillThere(memory.lastMerchantIds);
@@ -1895,9 +1925,7 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
       return card;
     });
     if (memoryOn) {
-      store.record(
-        clientId as string,
-        sessionId as string,
+      recordSession(
         {
           merchantIds: shown.map((m) => m.id),
           tags: extractPreferenceTags(question, tagVocabulary),
@@ -1946,8 +1974,43 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
   const effectiveCategory = questionCategory ?? (inherits ? memory.category : null);
   const effectiveTags = inherits ? [...new Set([...turnTags, ...memory.tags])] : turnTags;
   const hallHint = parseHallHint(question);
-  const questionFloors = hallHint ? null : parseFloorRange(question);
-  const effectiveFloors = questionFloors ?? (inherits && !hallHint ? memory.floorRange : null);
+  const floorConstraint = hallHint ? { kind: "none" as const } : parseFloorConstraint(question);
+  if (floorConstraint.kind === "unclear") {
+    const text = paint(CLARIFY_FLOOR_SCOPE_REPLY);
+    if (memoryOn) {
+      recordSession(
+        { merchantIds: [], tags: [], category: detectQuestionCategory(question), floorRange: null },
+        null,
+        undefined,
+        undefined,
+        session?.visitFloorRange ?? null,
+      );
+    }
+    return {
+      reply: text,
+      answer: text,
+      merchants: [],
+      followups: ["这次只逛这些楼", "只限制刚才那个品类", "不限楼层了"],
+      rejected_tools: [],
+      needs_clarification: true,
+      ...echoSession,
+    };
+  }
+  const visitFloor =
+    floorConstraint.kind === "cancel"
+      ? null
+      : floorConstraint.kind === "visit"
+        ? floorConstraint.range
+        : (session?.visitFloorRange ?? null);
+  const demandFloor =
+    floorConstraint.kind === "demand"
+      ? floorConstraint.range
+      : floorConstraint.kind === "visit" || floorConstraint.kind === "cancel"
+        ? null
+        : inherits && !hallHint
+          ? memory.floorRange
+          : null;
+  const effectiveFloors = demandFloor ?? visitFloor;
   const unnamedBrowse = asksUnnamedStoreBrowse(question);
   const activeTopic =
     catalogTopic(question) ?? (inherits ? catalogTopicFromCategory(effectiveCategory) : undefined);
@@ -2195,18 +2258,17 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
   }
 
   if (memoryOn) {
-    store.record(
-      clientId as string,
-      sessionId as string,
+    recordSession(
       {
         merchantIds: merchants.map((m) => m.id),
         tags: effectiveTags,
         category: effectiveCategory,
         floorRange: effectiveFloors,
       },
-      merchants.length === 1 ? (merchants[0] as MallAskMerchant).id : null,
-      undefined,
-      [],
+      topicSwitch && merchants.length !== 1 ? null : merchants.length === 1 ? (merchants[0] as MallAskMerchant).id : null,
+      topicSwitch ? null : undefined,
+      topicSwitch ? [] : undefined,
+      visitFloor,
     );
   }
 

@@ -99,8 +99,9 @@ export async function runDemoMallCompare(options: DemoMallCompareOptions): Promi
     }
   }
 
-  log("3) 同店再问：「那家几点关门」…");
-  const reaskRes = await ask("那家几点关门", sessionId);
+  // 对比刚结束时「那家」应问清（C32c / C51b），同店再问改用店名。
+  log("3) 同店再问：「示例服装几点关门」…");
+  const reaskRes = await ask("示例服装几点关门", sessionId);
   if (reaskRes.status !== 200) {
     throw new Error(`mall-ask reask ${reaskRes.status}: ${JSON.stringify(reaskRes.body)}`);
   }
