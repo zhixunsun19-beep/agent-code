@@ -438,7 +438,7 @@ export function parseReference(text: string): Reference {
 /** C51a：「还有别家 / 还有别的 / 再看看别的」沿用上一需求，不是新开闲逛。带「商场」的仍走别家商场规则。 */
 export function asksContinueSameDemand(text: string): boolean {
   if (/(?:别家|别的|其他|其它)商场/.test(text)) return false;
-  return /还有别家|还有别的|还有其他家|还有其它家|再看看别的|再看看其他/.test(text);
+  return /还有别家|还有别的|还有其他家|还有其它家|再看看/.test(text);
 }
 
 /** C51a：在同一需求上表达「希望更便宜」，本身不构成换品类。 */

@@ -2086,7 +2086,7 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
           ...(hallHint?.hall ? { hall: hallHint.hall } : {}),
           ...(hallHint?.level ? { level: hallHint.level } : {}),
           ...(hallHint?.unverifiedOnly ? { unverified_floors: true } : {}),
-          ...(effectiveCategory && !keyword && !hallHint ? { category: effectiveCategory } : {}),
+          ...(effectiveCategory && !keyword && !topic && !hallHint ? { category: effectiveCategory } : {}),
         },
         {
           db,
@@ -2118,8 +2118,11 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
   } else if (effectiveFloors) {
     found = found.filter((m) => inFloorRange(m.floor, effectiveFloors));
   }
-  if (inherits && effectiveCategory) {
-    found = found.filter((m) => merchantMatchesCategory(m, effectiveCategory));
+  if (effectiveCategory) {
+    const matched = found.filter((m) => merchantMatchesCategory(m, effectiveCategory));
+    if (matched.length > 0 || inherits || topicSwitch) {
+      found = matched;
+    }
   }
   // 「再…的 / 还有别家」尽量给没出现过的店；列尽则说明已是按现有数据找到的这些，不拿别的品类凑数
   let sameDemandExhausted = false;
