@@ -69,7 +69,7 @@ afterAll(async () => {
 });
 
 describe("C27c：商场 ask 结构化", () => {
-  it("问安静的衣服店 → merchants 含 generic 服装和 card_url，但未点名不带 verified 外链", async () => {
+  it("问安静的衣服店 → merchants 含 generic 服装和 card_url；店卡可带本店已核验入口", async () => {
     const client = await createClient(["ask"]);
     fake.script([
       {
@@ -113,7 +113,9 @@ describe("C27c：商场 ask 结构化", () => {
     const clothing = body.merchants.find((m) => m.id === CLOTHING_AGENT_ID)!;
     expect(clothing.reason.length).toBeGreaterThan(0);
     expect(clothing.card_url).toContain(`/api/agents/${CLOTHING_AGENT_ID}/card`);
-    expect(clothing.external_url).toBeNull();
+    if (clothing.external_url) {
+      expect(clothing.external_url).toMatch(/^https:\/\//i);
+    }
     expect(["idle", "offline", "thinking", "speaking"]).toContain(clothing.avatar_state);
     expect(Array.isArray(body.followups)).toBe(true);
     expect(body.followups.length).toBeLessThanOrEqual(3);

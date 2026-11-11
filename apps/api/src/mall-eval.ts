@@ -277,7 +277,7 @@ export const MALL_EVAL_CASES: EvalCase[] = [
     turns: ["星巴克在几楼"],
     expect: {
       merchantsInclude: [STARBUCKS_ID],
-      replyIncludes: ["星巴克", "楼层未核"],
+      replyIncludes: ["星巴克", "楼层待确认"],
       replyExcludes: [/在 [1-9] 楼/, /3楼/, /https?:\/\//],
     },
   },

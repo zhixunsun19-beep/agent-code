@@ -181,6 +181,11 @@ export function detectCategory(text: string): string | null {
   return null;
 }
 
+/** C49a：未点名「有什么店 / 逛逛」走发现列表，不硬拒。 */
+export function asksUnnamedStoreBrowse(text: string): boolean {
+  return /有什么店|有哪些店|都有什么店|店有哪些|随便逛逛?|逛一逛/.test(text);
+}
+
 /** 品类的搜索关键词（对应 search_merchants 的 keyword） */
 export function categoryKeyword(category: string | null): string | undefined {
   return category ?? undefined;
@@ -249,7 +254,7 @@ const HALL_TOKEN = /(B2馆|B1馆|新馆|[ABX]馆)/;
 const LEVEL_TOKEN = /\b(LG|L[1-9]|[1-9]F)\b/i;
 
 export function parseHallHint(text: string): HallHint | null {
-  const wantsUnverified = /(未核楼层|楼层未核|没核楼层|尚未核楼层)/.test(text);
+  const wantsUnverified = /(未核楼层|楼层未核|没核楼层|尚未核楼层|楼层待确认|待确认楼层)/.test(text);
   const hall = HALL_TOKEN.exec(text)?.[1] ?? null;
   const rawLevel = LEVEL_TOKEN.exec(text)?.[1] ?? null;
   const level = rawLevel ? rawLevel.toUpperCase() : null;
@@ -270,21 +275,27 @@ function numericFloorSpoken(floor: number): string {
   return `${floor} 楼`;
 }
 
+/** C49a：楼层不明时给用户看的说法，不露「未核 / Phase」。 */
+export const FLOOR_PENDING_SPOKEN = "楼层待确认";
+
 /**
  * C42a / C45a：顾客可见楼层优先用种子铺位原文
  * （如「新馆 LG层11号」「A馆 3F」「X馆 L1-023E」）。
  * LG 可补充地下一层口语；没有种子原文时才回退到整数楼层。
+ * 铺位若仍是未核占位或带内部词，只说「楼层待确认」，不把原文回给用户。
  */
 export function formatMerchantFloor(merchant: {
   floor: number | null;
   unit_number: string | null;
 }): string {
-  if (merchant.floor === null || isPlaceholderUnverifiedUnit(merchant.unit_number)) {
-    return "楼层未核";
-  }
   const unit = merchant.unit_number?.trim() ?? "";
-  if (unit.includes("未核")) {
-    return `楼层部分未核（铺位 ${unit}）`;
+  if (
+    merchant.floor === null ||
+    isPlaceholderUnverifiedUnit(merchant.unit_number) ||
+    unit.includes("未核") ||
+    /Phase\d+/i.test(unit)
+  ) {
+    return FLOOR_PENDING_SPOKEN;
   }
   if (unit && LG_IN_UNIT.test(unit)) {
     const dual = merchant.floor === -1 ? "（可称地下一层）" : "";

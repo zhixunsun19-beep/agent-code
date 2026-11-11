@@ -6,12 +6,10 @@
 import { FormEvent, useEffect, useState } from "react";
 
 import { isAllowedExternalUrl } from "../lib/external-url";
+import { groupShopCards, type ShopCardMerchant } from "../lib/shop-card";
+import { ShopCard } from "./ShopCard";
 
-type Merchant = {
-  id: string;
-  name: string;
-  external_url?: string | null;
-};
+type Merchant = ShopCardMerchant;
 
 type Turn = { role: "user" | "assistant"; content: string; merchants?: Merchant[] };
 
@@ -93,10 +91,29 @@ export function ChatClient({ initialAgentId }: { initialAgentId?: string | null 
         ? body.reply
         : "商场暂时答不上来，请稍后再试。";
     const merchants = Array.isArray(body.merchants)
-      ? body.merchants.map((m) => ({
-          ...m,
-          external_url: isAllowedExternalUrl(m.external_url) ? m.external_url : null,
-        }))
+      ? body.merchants.map((m) => {
+          const entries = Array.isArray(m.mobile_entries) ? m.mobile_entries : [];
+          const logo = typeof m.logo_url === "string" && isAllowedExternalUrl(m.logo_url) ? m.logo_url : null;
+          const card: Merchant = {
+            id: m.id,
+            name: m.name,
+            type: m.type,
+            tags: Array.isArray(m.tags) ? m.tags.filter((tag): tag is string => typeof tag === "string") : [],
+            mobile_entries: entries.map((entry) => ({
+              platform: String(entry.platform ?? ""),
+              label: String(entry.label ?? ""),
+              search_hint: String(entry.search_hint ?? ""),
+              verified: entry.verified === true,
+              url: isAllowedExternalUrl(entry.url) ? entry.url : null,
+            })),
+            external_url: isAllowedExternalUrl(m.external_url) ? m.external_url : null,
+            floor: typeof m.floor === "number" ? m.floor : null,
+            floor_label: typeof m.floor_label === "string" ? m.floor_label : null,
+            shop_category: typeof m.shop_category === "string" ? m.shop_category : null,
+            logo_url: logo,
+          };
+          return card;
+        })
       : [];
     setTurns((prev) => [...prev, { role: "assistant", content: reply, merchants }]);
   }
@@ -132,19 +149,16 @@ export function ChatClient({ initialAgentId }: { initialAgentId?: string | null 
               >
                 {turn.content}
               </div>
-              {turn.merchants?.map((merchant) =>
-                merchant.external_url ? (
-                  <a
-                    key={merchant.id}
-                    className="self-start text-sm text-sky-700 underline"
-                    href={merchant.external_url}
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    去「{merchant.name}」小程序看看
-                  </a>
-                ) : null,
-              )}
+              {turn.merchants && turn.merchants.length > 0
+                ? groupShopCards(turn.merchants).map((group) => (
+                    <section key={group.category} className="flex w-full flex-col gap-3">
+                      <h2 className="text-sm font-medium text-zinc-500">{group.category}</h2>
+                      {group.merchants.map((merchant) => (
+                        <ShopCard key={merchant.id} merchant={merchant} />
+                      ))}
+                    </section>
+                  ))
+                : null}
             </div>
           ))
         )}

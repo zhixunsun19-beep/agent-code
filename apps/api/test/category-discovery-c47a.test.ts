@@ -43,11 +43,19 @@ function expectSafeExpandedDiscovery(result: MallAskResult): void {
   expect(result.reply).toContain(UNNAMED_DISCOVERY_GUIDE);
   expect(result.reply).toContain("adidas Originals");
   expect(result.reply).toContain("LG层11号");
-  expect(result.reply).toContain("楼层未核");
+  expect(result.reply).toContain("楼层待确认");
   expect(result.reply).not.toMatch(/https?:\/\//i);
+  expect(JSON.stringify(result.merchants)).not.toContain("evil.test");
   for (const merchant of result.merchants) {
-    expect(merchant.external_url).toBeNull();
-    expect(merchant.mobile_entries.every((entry) => !entry.url)).toBe(true);
+    const entryUrls = (merchant.mobile_entries ?? [])
+      .map((entry) => entry.url)
+      .filter((url): url is string => Boolean(url));
+    if (merchant.external_url) {
+      expect(merchant.external_url).toMatch(/^https:\/\//i);
+      expect(entryUrls).toContain(merchant.external_url);
+    } else {
+      expect(entryUrls).toEqual([]);
+    }
   }
 }
 
