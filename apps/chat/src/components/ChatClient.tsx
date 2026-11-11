@@ -15,6 +15,16 @@ import {
   shouldBlockEnter,
   type SendStatus,
 } from "../lib/guide-send";
+import {
+  BACK_TO_BOTTOM,
+  loadGuideHistory,
+  loadGuideSessionId,
+  loadUnfinishedQuestion,
+  saveGuideHistory,
+  saveUnfinishedQuestion,
+  isNearBottom,
+  UNFINISHED_PROMPT,
+} from "../lib/guide-session";
 import { groupShopCards, parseFollowups, type ShopCardMerchant } from "../lib/shop-card";
 import {
   CONTINUE_HINT,
@@ -39,22 +49,41 @@ export function ChatClient({ initialAgentId }: { initialAgentId?: string | null 
   const [turns, setTurns] = useState<Turn[]>([]);
   const [draft, setDraft] = useState("");
   const [ready, setReady] = useState(false);
-  const [sessionId] = useState(newSessionId);
+  const [sessionId, setSessionId] = useState<string | null>(null);
   const [mallName, setMallName] = useState<string | null>(null);
   const [sendStatus, setSendStatus] = useState<SendStatus>("ready");
   const [retryText, setRetryText] = useState<string | null>(null);
   const [cooldownUntil, setCooldownUntil] = useState(0);
+  const [unfinishedPrompt, setUnfinishedPrompt] = useState(false);
+  const [showBackToBottom, setShowBackToBottom] = useState(false);
   const composingRef = useRef(false);
   const sendLockRef = useRef(false);
+  const midRef = useRef<HTMLElement | null>(null);
+  const stickToBottomRef = useRef(true);
+  const historyReadyRef = useRef(false);
 
   useEffect(() => {
+    const storedSession = loadGuideSessionId(sessionStorage, newSessionId);
+    setSessionId(storedSession);
+    const history = loadGuideHistory(sessionStorage);
+    if (history.length > 0) {
+      setTurns(history);
+    }
+    const unfinished = loadUnfinishedQuestion(sessionStorage);
+    if (unfinished) {
+      setRetryText(unfinished);
+      setSendStatus("failed");
+      setUnfinishedPrompt(true);
+    }
+    historyReadyRef.current = true;
     let cancelled = false;
     void (async () => {
       try {
+        if (history.length > 0) return;
         const recapRes = await fetch("/api/recap");
         const recapBody = (await recapRes.json().catch(() => ({}))) as { recap?: string | null };
         if (!cancelled && typeof recapBody.recap === "string" && recapBody.recap) {
-          setTurns([{ role: "assistant", content: recapBody.recap }]);
+          setTurns((prev) => (prev.length > 0 ? prev : [{ role: "assistant", content: recapBody.recap as string }]));
         }
       } finally {
         if (!cancelled) setReady(true);
@@ -64,6 +93,17 @@ export function ChatClient({ initialAgentId }: { initialAgentId?: string | null 
       cancelled = true;
     };
   }, []);
+
+  useEffect(() => {
+    if (!historyReadyRef.current) return;
+    saveGuideHistory(sessionStorage, turns);
+  }, [turns]);
+
+  useEffect(() => {
+    const box = midRef.current;
+    if (!box || !stickToBottomRef.current) return;
+    box.scrollTop = box.scrollHeight;
+  }, [turns, sendStatus]);
 
   useEffect(() => {
     let cancelled = false;
@@ -89,12 +129,14 @@ export function ChatClient({ initialAgentId }: { initialAgentId?: string | null 
 
   async function sendText(raw: string, options?: { retry?: boolean }) {
     const text = raw.trim();
-    if (!text) return;
+    if (!text || !sessionId) return;
     if (sendLockRef.current) return;
     if (!canAcceptSend({ status: sendStatus, cooldownUntil })) return;
     sendLockRef.current = true;
     setSendStatus("sending");
     setRetryText(text);
+    setUnfinishedPrompt(false);
+    saveUnfinishedQuestion(sessionStorage, text);
     setDraft("");
     if (!options?.retry) {
       setTurns((prev) => [...prev, { role: "user", content: text }]);
@@ -156,6 +198,8 @@ export function ChatClient({ initialAgentId }: { initialAgentId?: string | null 
     setTurns((prev) => [...prev, { role: "assistant", content: reply, merchants, followups }]);
     setSendStatus("ready");
     setRetryText(null);
+    setUnfinishedPrompt(false);
+    saveUnfinishedQuestion(sessionStorage, null);
     sendLockRef.current = false;
     } catch {
       sendLockRef.current = false;
@@ -189,7 +233,15 @@ export function ChatClient({ initialAgentId }: { initialAgentId?: string | null 
           {ready ? null : <p className="mt-1 text-[0.875rem] text-zinc-400">正在打开…</p>}
         </div>
       </header>
-      <section className="min-h-0 flex-1 overflow-y-auto">
+      <section
+        ref={midRef}
+        className="min-h-0 flex-1 overflow-y-auto"
+        onScroll={(event) => {
+          const near = isNearBottom(event.currentTarget);
+          stickToBottomRef.current = near;
+          setShowBackToBottom(!near);
+        }}
+      >
         <div className="mx-auto flex w-full max-w-[680px] flex-col gap-3 px-4 py-4">
           {shouldShowEmptySuggestions({ ready, hasTurns: turns.length > 0 }) ? (
             <div className="flex flex-col gap-4 pt-8">
@@ -270,7 +322,7 @@ export function ChatClient({ initialAgentId }: { initialAgentId?: string | null 
           ) : null}
           {sendStatus === "failed" ? (
             <div className="flex flex-wrap items-center gap-2 text-[0.875rem] text-zinc-600">
-              <span>{FAILED_STATUS}</span>
+              <span>{unfinishedPrompt ? UNFINISHED_PROMPT : FAILED_STATUS}</span>
               <button
                 type="button"
                 className="inline-flex min-h-11 items-center rounded-xl border border-zinc-300 bg-white px-3 text-base text-zinc-800"
@@ -281,6 +333,19 @@ export function ChatClient({ initialAgentId }: { initialAgentId?: string | null 
                 {RETRY_LABEL}
               </button>
             </div>
+          ) : null}
+          {showBackToBottom ? (
+            <button
+              type="button"
+              className="inline-flex min-h-11 self-center rounded-full border border-zinc-300 bg-white px-4 text-base text-zinc-800"
+              onClick={() => {
+                midRef.current?.scrollTo({ top: midRef.current.scrollHeight });
+                stickToBottomRef.current = true;
+                setShowBackToBottom(false);
+              }}
+            >
+              {BACK_TO_BOTTOM}
+            </button>
           ) : null}
           <form onSubmit={onSubmit} className="flex gap-2">
             <input
