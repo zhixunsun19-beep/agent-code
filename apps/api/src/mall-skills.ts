@@ -1006,6 +1006,12 @@ export type MallAskMerchant = {
   external_url: string | null;
   mobile_entries: MobileEntry[];
   avatar_state: "idle" | "thinking" | "speaking" | "offline";
+  /** C49c：顾客可见楼层（不明时为「楼层待确认」） */
+  floor_label: string;
+  /** C49c：业态标签，供店卡分组与色块 */
+  shop_category: string | null;
+  /** C49c：仅可信 https Logo；没有则为 null，前端用首字色块，不编造地址 */
+  logo_url: string | null;
 };
 
 export type MallAskResult = {
@@ -1307,6 +1313,9 @@ function toAskMerchant(
     external_url: includeVerifiedLinks ? clickableShopUrl(rawEntries) : null,
     mobile_entries: mobileEntries,
     avatar_state: avatarStateForMerchant(m),
+    floor_label: formatMerchantFloor(m),
+    shop_category: m.shop_category,
+    logo_url: null,
   };
 }
 
@@ -1578,6 +1587,9 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
             external_url: shop.external_url,
             mobile_entries: [],
             avatar_state: "idle" as const,
+            floor_label: "楼层待确认",
+            shop_category: null,
+            logo_url: null,
           };
       card.external_url = shop.external_url;
       return card;

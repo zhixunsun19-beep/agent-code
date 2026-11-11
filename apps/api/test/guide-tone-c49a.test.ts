@@ -48,12 +48,12 @@ describe("C49a 找店问法不硬拒", () => {
   });
 
   it("有什么店 / 想买衣服 / 运动品牌：出店列表，无硬拒开场，无内部词", async () => {
-    const sessions: Record<string, string> = {
+    const sessions = {
       有什么店: "c49a-browse-stores",
       想买衣服: "c49a-browse-clothes",
       运动品牌: "c49a-browse-sports",
-    };
-    for (const question of ["有什么店", "想买衣服", "运动品牌"]) {
+    } as const;
+    for (const question of ["有什么店", "想买衣服", "运动品牌"] as const) {
       const result = await ask({
         question,
         sessionId: sessions[question],
@@ -75,11 +75,11 @@ describe("C49a 找店问法不硬拒", () => {
   });
 
   it("明确代下单 / 代付款仍礼貌拒绝，只做连接", async () => {
-    const refuseSessions: Record<string, string> = {
+    const refuseSessions = {
       帮我下单: "c49a-refuse-order",
       帮我付款: "c49a-refuse-pay",
-    };
-    for (const question of ["帮我下单", "帮我付款"]) {
+    } as const;
+    for (const question of ["帮我下单", "帮我付款"] as const) {
       const result = await ask({
         question,
         sessionId: refuseSessions[question],

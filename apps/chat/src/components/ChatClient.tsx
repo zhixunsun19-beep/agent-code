@@ -6,12 +6,8 @@
 import { FormEvent, useEffect, useState } from "react";
 
 import { isAllowedExternalUrl } from "../lib/external-url";
-import {
-  SHOP_CARD_ACTION_LABEL,
-  shopCardHref,
-  shopCardSearchHints,
-  type ShopCardMerchant,
-} from "../lib/shop-card";
+import { type ShopCardMerchant } from "../lib/shop-card";
+import { ShopCard } from "./ShopCard";
 
 type Merchant = ShopCardMerchant;
 
@@ -97,9 +93,12 @@ export function ChatClient({ initialAgentId }: { initialAgentId?: string | null 
     const merchants = Array.isArray(body.merchants)
       ? body.merchants.map((m) => {
           const entries = Array.isArray(m.mobile_entries) ? m.mobile_entries : [];
+          const logo = typeof m.logo_url === "string" && isAllowedExternalUrl(m.logo_url) ? m.logo_url : null;
           const card: Merchant = {
             id: m.id,
             name: m.name,
+            type: m.type,
+            tags: Array.isArray(m.tags) ? m.tags.filter((tag): tag is string => typeof tag === "string") : [],
             mobile_entries: entries.map((entry) => ({
               platform: String(entry.platform ?? ""),
               label: String(entry.label ?? ""),
@@ -108,6 +107,9 @@ export function ChatClient({ initialAgentId }: { initialAgentId?: string | null 
               url: isAllowedExternalUrl(entry.url) ? entry.url : null,
             })),
             external_url: isAllowedExternalUrl(m.external_url) ? m.external_url : null,
+            floor_label: typeof m.floor_label === "string" ? m.floor_label : null,
+            shop_category: typeof m.shop_category === "string" ? m.shop_category : null,
+            logo_url: logo,
           };
           return card;
         })
@@ -146,27 +148,13 @@ export function ChatClient({ initialAgentId }: { initialAgentId?: string | null 
               >
                 {turn.content}
               </div>
-              {turn.merchants?.map((merchant) => {
-                const href = shopCardHref(merchant, isAllowedExternalUrl);
-                if (href) {
-                  return (
-                    <a
-                      key={merchant.id}
-                      className="self-start text-sm text-sky-700 underline"
-                      href={href}
-                      target="_blank"
-                      rel="noreferrer"
-                    >
-                      {SHOP_CARD_ACTION_LABEL}
-                    </a>
-                  );
-                }
-                return (
-                  <p key={merchant.id} className="self-start text-sm text-zinc-500">
-                    {shopCardSearchHints(merchant).join("；")}
-                  </p>
-                );
-              })}
+              {turn.merchants && turn.merchants.length > 0 ? (
+                <div className="flex w-full flex-col gap-3">
+                  {turn.merchants.map((merchant) => (
+                    <ShopCard key={merchant.id} merchant={merchant} />
+                  ))}
+                </div>
+              ) : null}
             </div>
           ))
         )}
