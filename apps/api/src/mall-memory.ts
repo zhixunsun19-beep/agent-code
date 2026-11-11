@@ -167,6 +167,7 @@ const CATEGORY_WORDS: Array<{ words: string[]; category: string }> = [
   { words: ["美妆", "化妆品", "口红", "护肤"], category: "美妆" },
   { words: ["数码", "手机", "耳机", "电脑"], category: "数码" },
   { words: ["咖啡"], category: "咖啡" },
+  { words: ["运动鞋", "球鞋", "运动品牌"], category: "运动鞋" },
 ];
 
 /** 固定偏好词（不一定是店标签，但常见） */
@@ -417,10 +418,41 @@ export function parseReference(text: string): Reference {
   if (/(那家|那间|这家|这间|上一家|刚才那|刚刚那|它(?:在|的|几|营|开|有)|那个店|这个店)/.test(text)) {
     return { kind: "that" };
   }
-  if (/再.{0,10}(?:的|呢|点)|换(?:一|个).{0,8}(?:的|呢)|还有(?:别的|其他|没有)/.test(text)) {
+  if (
+    asksContinueSameDemand(text) ||
+    asksCheaperFollowup(text) ||
+    /再.{0,10}(?:的|呢|点)|换(?:一|个).{0,8}(?:的|呢)|还有(?:别的|其他|没有)/.test(text)
+  ) {
     return { kind: "again" };
   }
   return { kind: "none" };
+}
+
+/** C51a：「还有别家 / 还有别的 / 再看看别的」沿用上一需求，不是新开闲逛。带「商场」的仍走别家商场规则。 */
+export function asksContinueSameDemand(text: string): boolean {
+  if (/(?:别家|别的|其他|其它)商场/.test(text)) return false;
+  return /还有别家|还有别的|还有其他家|还有其它家|再看看别的|再看看其他/.test(text);
+}
+
+/** C51a：在同一需求上表达「希望更便宜」，本身不构成换品类。 */
+export function asksCheaperFollowup(text: string): boolean {
+  return /再便宜点|便宜点|便宜些|更便宜|有没有便宜/.test(text);
+}
+
+/** 当前种子没有已核验、可比较的价格数据。 */
+export function hasComparablePriceData(): boolean {
+  return false;
+}
+
+export const NO_RELIABLE_PRICE_REPLY =
+  "我这边没有可比较的可靠价格，没法按便宜来排序或比较，也不会给店标价。";
+
+export const SAME_DEMAND_EXHAUSTED_REPLY =
+  "按现有数据，本商场里能找到的就是这些，没有更多同需求的店了。";
+
+/** 价位、人均、编造排序等不应出现在顾客可见回复或店卡里。 */
+export function mentionsInventedPrice(text: string): boolean {
+  return /价位|人均|从便宜到贵|比较便宜|价格带|[￥¥]|\d+\s*元/.test(text);
 }
 
 /** 「新开对话 / 重新开始 / 换个话题」→ 清空 */

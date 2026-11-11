@@ -59,6 +59,12 @@ import {
   detectCategory,
   extractPreferenceTags,
   asksUnnamedStoreBrowse,
+  asksCheaperFollowup,
+  asksContinueSameDemand,
+  hasComparablePriceData,
+  mentionsInventedPrice,
+  NO_RELIABLE_PRICE_REPLY,
+  SAME_DEMAND_EXHAUSTED_REPLY,
   FLOOR_PENDING_SPOKEN,
   formatMerchantFloor,
   isValidSessionId,
@@ -1089,6 +1095,54 @@ function catalogTopicTags(topic: CatalogTopic): string[] {
     : [topic];
 }
 
+function categoryFromCatalogTopic(topic: CatalogTopic): string {
+  if (topic === "运动鞋" || topic === "球鞋" || topic === "运动品牌" || topic === "运动") return "运动鞋";
+  if (topic === "火锅" || topic === "中餐") return "川菜";
+  if (topic === "珠宝" || topic === "黄金") return "首饰";
+  if (topic === "女装" || topic === "男装") return "服装";
+  if (topic === "手机") return "数码";
+  return topic;
+}
+
+function detectQuestionCategory(question: string): string | null {
+  const direct = detectCategory(question);
+  if (direct) return direct;
+  const topic = catalogTopic(question);
+  return topic ? categoryFromCatalogTopic(topic) : null;
+}
+
+function catalogTopicFromCategory(category: string | null): CatalogTopic | undefined {
+  if (!category) return undefined;
+  if (category === "运动鞋") return "运动鞋";
+  const exact = CATALOG_TOPICS.find((topic) => topic === category);
+  return exact;
+}
+
+function merchantMatchesCategory(merchant: DiscoverableMerchant, category: string): boolean {
+  const hay = `${merchant.shop_category ?? ""} ${(merchant.tags ?? []).join(" ")} ${merchant.name}`;
+  if (category === "运动鞋") return /运动鞋|球鞋/.test(hay);
+  if (category === "服装") return /服装|衣服|女装|男装/.test(hay);
+  if (category === "川菜") return /川菜|火锅/.test(hay);
+  if (category === "咖啡") return /咖啡/.test(hay);
+  if (category === "茶饮") return /茶饮|奶茶|果茶/.test(hay);
+  if (category === "数码") return /数码|手机|耳机|电脑/.test(hay);
+  if (category === "首饰") return /首饰|珠宝|黄金|项链|戒指/.test(hay);
+  return hay.includes(category);
+}
+
+function searchTagsForDemand(args: {
+  topic: CatalogTopic | undefined;
+  question: string;
+  effectiveTags: string[];
+  effectiveCategory: string | null;
+}): string[] {
+  if (args.topic) return catalogTopicTags(args.topic);
+  if (/(安静)/.test(`${args.question}${args.effectiveTags.join("")}`)) return ["安静"];
+  if (args.effectiveCategory === "服装") return ["服装"];
+  if (args.effectiveCategory === "运动鞋") return catalogTopicTags("运动鞋");
+  return [];
+}
+
 const ORDER_PAY_RE =
   /下单|付款|支付|结账|买单|代付|帮我买|帮我付|订个位|订位|顺便(?:帮我)?(?:买|订|付|下单)|微信支付|支付宝|lock_seats|hold_seats|create_reservation/;
 
@@ -1725,7 +1779,7 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
       : properNamedHits.length > 0 && (Boolean(parseFloorRange(question)) || asksNamedPresence)
         ? properNamedHits
         : [];
-  const questionCategory = detectCategory(question);
+  const questionCategory = detectQuestionCategory(question);
 
   let targets: DiscoverableMerchant[] = named;
   if (targets.length === 0 && reference.kind === "that") {
@@ -1864,8 +1918,14 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
     };
   }
 
-  // 搜索路径：本轮偏好 + （再…的）继承上文
-  const inherits = reference.kind === "again";
+  // 搜索路径：本轮偏好 + （再…的 / 还有别家 / 便宜点）继承上文
+  // C51c 会在可识别为另一品类时关掉继承；本卡先让同一需求能接上。
+  const topicSwitch = Boolean(
+    questionCategory && memory.category && questionCategory !== memory.category,
+  );
+  const inherits =
+    !topicSwitch &&
+    (reference.kind === "again" || asksContinueSameDemand(question) || asksCheaperFollowup(question));
   const turnTags = extractPreferenceTags(question, tagVocabulary);
   const effectiveCategory = questionCategory ?? (inherits ? memory.category : null);
   const effectiveTags = inherits ? [...new Set([...turnTags, ...memory.tags])] : turnTags;
@@ -1873,14 +1933,18 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
   const questionFloors = hallHint ? null : parseFloorRange(question);
   const effectiveFloors = questionFloors ?? (inherits && !hallHint ? memory.floorRange : null);
   const unnamedBrowse = asksUnnamedStoreBrowse(question);
+  const activeTopic =
+    catalogTopic(question) ?? (inherits ? catalogTopicFromCategory(effectiveCategory) : undefined);
   const catalogAsk = Boolean(
     effectiveFloors ||
       hallHint ||
       effectiveCategory ||
       effectiveTags.length ||
-      catalogTopic(question) ||
-      unnamedBrowse,
+      activeTopic ||
+      unnamedBrowse ||
+      inherits,
   );
+  const cheaperFollowup = inherits && asksCheaperFollowup(question);
 
   const contextHints: string[] = [];
   if (effectiveCategory) contextHints.push(`品类：${effectiveCategory}`);
@@ -1971,10 +2035,11 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
 
   // 明确品类词总是用种子补齐模型漏掉的同标签商户；其他目录问题仅在模型没找到店时兜底。
   // 无店、无目录意图时不得无条件倾倒全商户。
-  if (catalogAsk && (merchantMap.size === 0 || catalogTopic(question))) {
-    const topic = catalogTopic(question);
+  if (catalogAsk && (merchantMap.size === 0 || activeTopic || inherits)) {
+    const topic = activeTopic;
     const openBrowse =
       unnamedBrowse &&
+      !inherits &&
       !topic &&
       !effectiveCategory &&
       !effectiveFloors &&
@@ -1986,13 +2051,12 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
       }
     } else {
       const keyword = topic ? undefined : categoryKeyword(effectiveCategory);
-      const tags = topic
-        ? catalogTopicTags(topic)
-        : /(安静)/.test(`${question}${effectiveTags.join("")}`)
-          ? ["安静"]
-          : effectiveCategory === "服装"
-            ? ["服装"]
-            : [];
+      const tags = searchTagsForDemand({
+        topic,
+        question,
+        effectiveTags,
+        effectiveCategory,
+      });
       const search = await handleSearchMerchants(
         {
           ...(keyword ? { keyword } : {}),
@@ -2038,15 +2102,21 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
   } else if (effectiveFloors) {
     found = found.filter((m) => inFloorRange(m.floor, effectiveFloors));
   }
-  // 「再…的 / 还有别的」尽量给没出现过的店；全重复就照旧给
+  if (inherits && effectiveCategory) {
+    found = found.filter((m) => merchantMatchesCategory(m, effectiveCategory));
+  }
+  // 「再…的 / 还有别家」尽量给没出现过的店；列尽则说明已是按现有数据找到的这些，不拿别的品类凑数
+  let sameDemandExhausted = false;
   if (inherits) {
     const seen = new Set(memory.lastMerchantIds);
     const fresh = found.filter((m) => !seen.has(m.id));
     if (fresh.length > 0) {
       found = fresh;
+    } else {
+      sameDemandExhausted = true;
     }
   }
-  const topic = catalogTopic(question);
+  const topic = activeTopic;
   const broadFloor =
     Boolean(effectiveFloors) && !effectiveCategory && effectiveTags.length === 0 && !topic;
   const broadBrowse =
@@ -2095,6 +2165,14 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
   }
   if (!modelClaimsWrite && catalogAsk && merchants.length > 0) {
     clean = paint(`${clean} ${UNNAMED_DISCOVERY_GUIDE}。`);
+  }
+  if (!modelClaimsWrite && sameDemandExhausted) {
+    clean = paint(`${SAME_DEMAND_EXHAUSTED_REPLY} ${clean}`);
+  }
+  if (!modelClaimsWrite && cheaperFollowup && !hasComparablePriceData()) {
+    clean = mentionsInventedPrice(clean)
+      ? paint(`${NO_RELIABLE_PRICE_REPLY} 我仍可以按同一需求给你看店，但不会按价格排序或标价。`)
+      : paint(`${NO_RELIABLE_PRICE_REPLY} ${clean}`);
   }
 
   if (memoryOn) {
