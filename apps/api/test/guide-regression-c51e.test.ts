@@ -310,6 +310,8 @@ describe("C51c/e 群审：楼层范围与所有权隔离", () => {
     expect(parseFloorConstraint("这次只逛一楼，先看鞋")).toEqual({ kind: "visit", range: { min: 1, max: 1 } });
     expect(parseFloorConstraint("鞋只看一楼")).toEqual({ kind: "demand", range: { min: 1, max: 1 } });
     expect(parseFloorConstraint("2楼有什么店")).toEqual({ kind: "demand", range: { min: 2, max: 2 } });
+    expect(parseFloorConstraint("三楼有什么川菜")).toEqual({ kind: "demand", range: { min: 3, max: 3 } });
+    expect(parseFloorConstraint("6楼有什么影院")).toEqual({ kind: "demand", range: { min: 6, max: 6 } });
     expect(parseFloorConstraint("不限楼层了")).toEqual({ kind: "cancel" });
     expect(parseFloorConstraint("咖啡不限")).toEqual({ kind: "cancel" });
     expect(parseFloorConstraint("一楼的，再看咖啡")).toEqual({

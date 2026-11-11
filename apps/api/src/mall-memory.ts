@@ -297,7 +297,15 @@ export function parseFloorConstraint(text: string): FloorConstraint {
   if (VISIT_FLOOR_CUE.test(text)) return { kind: "visit", range };
   const hasCategory = detectCategory(text) !== null;
   if (hasCategory && DEMAND_FLOOR_CUE.test(text)) return { kind: "demand", range };
-  if (hasCategory && !DEMAND_FLOOR_CUE.test(text)) return { kind: "unclear", range };
+  // 「三楼有什么川菜 / 2楼有什么店」是本轮需求楼层，不是归属不清。
+  if (/(?:有什么|有哪些|有没有)/.test(text)) return { kind: "demand", range };
+  // 「一楼的，再看咖啡」这类把旧楼层挂到新品类上，先问清楚，不猜成全程限制。
+  if (hasCategory && /[楼层]的/.test(text) && /再(?:看|找|来|问问)/.test(text)) {
+    return { kind: "unclear", range };
+  }
+  if (hasCategory && /再(?:看|找|来|问问)/.test(text) && !DEMAND_FLOOR_CUE.test(text)) {
+    return { kind: "unclear", range };
+  }
   return { kind: "demand", range };
 }
 
