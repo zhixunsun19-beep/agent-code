@@ -1,5 +1,5 @@
 /**
- * C49c：店卡带楼层与业态；没有可信 Logo 时 logo_url 为 null，不编造地址。
+ * C49c：店卡带楼层与业态；有官方 Logo 时用本地 /logos/ 路径，否则为 null，不外链、不编造。
  */
 import path from "node:path";
 
@@ -28,7 +28,7 @@ afterAll(async () => {
 const INTERNAL = /楼层未核|薄名片|Phase\d+/;
 
 describe("C49c：发现店卡带楼层与业态，不编造 Logo", () => {
-  it("想买衣服的店卡含 floor_label / shop_category，logo_url 为空", async () => {
+  it("想买衣服的店卡含 floor_label / shop_category，Logo 只用本地路径", async () => {
     const result = await ask({
       question: "想买衣服",
       sessionId: "c49c-clothes-01",
@@ -39,8 +39,12 @@ describe("C49c：发现店卡带楼层与业态，不编造 Logo", () => {
     for (const merchant of result.merchants) {
       expect(merchant.floor_label.length).toBeGreaterThan(0);
       expect(merchant.floor_label).not.toMatch(/未核|Phase/);
-      expect(merchant.logo_url).toBeNull();
+      if (merchant.logo_url !== null) {
+        expect(merchant.logo_url).toMatch(/^\/logos\/[a-z0-9][a-z0-9._-]*\.(png|svg|webp|jpe?g)$/i);
+        expect(merchant.logo_url).not.toMatch(/^https?:/i);
+      }
     }
+    expect(result.merchants.some((merchant) => merchant.logo_url !== null)).toBe(true);
     const clothing = result.merchants.find(
       (merchant) => merchant.shop_category === "服装" || merchant.tags.includes("服装"),
     );

@@ -81,6 +81,7 @@ import {
   formatDifferenceSummary,
   formatShopQaReply,
   resolveNamedGenericShops,
+  replaceFakeEchoReply,
   sanitizeMallReply,
   splitShopQuestions,
   ASK_SHOP_MAX_RETRY,
@@ -90,6 +91,7 @@ import {
   type ShopQaItem,
 } from "./mall-named-ask";
 import { walkingMinutesBetween } from "./mall-walking";
+import { logoUrlForShop } from "./shop-logos";
 import { isMerchantOpenAt, parseIsoInstant } from "./opening-at";
 
 const MAX_TOOL_ROUNDS = 3;
@@ -1010,7 +1012,7 @@ export type MallAskMerchant = {
   floor_label: string;
   /** C49c：业态标签，供店卡分组与色块 */
   shop_category: string | null;
-  /** C49c：仅可信 https Logo；没有则为 null，前端用首字色块，不编造地址 */
+  /** C49c：仅本地 /logos/ 路径；没有则为 null，前端用首字色块，不外链官网图 */
   logo_url: string | null;
 };
 
@@ -1190,9 +1192,6 @@ function buildFollowups(
   if (merchants.some((m) => m.type === "generic")) {
     tips.push("想看哪家店的外链详情？");
   }
-  if (merchants.length >= 2) {
-    tips.push("要不要帮你算两家店之间的步行时间？");
-  }
   // 连接优先：服装/首饰跟问继续逛商品，不硬推餐厅订位
   if (/(衣服|服装|裙子)/.test(question)) {
     tips.push("还有没有更安静的服装店？");
@@ -1207,7 +1206,17 @@ function buildFollowups(
   } else {
     tips.push("还可以问我：有没有安静的服装店？影城在几楼？");
   }
-  return tips.slice(0, 3);
+  return sanitizeFollowups(tips);
+}
+
+const DISALLOWED_FOLLOWUP = /步行时间|walking_minutes|帮你算两家店|算一下步行/;
+
+/** 追问只保留现有导览能力，不向顾客许诺步行测算等未对 3003 开放的能力。 */
+export function sanitizeFollowups(tips: string[]): string[] {
+  return tips
+    .map((tip) => tip.trim())
+    .filter((tip) => tip.length > 0 && !DISALLOWED_FOLLOWUP.test(tip) && !/https?:\/\//i.test(tip))
+    .slice(0, 3);
 }
 
 export type MallAskOptions = {
@@ -1315,7 +1324,7 @@ function toAskMerchant(
     avatar_state: avatarStateForMerchant(m),
     floor_label: formatMerchantFloor(m),
     shop_category: m.shop_category,
-    logo_url: null,
+    logo_url: logoUrlForShop(m.name),
   };
 }
 
@@ -1332,7 +1341,8 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
   const memoryOn = Boolean(clientId && sessionId);
   const echoSession = sessionId ? { session_id: sessionId } : {};
   let allowedReplyUrls: string[] = [];
-  const paint = (text: string) => stripUnverifiedHttpUrls(sanitizeMallReply(text), allowedReplyUrls);
+  const paint = (text: string) =>
+    replaceFakeEchoReply(stripUnverifiedHttpUrls(sanitizeMallReply(text), allowedReplyUrls));
 
   const plain = (
     reply: string,
@@ -1589,7 +1599,7 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
             avatar_state: "idle" as const,
             floor_label: "楼层待确认",
             shop_category: null,
-            logo_url: null,
+            logo_url: logoUrlForShop(shop.name),
           };
       card.external_url = shop.external_url;
       return card;
@@ -2104,6 +2114,7 @@ export async function runMallAsk(options: MallAskOptions): Promise<MallAskResult
   }
 
   const askedShops = extractAskedShopsFromToolRounds(toolRounds);
+  clean = replaceFakeEchoReply(clean);
 
   return {
     reply: clean,

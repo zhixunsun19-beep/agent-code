@@ -3,15 +3,41 @@
  */
 "use client";
 
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, KeyboardEvent, useEffect, useRef, useState } from "react";
 
 import { isAllowedExternalUrl } from "../lib/external-url";
-import { groupShopCards, type ShopCardMerchant } from "../lib/shop-card";
+import {
+  ASKING_STATUS,
+  canAcceptSend,
+  FAILED_STATUS,
+  nextCooldownUntil,
+  RETRY_LABEL,
+  shouldBlockEnter,
+  type SendStatus,
+} from "../lib/guide-send";
+import {
+  BACK_TO_BOTTOM,
+  loadGuideHistory,
+  loadGuideSessionId,
+  loadUnfinishedQuestion,
+  saveGuideHistory,
+  saveUnfinishedQuestion,
+  isNearBottom,
+  UNFINISHED_PROMPT,
+} from "../lib/guide-session";
+import { groupShopCards, isTrustedLogoUrl, parseFollowups, type ShopCardMerchant } from "../lib/shop-card";
+import {
+  CONTINUE_HINT,
+  EMPTY_GREETING,
+  EMPTY_SUGGESTIONS,
+  GUIDE_TAGLINE,
+  shouldShowEmptySuggestions,
+} from "../lib/guide-welcome";
 import { ShopCard } from "./ShopCard";
 
 type Merchant = ShopCardMerchant;
 
-type Turn = { role: "user" | "assistant"; content: string; merchants?: Merchant[] };
+type Turn = { role: "user" | "assistant"; content: string; merchants?: Merchant[]; followups?: string[] };
 
 function newSessionId(): string {
   const bytes = new Uint8Array(16);
@@ -23,18 +49,41 @@ export function ChatClient({ initialAgentId }: { initialAgentId?: string | null 
   const [turns, setTurns] = useState<Turn[]>([]);
   const [draft, setDraft] = useState("");
   const [ready, setReady] = useState(false);
-  const [sessionId] = useState(newSessionId);
+  const [sessionId, setSessionId] = useState<string | null>(null);
   const [mallName, setMallName] = useState<string | null>(null);
-  const [mallDescription, setMallDescription] = useState<string | null>(null);
+  const [sendStatus, setSendStatus] = useState<SendStatus>("ready");
+  const [retryText, setRetryText] = useState<string | null>(null);
+  const [cooldownUntil, setCooldownUntil] = useState(0);
+  const [unfinishedPrompt, setUnfinishedPrompt] = useState(false);
+  const [showBackToBottom, setShowBackToBottom] = useState(false);
+  const composingRef = useRef(false);
+  const sendLockRef = useRef(false);
+  const midRef = useRef<HTMLElement | null>(null);
+  const stickToBottomRef = useRef(true);
+  const historyReadyRef = useRef(false);
 
   useEffect(() => {
+    const storedSession = loadGuideSessionId(sessionStorage, newSessionId);
+    setSessionId(storedSession);
+    const history = loadGuideHistory(sessionStorage);
+    if (history.length > 0) {
+      setTurns(history);
+    }
+    const unfinished = loadUnfinishedQuestion(sessionStorage);
+    if (unfinished) {
+      setRetryText(unfinished);
+      setSendStatus("failed");
+      setUnfinishedPrompt(true);
+    }
+    historyReadyRef.current = true;
     let cancelled = false;
     void (async () => {
       try {
+        if (history.length > 0) return;
         const recapRes = await fetch("/api/recap");
         const recapBody = (await recapRes.json().catch(() => ({}))) as { recap?: string | null };
         if (!cancelled && typeof recapBody.recap === "string" && recapBody.recap) {
-          setTurns([{ role: "assistant", content: recapBody.recap }]);
+          setTurns((prev) => (prev.length > 0 ? prev : [{ role: "assistant", content: recapBody.recap as string }]));
         }
       } finally {
         if (!cancelled) setReady(true);
@@ -46,6 +95,17 @@ export function ChatClient({ initialAgentId }: { initialAgentId?: string | null 
   }, []);
 
   useEffect(() => {
+    if (!historyReadyRef.current) return;
+    saveGuideHistory(sessionStorage, turns);
+  }, [turns]);
+
+  useEffect(() => {
+    const box = midRef.current;
+    if (!box || !stickToBottomRef.current) return;
+    box.scrollTop = box.scrollHeight;
+  }, [turns, sendStatus]);
+
+  useEffect(() => {
     let cancelled = false;
     void (async () => {
       try {
@@ -55,7 +115,6 @@ export function ChatClient({ initialAgentId }: { initialAgentId?: string | null 
         };
         if (!cancelled && body.mall?.name) {
           setMallName(body.mall.name);
-          setMallDescription(typeof body.mall.description === "string" ? body.mall.description : null);
         }
       } catch {
         // 档案读不到时顶栏用中性文案，不写死某家商场
@@ -66,12 +125,23 @@ export function ChatClient({ initialAgentId }: { initialAgentId?: string | null 
     };
   }, []);
 
-  async function onSubmit(event: FormEvent) {
-    event.preventDefault();
-    const text = draft.trim();
-    if (!text) return;
+  const sending = !canAcceptSend({ status: sendStatus, cooldownUntil });
+
+  async function sendText(raw: string, options?: { retry?: boolean }) {
+    const text = raw.trim();
+    if (!text || !sessionId) return;
+    if (sendLockRef.current) return;
+    if (!canAcceptSend({ status: sendStatus, cooldownUntil })) return;
+    sendLockRef.current = true;
+    setSendStatus("sending");
+    setRetryText(text);
+    setUnfinishedPrompt(false);
+    saveUnfinishedQuestion(sessionStorage, text);
     setDraft("");
-    setTurns((prev) => [...prev, { role: "user", content: text }]);
+    if (!options?.retry) {
+      setTurns((prev) => [...prev, { role: "user", content: text }]);
+    }
+    try {
     const response = await fetch("/api/chat", {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -81,19 +151,28 @@ export function ChatClient({ initialAgentId }: { initialAgentId?: string | null 
         ...(initialAgentId ? { agent_id: initialAgentId } : {}),
       }),
     });
+    if (!response.ok) {
+      sendLockRef.current = false;
+      setCooldownUntil(nextCooldownUntil(response.status));
+      setSendStatus("failed");
+      return;
+    }
     const body = (await response.json().catch(() => ({}))) as {
       reply?: string;
       error?: string;
       merchants?: Merchant[];
+      followups?: unknown;
     };
-    const reply =
-      typeof body.reply === "string" && body.reply
-        ? body.reply
-        : "商场暂时答不上来，请稍后再试。";
+    if (typeof body.reply !== "string" || !body.reply) {
+      sendLockRef.current = false;
+      setSendStatus("failed");
+      return;
+    }
+    const reply = body.reply;
     const merchants = Array.isArray(body.merchants)
       ? body.merchants.map((m) => {
           const entries = Array.isArray(m.mobile_entries) ? m.mobile_entries : [];
-          const logo = typeof m.logo_url === "string" && isAllowedExternalUrl(m.logo_url) ? m.logo_url : null;
+          const logo = isTrustedLogoUrl(typeof m.logo_url === "string" ? m.logo_url : null) ? m.logo_url : null;
           const card: Merchant = {
             id: m.id,
             name: m.name,
@@ -115,66 +194,185 @@ export function ChatClient({ initialAgentId }: { initialAgentId?: string | null 
           return card;
         })
       : [];
-    setTurns((prev) => [...prev, { role: "assistant", content: reply, merchants }]);
+    const followups = parseFollowups(body.followups);
+    setTurns((prev) => [...prev, { role: "assistant", content: reply, merchants, followups }]);
+    setSendStatus("ready");
+    setRetryText(null);
+    setUnfinishedPrompt(false);
+    saveUnfinishedQuestion(sessionStorage, null);
+    sendLockRef.current = false;
+    } catch {
+      sendLockRef.current = false;
+      setSendStatus("failed");
+    }
+  }
+
+  async function onSubmit(event: FormEvent) {
+    event.preventDefault();
+    if (composingRef.current) return;
+    await sendText(draft);
+  }
+
+  function onDraftKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+    if (shouldBlockEnter({ key: event.key, isComposing: event.nativeEvent.isComposing || composingRef.current })) {
+      event.preventDefault();
+    }
   }
 
   return (
-    <main className="mx-auto flex min-h-screen max-w-2xl flex-col gap-4 px-4 py-8">
-      <header>
-        <h1 data-mall-title="true" className="text-xl font-semibold tracking-tight">
-          {mallName ?? "跟商场聊聊"}
-        </h1>
-        <p className="text-sm text-zinc-500">
-          {mallDescription || "不用登录。只查店，不替你下单。"}
-          {initialAgentId ? "已经带上你扫码的那家店。" : null}
-        </p>
-        {ready ? null : <p className="text-xs text-zinc-400">正在准备匿名编号…</p>}
-      </header>
-      <section className="flex flex-1 flex-col gap-3">
-        {turns.length === 0 ? (
-          <p className="rounded-xl border border-dashed border-zinc-300 bg-white p-6 text-sm text-zinc-500">
-            {mallName
-              ? `现在逛的是「${mallName}」。还没有消息。问一家店、比三家、或者问问怎么走。`
-              : "还没有消息。问一家店、比三家、或者问问怎么走。"}
+    <main className="flex h-[100dvh] max-h-[100dvh] flex-col overflow-hidden bg-[#f7f5f2] text-zinc-900">
+      <header className="shrink-0 border-b border-zinc-200/80 px-4 py-3">
+        <div className="mx-auto w-full max-w-[680px]">
+          <h1 data-mall-title="true" className="text-[1.25rem] font-semibold leading-tight tracking-tight">
+            {mallName ?? "跟商场聊聊"}
+          </h1>
+          <p className="mt-1 text-[0.875rem] leading-snug text-zinc-500">
+            {GUIDE_TAGLINE}
+            {initialAgentId ? "已经带上你扫码的那家店。" : ""}
           </p>
-        ) : (
-          turns.map((turn, index) => (
-            <div key={`${turn.role}-${index}`} className="flex flex-col gap-2">
-              <div
-                className={
-                  turn.role === "user"
-                    ? "self-end rounded-2xl bg-zinc-900 px-3 py-2 text-sm text-white"
-                    : "self-start rounded-2xl bg-white px-3 py-2 text-sm shadow-sm"
-                }
-              >
-                {turn.content}
+          {ready ? null : <p className="mt-1 text-[0.875rem] text-zinc-400">正在打开…</p>}
+        </div>
+      </header>
+      <section
+        ref={midRef}
+        className="min-h-0 flex-1 overflow-y-auto"
+        onScroll={(event) => {
+          const near = isNearBottom(event.currentTarget);
+          stickToBottomRef.current = near;
+          setShowBackToBottom(!near);
+        }}
+      >
+        <div className="mx-auto flex w-full max-w-[680px] flex-col gap-3 px-4 py-4">
+          {shouldShowEmptySuggestions({ ready, hasTurns: turns.length > 0 }) ? (
+            <div className="flex flex-col gap-4 pt-8">
+              <p className="text-base text-zinc-700">{EMPTY_GREETING}</p>
+              <div className="flex flex-wrap gap-2">
+                {EMPTY_SUGGESTIONS.map((suggestion) => (
+                  <button
+                    key={suggestion}
+                    type="button"
+                    className="inline-flex min-h-11 items-center rounded-full border border-zinc-300 bg-white px-4 text-base text-zinc-800 disabled:opacity-50"
+                    disabled={sending}
+                    onClick={() => void sendText(suggestion)}
+                  >
+                    {suggestion}
+                  </button>
+                ))}
               </div>
-              {turn.merchants && turn.merchants.length > 0
-                ? groupShopCards(turn.merchants).map((group) => (
-                    <section key={group.category} className="flex w-full flex-col gap-3">
-                      <h2 className="text-sm font-medium text-zinc-500">{group.category}</h2>
-                      {group.merchants.map((merchant) => (
-                        <ShopCard key={merchant.id} merchant={merchant} />
-                      ))}
-                    </section>
-                  ))
-                : null}
             </div>
-          ))
-        )}
+          ) : turns.length === 0 ? (
+            <div className="flex flex-col gap-3 pt-8">
+              <p className="text-base text-zinc-500">正在打开…</p>
+            </div>
+          ) : (
+            turns.map((turn, index) => (
+              <div key={`${turn.role}-${index}`} className="flex flex-col gap-2">
+                <div
+                  className={
+                    turn.role === "user"
+                      ? "self-end rounded-2xl bg-zinc-900 px-3 py-2 text-base text-white"
+                      : "self-start rounded-2xl bg-white px-3 py-2 text-base shadow-sm"
+                  }
+                >
+                  {turn.content}
+                </div>
+                {turn.merchants && turn.merchants.length > 0
+                  ? groupShopCards(turn.merchants).map((group) => (
+                      <section key={group.category} className="flex w-full flex-col gap-3">
+                        <h2 className="text-sm font-medium text-zinc-500">{group.category}</h2>
+                        {group.merchants.map((merchant) => (
+                          <ShopCard
+                            key={merchant.id}
+                            merchant={merchant}
+                            askDisabled={sending}
+                            onAsk={(name) => {
+                              void sendText(name);
+                            }}
+                          />
+                        ))}
+                      </section>
+                    ))
+                  : null}
+                {turn.followups && turn.followups.length > 0 ? (
+                  <div className="flex flex-wrap gap-2">
+                    {turn.followups.map((followup) => (
+                      <button
+                        key={followup}
+                        type="button"
+                        className="inline-flex min-h-11 items-center rounded-full border border-zinc-300 bg-white px-4 text-base text-zinc-800 disabled:opacity-50"
+                        disabled={sending}
+                        onClick={() => void sendText(followup)}
+                      >
+                        {followup}
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+            ))
+          )}
+        </div>
       </section>
-      <form onSubmit={onSubmit} className="flex gap-2">
-        <input
-          value={draft}
-          onChange={(event) => setDraft(event.target.value)}
-          maxLength={200}
-          placeholder="想逛哪家店？"
-          className="flex-1 rounded-xl border border-zinc-300 bg-white px-3 py-2 text-sm"
-        />
-        <button type="submit" className="rounded-xl bg-zinc-900 px-4 py-2 text-sm text-white">
-          发送
-        </button>
-      </form>
+      <footer className="shrink-0 border-t border-zinc-200/80 px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+        <div className="mx-auto flex w-full max-w-[680px] flex-col gap-2">
+          {sendStatus === "sending" ? (
+            <p className="text-[0.875rem] text-zinc-500" role="status">
+              {ASKING_STATUS}
+            </p>
+          ) : null}
+          {sendStatus === "failed" ? (
+            <div className="flex flex-wrap items-center gap-2 text-[0.875rem] text-zinc-600">
+              <span>{unfinishedPrompt ? UNFINISHED_PROMPT : FAILED_STATUS}</span>
+              <button
+                type="button"
+                className="inline-flex min-h-11 items-center rounded-xl border border-zinc-300 bg-white px-3 text-base text-zinc-800"
+                onClick={() => {
+                  if (retryText) void sendText(retryText, { retry: true });
+                }}
+              >
+                {RETRY_LABEL}
+              </button>
+            </div>
+          ) : null}
+          {showBackToBottom ? (
+            <button
+              type="button"
+              className="inline-flex min-h-11 self-center rounded-full border border-zinc-300 bg-white px-4 text-base text-zinc-800"
+              onClick={() => {
+                midRef.current?.scrollTo({ top: midRef.current.scrollHeight });
+                stickToBottomRef.current = true;
+                setShowBackToBottom(false);
+              }}
+            >
+              {BACK_TO_BOTTOM}
+            </button>
+          ) : null}
+          <form onSubmit={onSubmit} className="flex gap-2">
+            <input
+              value={draft}
+              onChange={(event) => setDraft(event.target.value)}
+              onKeyDown={onDraftKeyDown}
+              onCompositionStart={() => {
+                composingRef.current = true;
+              }}
+              onCompositionEnd={() => {
+                composingRef.current = false;
+              }}
+              maxLength={200}
+              placeholder={turns.length > 0 ? CONTINUE_HINT : "想逛哪家店？"}
+              disabled={sending}
+              className="min-h-11 flex-1 rounded-xl border border-zinc-300 bg-white px-3 text-base disabled:bg-zinc-100"
+            />
+            <button
+              type="submit"
+              disabled={sending || !draft.trim()}
+              className="inline-flex min-h-11 min-w-[44px] items-center justify-center rounded-xl bg-zinc-900 px-4 text-base text-white disabled:opacity-50"
+            >
+              发送
+            </button>
+          </form>
+        </div>
+      </footer>
     </main>
   );
 }

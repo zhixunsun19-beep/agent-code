@@ -16,7 +16,7 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="zh-CN">
-      <body className="min-h-screen bg-zinc-50 text-zinc-900">{children}</body>
+      <body className="h-[100dvh] overflow-hidden bg-[#f7f5f2] text-zinc-900">{children}</body>
     </html>
   );
 }

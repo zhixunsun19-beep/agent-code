@@ -41,6 +41,7 @@ describe("C49a 找店问法不硬拒", () => {
       expect(asksWriteAction(question), question).toBe(false);
     }
     expect(asksUnnamedStoreBrowse("有什么店")).toBe(true);
+    expect(asksUnnamedStoreBrowse("逛逛")).toBe(true);
     expect(asksUnnamedStoreBrowse("想买衣服")).toBe(false);
     for (const question of ["帮我下单", "帮我付款", "请你帮我预约座位", "买两张电影票"]) {
       expect(asksWriteAction(question), question).toBe(true);

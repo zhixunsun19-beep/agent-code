@@ -184,6 +184,19 @@ function sentencesOf(reply: string): string[] {
     .filter((s) => s.length > 0);
 }
 
+
+/** 假模型无剧本时会回「【测试模型】收到：原话」，内部词剥掉后会变成对用户复读。 */
+export const FAKE_ECHO_GUIDE =
+  "我这边不做优惠活动，也不会发购买或优惠链接。我只能帮你搜店、介绍店和指路。想看哪类店，可以直接问有什么店，或说想买衣服。";
+
+export function isFakeEchoReply(text: string): boolean {
+  return /^收到：/.test(text.trim());
+}
+
+export function replaceFakeEchoReply(text: string): string {
+  return isFakeEchoReply(text) ? FAKE_ECHO_GUIDE : text;
+}
+
 /** 去掉模型/店家回复里露馅的 markdown / 字段名 / localhost API 链接 */
 export function sanitizeMallReply(raw: string): string {
   let s = raw;
@@ -191,7 +204,7 @@ export function sanitizeMallReply(raw: string): string {
   s = s.replace(/https?:\/\/localhost(?::\d+)?[^\s)）】>]*/gi, "");
   s = s.replace(/\/?api\/agents\/[A-Za-z0-9_-]+\/card[^\s)）】>]*/gi, "");
   s = s.replace(/\*+/g, "");
-  s = s.replace(/\b(?:javascript|data):[^\s)）】>，。；]*/gi, "");
+  s = s.replace(/\b(?:javascript|data):[^\s】>，。；]*/gi, "");
   // C49a：顾客可见答复不露内部词；已核验入口说法保留。
   s = s.replace(/楼层部分未核（铺位 [^）]*）/g, "楼层待确认");
   s = s.replace(/楼层未核/g, "楼层待确认");
