@@ -6,7 +6,7 @@
 import { FormEvent, useEffect, useState } from "react";
 
 import { isAllowedExternalUrl } from "../lib/external-url";
-import { type ShopCardMerchant } from "../lib/shop-card";
+import { groupShopCards, type ShopCardMerchant } from "../lib/shop-card";
 import { ShopCard } from "./ShopCard";
 
 type Merchant = ShopCardMerchant;
@@ -107,6 +107,7 @@ export function ChatClient({ initialAgentId }: { initialAgentId?: string | null 
               url: isAllowedExternalUrl(entry.url) ? entry.url : null,
             })),
             external_url: isAllowedExternalUrl(m.external_url) ? m.external_url : null,
+            floor: typeof m.floor === "number" ? m.floor : null,
             floor_label: typeof m.floor_label === "string" ? m.floor_label : null,
             shop_category: typeof m.shop_category === "string" ? m.shop_category : null,
             logo_url: logo,
@@ -148,13 +149,16 @@ export function ChatClient({ initialAgentId }: { initialAgentId?: string | null 
               >
                 {turn.content}
               </div>
-              {turn.merchants && turn.merchants.length > 0 ? (
-                <div className="flex w-full flex-col gap-3">
-                  {turn.merchants.map((merchant) => (
-                    <ShopCard key={merchant.id} merchant={merchant} />
-                  ))}
-                </div>
-              ) : null}
+              {turn.merchants && turn.merchants.length > 0
+                ? groupShopCards(turn.merchants).map((group) => (
+                    <section key={group.category} className="flex w-full flex-col gap-3">
+                      <h2 className="text-sm font-medium text-zinc-500">{group.category}</h2>
+                      {group.merchants.map((merchant) => (
+                        <ShopCard key={merchant.id} merchant={merchant} />
+                      ))}
+                    </section>
+                  ))
+                : null}
             </div>
           ))
         )}

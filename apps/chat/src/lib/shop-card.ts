@@ -16,6 +16,7 @@ export type ShopCardMerchant = {
   tags?: string[];
   external_url?: string | null;
   mobile_entries?: ShopCardEntry[];
+  floor?: number | null;
   floor_label?: string | null;
   shop_category?: string | null;
   logo_url?: string | null;
@@ -91,4 +92,61 @@ export function monogramInitial(name: string): string {
 
 export function isTrustedLogoUrl(url: string | null | undefined, allow: (value: unknown) => boolean): url is string {
   return Boolean(url && url.startsWith("https://") && allow(url) && url.length <= 2000);
+}
+
+export const CATEGORY_GROUP_ORDER = [
+  "服装",
+  "运动鞋",
+  "球鞋",
+  "运动",
+  "美妆",
+  "首饰",
+  "数码",
+  "茶饮",
+  "咖啡",
+  "餐饮",
+  "影院",
+  "其他",
+] as const;
+
+export type ShopCardGroup = {
+  category: string;
+  merchants: ShopCardMerchant[];
+};
+
+/** 已知楼层按数字从低到高（地下为负）；楼层待确认排在组内最后。不编造楼层。 */
+export function shopCardFloorRank(merchant: { floor?: number | null }): number {
+  return typeof merchant.floor === "number" && Number.isFinite(merchant.floor)
+    ? merchant.floor
+    : Number.POSITIVE_INFINITY;
+}
+
+function categoryGroupRank(category: string): number {
+  if (category === "其他") return CATEGORY_GROUP_ORDER.length + 1;
+  const index = CATEGORY_GROUP_ORDER.indexOf(category as (typeof CATEGORY_GROUP_ORDER)[number]);
+  return index === -1 ? CATEGORY_GROUP_ORDER.length : index;
+}
+
+export function groupShopCards(merchants: ShopCardMerchant[]): ShopCardGroup[] {
+  const buckets = new Map<string, ShopCardMerchant[]>();
+  for (const merchant of merchants) {
+    const category = shopCardCategory(merchant);
+    const list = buckets.get(category) ?? [];
+    list.push(merchant);
+    buckets.set(category, list);
+  }
+  return [...buckets.keys()]
+    .sort((left, right) => {
+      const delta = categoryGroupRank(left) - categoryGroupRank(right);
+      if (delta !== 0) return delta;
+      return left.localeCompare(right, "zh");
+    })
+    .map((category) => ({
+      category,
+      merchants: [...(buckets.get(category) ?? [])].sort((left, right) => {
+        const delta = shopCardFloorRank(left) - shopCardFloorRank(right);
+        if (delta !== 0) return delta;
+        return left.name.localeCompare(right.name, "zh");
+      }),
+    }));
 }
