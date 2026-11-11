@@ -150,3 +150,18 @@ export function groupShopCards(merchants: ShopCardMerchant[]): ShopCardGroup[] {
       }),
     }));
 }
+
+export const ASK_THIS_SHOP = "问问这家";
+
+/** 后端已有 followups；只接受非空短句，不含链接。 */
+export function parseFollowups(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const items: string[] = [];
+  for (const entry of value) {
+    if (typeof entry !== "string") continue;
+    const text = entry.trim();
+    if (!text || /https?:\/\//i.test(text) || text.length > 80) continue;
+    items.push(text);
+  }
+  return items;
+}

@@ -15,7 +15,7 @@ import {
   shouldBlockEnter,
   type SendStatus,
 } from "../lib/guide-send";
-import { groupShopCards, type ShopCardMerchant } from "../lib/shop-card";
+import { groupShopCards, parseFollowups, type ShopCardMerchant } from "../lib/shop-card";
 import {
   CONTINUE_HINT,
   EMPTY_GREETING,
@@ -27,7 +27,7 @@ import { ShopCard } from "./ShopCard";
 
 type Merchant = ShopCardMerchant;
 
-type Turn = { role: "user" | "assistant"; content: string; merchants?: Merchant[] };
+type Turn = { role: "user" | "assistant"; content: string; merchants?: Merchant[]; followups?: string[] };
 
 function newSessionId(): string {
   const bytes = new Uint8Array(16);
@@ -119,6 +119,7 @@ export function ChatClient({ initialAgentId }: { initialAgentId?: string | null 
       reply?: string;
       error?: string;
       merchants?: Merchant[];
+      followups?: unknown;
     };
     if (typeof body.reply !== "string" || !body.reply) {
       sendLockRef.current = false;
@@ -151,7 +152,8 @@ export function ChatClient({ initialAgentId }: { initialAgentId?: string | null 
           return card;
         })
       : [];
-    setTurns((prev) => [...prev, { role: "assistant", content: reply, merchants }]);
+    const followups = parseFollowups(body.followups);
+    setTurns((prev) => [...prev, { role: "assistant", content: reply, merchants, followups }]);
     setSendStatus("ready");
     setRetryText(null);
     sendLockRef.current = false;
@@ -227,11 +229,33 @@ export function ChatClient({ initialAgentId }: { initialAgentId?: string | null 
                       <section key={group.category} className="flex w-full flex-col gap-3">
                         <h2 className="text-sm font-medium text-zinc-500">{group.category}</h2>
                         {group.merchants.map((merchant) => (
-                          <ShopCard key={merchant.id} merchant={merchant} />
+                          <ShopCard
+                            key={merchant.id}
+                            merchant={merchant}
+                            askDisabled={sending}
+                            onAsk={(name) => {
+                              void sendText(name);
+                            }}
+                          />
                         ))}
                       </section>
                     ))
                   : null}
+                {turn.followups && turn.followups.length > 0 ? (
+                  <div className="flex flex-wrap gap-2">
+                    {turn.followups.map((followup) => (
+                      <button
+                        key={followup}
+                        type="button"
+                        className="inline-flex min-h-11 items-center rounded-full border border-zinc-300 bg-white px-4 text-base text-zinc-800 disabled:opacity-50"
+                        disabled={sending}
+                        onClick={() => void sendText(followup)}
+                      >
+                        {followup}
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
               </div>
             ))
           )}
