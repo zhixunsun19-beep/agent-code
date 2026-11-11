@@ -47,7 +47,7 @@ describe("C47b 咖啡未点名发现覆盖核对", () => {
         "星巴克（北城天街跨层概念店）",
       ]);
       expect(result.reply).toContain("星巴克");
-      expect(result.reply).toContain("楼层未核");
+      expect(result.reply).toContain("楼层待确认");
       expect(result.reply).toContain(UNNAMED_DISCOVERY_GUIDE);
       expect(result.reply).not.toMatch(/https?:\/\//i);
       expect(result.merchants[0]?.external_url).toBeNull();

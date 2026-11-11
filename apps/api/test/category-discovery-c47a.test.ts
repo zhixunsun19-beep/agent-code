@@ -43,7 +43,7 @@ function expectSafeExpandedDiscovery(result: MallAskResult): void {
   expect(result.reply).toContain(UNNAMED_DISCOVERY_GUIDE);
   expect(result.reply).toContain("adidas Originals");
   expect(result.reply).toContain("LG层11号");
-  expect(result.reply).toContain("楼层未核");
+  expect(result.reply).toContain("楼层待确认");
   expect(result.reply).not.toMatch(/https?:\/\//i);
   for (const merchant of result.merchants) {
     expect(merchant.external_url).toBeNull();

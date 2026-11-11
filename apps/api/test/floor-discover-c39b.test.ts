@@ -91,14 +91,14 @@ describe("C39b 楼层/品类发现", () => {
     expect(yum.reply).not.toMatch(/https?:\/\//);
   });
 
-  it("星巴克楼层未核，不猜 3 楼", async () => {
+  it("星巴克楼层待确认，不猜 3 楼", async () => {
     const result = await ask({
       question: "星巴克在几楼",
       sessionId: "c39b-starbucks-floor",
       onToolCall() {},
     });
     expect(result.merchants.some((m) => m.id === STARBUCKS_ID)).toBe(true);
-    expect(result.reply).toContain("楼层未核");
+    expect(result.reply).toContain("楼层待确认");
     expect(result.reply).not.toMatch(/在 [1-9] 楼/);
     expect(result.reply).not.toContain("3楼");
   });

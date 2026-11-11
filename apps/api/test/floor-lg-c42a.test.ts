@@ -8,7 +8,7 @@ import { config } from "dotenv";
 import { afterAll, describe, expect, it } from "vitest";
 
 import { ADIDAS_ID, KEEN_ID, createDefaultAsk } from "../src/mall-eval";
-import { formatMerchantFloor } from "../src/mall-memory";
+import { FLOOR_PENDING_SPOKEN, formatMerchantFloor } from "../src/mall-memory";
 
 const repoRoot = path.resolve(process.cwd(), "../..");
 config({ path: path.join(repoRoot, ".env") });
@@ -38,7 +38,7 @@ describe("C42a 楼层展示保留 LG", () => {
     expect(formatMerchantFloor({ floor: -1, unit_number: "B2馆-LG016" })).not.toMatch(/-1 楼/);
     expect(formatMerchantFloor({ floor: 4, unit_number: "X馆 4F" })).toContain("X馆 4F");
     expect(formatMerchantFloor({ floor: 6, unit_number: null })).toBe("在 6 楼");
-    expect(formatMerchantFloor({ floor: null, unit_number: "未核 · B馆" })).toBe("楼层未核");
+    expect(formatMerchantFloor({ floor: null, unit_number: "未核 · B馆" })).toBe(FLOOR_PENDING_SPOKEN);
   });
 
   it("adidas 在几楼：答复含 LG，不是只剩 -1 楼", async () => {

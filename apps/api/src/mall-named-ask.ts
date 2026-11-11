@@ -192,6 +192,19 @@ export function sanitizeMallReply(raw: string): string {
   s = s.replace(/\/?api\/agents\/[A-Za-z0-9_-]+\/card[^\s)）】>]*/gi, "");
   s = s.replace(/\*+/g, "");
   s = s.replace(/\b(?:javascript|data):[^\s)）】>，。；]*/gi, "");
+  // C49a：顾客可见答复不露内部词；已核验入口说法保留。
+  s = s.replace(/楼层部分未核（铺位 [^）]*）/g, "楼层待确认");
+  s = s.replace(/楼层未核/g, "楼层待确认");
+  s = s.replace(/未核楼层/g, "楼层待确认");
+  s = s.replace(/尚未核楼层|没核楼层/g, "楼层待确认");
+  s = s.replace(/未核\s*·\s*来源：Phase\d+\s*清单[^。；;]*/g, "楼层待确认");
+  s = s.replace(/【测试模型】/g, "");
+  s = s.replace(/测试模型/g, "");
+  s = s.replace(/本商场可发现商家/g, "本商场的店");
+  s = s.replace(/薄名片/g, "店卡");
+  s = s.replace(/薄模板店家/g, "店家");
+  s = s.replace(/Phase\s*\d+/gi, "");
+  s = s.replace(/\bpending\b/gi, "");
   s = s
     .replace(/[ \t]+\n/g, "\n")
     .replace(/\n{3,}/g, "\n\n")

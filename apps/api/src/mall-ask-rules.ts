@@ -261,7 +261,26 @@ const BUY_INTENT = new RegExp(
   ].join("|"),
 );
 /** 带「去哪层 / 在哪 / 哪家 / 吗 / 安静 / 当礼物 / 推荐」的是在问位置、有没有或按条件找店，属于查询，不拦 */
-const BUY_QUERY_HINT = /去哪|哪层|哪里|哪儿|在哪|几楼|哪家|哪个|怎么走|吗|有没有|有卖|安静|礼物|送|推荐|适合|便宜|好看|逛|看看|找|附近|比较/;
+const BUY_QUERY_HINT = /去哪|哪层|哪里|哪儿|在哪|几楼|哪家|哪个|怎么走|吗|有没有|有卖|安静|礼物|送|推荐|适合|便宜|好看|逛|看看|找|附近|比较|什么店/;
+
+/** C49a：想买衣服 / 运动品牌 这类未点名逛店，不拦；「示例服装我想买」仍视为购买。 */
+const BROWSE_CATEGORY = /衣服|服装|裙子|首饰|珠宝|黄金|运动鞋|球鞋|运动品牌|化妆品|美妆|数码|家电|男装|女装|火锅|中餐|快餐|茶饮|咖啡|手机/;
+
+function isCategoryBrowse(question: string): boolean {
+  const q = question.trim();
+  if (/运动品牌|有什么店|有哪些店/.test(q)) return true;
+  // 「示例服装我想买」「示例服装的衣服我想买」「我想买一件示例服装的裙子」：点名购买，仍走硬拒+入口
+  if (/(?:我?想要?买|我要买|想买|要买)\s*$/.test(q) && !/^(?:我?想要?|我要|要)(?:再|先)?买/.test(q)) {
+    return false;
+  }
+  if (/.+的(?:衣服|服装|裙子|首饰).{0,8}(?:我?想要?买|我要买|想买)/.test(q)) {
+    return false;
+  }
+  if (/(?:我?想要?|我要|要)买.{1,20}的(?:衣服|服装|裙子|首饰|包|鞋)/.test(q)) {
+    return false;
+  }
+  return BROWSE_CATEGORY.test(q);
+}
 
 /** 祈使委托（帮我/给我/替我/请你 + 买/订/预订/预定/预约/抢）与「订一张 / 买两张 / 订…位」开头的命令句：一律硬拒，不受放行词表影响 */
 const DELEGATE_INTENT = new RegExp(
@@ -281,6 +300,7 @@ export function asksWriteAction(question: string): boolean {
   if (ASK_PROGRESS.test(q)) return false;
   if (WRITE_INTENT.test(q)) return true;
   if (DELEGATE_INTENT.test(q)) return true;
+  if (BUY_INTENT.test(q) && isCategoryBrowse(q)) return false;
   return BUY_INTENT.test(q) && !BUY_QUERY_HINT.test(q);
 }
 
