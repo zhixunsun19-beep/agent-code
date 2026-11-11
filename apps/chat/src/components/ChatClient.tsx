@@ -7,6 +7,13 @@ import { FormEvent, useEffect, useState } from "react";
 
 import { isAllowedExternalUrl } from "../lib/external-url";
 import { groupShopCards, type ShopCardMerchant } from "../lib/shop-card";
+import {
+  CONTINUE_HINT,
+  EMPTY_GREETING,
+  EMPTY_SUGGESTIONS,
+  GUIDE_TAGLINE,
+  shouldShowEmptySuggestions,
+} from "../lib/guide-welcome";
 import { ShopCard } from "./ShopCard";
 
 type Merchant = ShopCardMerchant;
@@ -25,7 +32,6 @@ export function ChatClient({ initialAgentId }: { initialAgentId?: string | null 
   const [ready, setReady] = useState(false);
   const [sessionId] = useState(newSessionId);
   const [mallName, setMallName] = useState<string | null>(null);
-  const [mallDescription, setMallDescription] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -55,7 +61,6 @@ export function ChatClient({ initialAgentId }: { initialAgentId?: string | null 
         };
         if (!cancelled && body.mall?.name) {
           setMallName(body.mall.name);
-          setMallDescription(typeof body.mall.description === "string" ? body.mall.description : null);
         }
       } catch {
         // 档案读不到时顶栏用中性文案，不写死某家商场
@@ -66,9 +71,8 @@ export function ChatClient({ initialAgentId }: { initialAgentId?: string | null 
     };
   }, []);
 
-  async function onSubmit(event: FormEvent) {
-    event.preventDefault();
-    const text = draft.trim();
+  async function sendText(raw: string) {
+    const text = raw.trim();
     if (!text) return;
     setDraft("");
     setTurns((prev) => [...prev, { role: "user", content: text }]);
@@ -118,6 +122,11 @@ export function ChatClient({ initialAgentId }: { initialAgentId?: string | null 
     setTurns((prev) => [...prev, { role: "assistant", content: reply, merchants }]);
   }
 
+  async function onSubmit(event: FormEvent) {
+    event.preventDefault();
+    await sendText(draft);
+  }
+
   return (
     <main className="flex h-[100dvh] max-h-[100dvh] flex-col overflow-hidden bg-[#f7f5f2] text-zinc-900">
       <header className="shrink-0 border-b border-zinc-200/80 px-4 py-3">
@@ -126,21 +135,33 @@ export function ChatClient({ initialAgentId }: { initialAgentId?: string | null 
             {mallName ?? "跟商场聊聊"}
           </h1>
           <p className="mt-1 text-[0.875rem] leading-snug text-zinc-500">
-            {mallDescription || "不用登录。只查店，不替你下单。"}
-            {initialAgentId ? "已经带上你扫码的那家店。" : null}
+            {GUIDE_TAGLINE}
+            {initialAgentId ? "已经带上你扫码的那家店。" : ""}
           </p>
-          {ready ? null : <p className="mt-1 text-[0.875rem] text-zinc-400">正在准备匿名编号…</p>}
+          {ready ? null : <p className="mt-1 text-[0.875rem] text-zinc-400">正在打开…</p>}
         </div>
       </header>
       <section className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto flex w-full max-w-[680px] flex-col gap-3 px-4 py-4">
-          {turns.length === 0 ? (
+          {shouldShowEmptySuggestions({ ready, hasTurns: turns.length > 0 }) ? (
+            <div className="flex flex-col gap-4 pt-8">
+              <p className="text-base text-zinc-700">{EMPTY_GREETING}</p>
+              <div className="flex flex-wrap gap-2">
+                {EMPTY_SUGGESTIONS.map((suggestion) => (
+                  <button
+                    key={suggestion}
+                    type="button"
+                    className="inline-flex min-h-11 items-center rounded-full border border-zinc-300 bg-white px-4 text-base text-zinc-800"
+                    onClick={() => void sendText(suggestion)}
+                  >
+                    {suggestion}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : turns.length === 0 ? (
             <div className="flex flex-col gap-3 pt-8">
-              <p className="text-base text-zinc-600">
-                {mallName
-                  ? `现在逛的是「${mallName}」。问一家店、比三家，或者问问怎么走。`
-                  : "问一家店、比三家，或者问问怎么走。"}
-              </p>
+              <p className="text-base text-zinc-500">正在打开…</p>
             </div>
           ) : (
             turns.map((turn, index) => (
@@ -175,7 +196,7 @@ export function ChatClient({ initialAgentId }: { initialAgentId?: string | null 
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
             maxLength={200}
-            placeholder="想逛哪家店？"
+            placeholder={turns.length > 0 ? CONTINUE_HINT : "想逛哪家店？"}
             className="min-h-11 flex-1 rounded-xl border border-zinc-300 bg-white px-3 text-base"
           />
           <button
